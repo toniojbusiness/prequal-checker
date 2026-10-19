@@ -77,6 +77,18 @@ export function limitsLine(limits: AccountLimitsView): { text: string; over: boo
   return { text: `Profiles ${against(limits.profiles, limits.maxProfiles)} · Computers ${against(limits.computers, limits.maxDevices)}`, over };
 }
 
+/**
+ * A row's limits, on a line of its own under the row (across its columns, so it never squeezes the
+ * email): "Profiles 2 of 3 · Computers 1 of 2", in the warning colour over a limit, and Limits,
+ * which opens the row's editor (`open`; none while it is open).
+ */
+export function limitsRow(h: H, limits: AccountLimitsView, open: (() => void) | null): HTMLElement {
+  const line = limitsLine(limits);
+  const link = open ? [h("button", { className: "link", type: "button", textContent: "Limits", title: "Change how many profiles and computers it may have" })] : [];
+  for (const b of link) b.addEventListener("click", open!);
+  return h("span", { className: "row-limits" }, h("span", { className: `tester-detail tester-limits${line.over ? " over-limit" : ""}`, textContent: line.text }), ...link);
+}
+
 /** What a limit chosen would be, with the plan's default where it is chosen. */
 const applied = (setting: LimitSetting, base: number | null) => (setting === "plan" ? base : setting);
 

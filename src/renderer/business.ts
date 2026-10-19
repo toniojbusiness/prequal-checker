@@ -1,6 +1,6 @@
 import type { Api, BusinessPanelView, BusinessRow, LimitSettings, PlanView } from "../shared/types";
 import type { AdminPanel } from "./admin";
-import { limitFields, limitsEditor, limitsLine, PLAN_DEFAULT } from "./limits";
+import { limitFields, limitsEditor, limitsRow, PLAN_DEFAULT } from "./limits";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -316,20 +316,20 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
     const items = rows.flatMap((row) => {
       const name = row.email || "Account deleted";
       const [label, tone] = status(row);
-      const line = row.limits ? limitsLine(row.limits) : null;
       const actions: HTMLElement[] = [];
+      let limiting: (() => void) | null = null;
       if (!asking || asking.userId !== row.userId) {
         const ask = (kind: "price" | "end") => () => {
           asking = { userId: row.userId, kind };
           render();
           rest.querySelector<HTMLElement>(kind === "price" ? "[name=business-new-price]" : ".row-confirm .secondary")?.focus();
         };
-        const limiting = () => {
+        limiting = () => {
           asking = { userId: row.userId, kind: "limits", draft: { ...row.limits!.set } };
           render();
           rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
         };
-        if (open(row)) actions.push(...(row.limits ? [button("link", "Limits", limiting)] : []), button("link", "Change price", ask("price")), button("link danger", "End access", ask("end")));
+        if (open(row)) actions.push(button("link", "Change price", ask("price")), button("link danger", "End access", ask("end")));
         else if (ahead(row.endsAt)) actions.push(button("link danger", "End now", ask("end")));
       }
       const item = h(
@@ -341,10 +341,10 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
           h("span", { className: "tester-email", textContent: name, title: name }),
           h("span", { className: "tester-detail", textContent: detail(row) }),
           ...(row.note ? [h("span", { className: "tester-detail business-note", textContent: row.note, title: row.note })] : []),
-          ...(line && open(row) ? [h("span", { className: `tester-detail tester-limits${line.over ? " over-limit" : ""}`, textContent: line.text })] : []),
         ),
         h("span", { className: `pill ${tone}`, textContent: label }),
         h("span", { className: "tester-action" }, ...actions),
+        ...(row.limits && open(row) ? [limitsRow(h, row.limits, limiting)] : []),
       );
       if (asking?.userId !== row.userId) return [item];
       if (asking.kind === "limits") return row.limits ? [item, changingLimits({ ...row, limits: row.limits }, asking.draft)] : [item];

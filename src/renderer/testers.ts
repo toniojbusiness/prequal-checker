@@ -1,7 +1,7 @@
 import { lastDay } from "../shared/plan";
 import type { Api, LimitSettings, PlanView, TesterRow, TestersView } from "../shared/types";
 import type { AdminPanel } from "./admin";
-import { limitFields, limitsEditor, limitsLine, PLAN_DEFAULT } from "./limits";
+import { limitFields, limitsEditor, limitsRow, PLAN_DEFAULT } from "./limits";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -236,18 +236,9 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
     const items = rows.flatMap((row) => {
       const name = row.email || "Account deleted";
       const [label, tone] = status(row);
-      const line = row.limits ? limitsLine(row.limits) : null;
       const asking = confirming === row.userId || editing?.userId === row.userId;
       const actions = row.state === "ACTIVE" && !asking
         ? [
-            ...(row.limits
-              ? [button("link", "Limits", () => {
-                  confirming = null;
-                  editing = { userId: row.userId, draft: { ...row.limits!.set } };
-                  render();
-                  rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
-                })]
-              : []),
             button("link danger", "End access", () => {
               editing = null;
               confirming = row.userId;
@@ -256,18 +247,21 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
             }),
           ]
         : [];
+      const limiting = row.limits && !asking
+        ? () => {
+            confirming = null;
+            editing = { userId: row.userId, draft: { ...row.limits!.set } };
+            render();
+            rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
+          }
+        : null;
       const item = h(
         "li",
-        { className: `tester tester-row${row.state === "ACTIVE" ? "" : " over"}` },
-        h(
-          "span",
-          { className: "tester-text" },
-          h("span", { className: "tester-email", textContent: name, title: name }),
-          h("span", { className: "tester-detail", textContent: detail(row) }),
-          ...(line && row.state === "ACTIVE" ? [h("span", { className: `tester-detail tester-limits${line.over ? " over-limit" : ""}`, textContent: line.text })] : []),
-        ),
+        { className: `tester${row.state === "ACTIVE" ? "" : " over"}` },
+        h("span", { className: "tester-text" }, h("span", { className: "tester-email", textContent: name, title: name }), h("span", { className: "tester-detail", textContent: detail(row) })),
         h("span", { className: `pill ${tone}`, textContent: label }),
         h("span", { className: "tester-action" }, ...actions),
+        ...(row.limits && row.state === "ACTIVE" ? [limitsRow(h, row.limits, limiting)] : []),
       );
       if (confirming === row.userId) return [item, cancelling(row)];
       if (editing?.userId === row.userId && row.limits) return [item, changingLimits({ ...row, limits: row.limits }, editing.draft)];

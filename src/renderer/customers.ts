@@ -1,7 +1,7 @@
 import type { AdminFetched, Api, CustomerPlan, CustomerRow, LimitSettings, PlanView } from "../shared/types";
 import type { AdminPanel } from "./admin";
 import { PLAN_NAMES, STATE_NAMES } from "./adminOverview";
-import { limitsEditor, limitsLine } from "./limits";
+import { limitsEditor, limitsRow } from "./limits";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -79,19 +79,18 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
     const signedUp = created ? `Joined ${created.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(created.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })}` : "";
     const computers = customer.computers === 1 ? "1 computer" : `${customer.computers} computers`;
     const seen = customer.lastSeenAt ? `seen ${seenOf(customer.lastSeenAt)}` : "";
-    const line = customer.limits && customer.plan !== "owner" && customer.state !== "NEW" ? limitsLine(customer.limits) : null;
-    const detail = [signedUp, customer.state === "NEW" ? (customer.signedIn ? "terms not accepted" : "not signed in yet") : line ? "" : computers, seen].filter(Boolean).join(" · ");
+    // Its limits, any account's but the owner's (and one that started nothing): changed under its row.
+    const limits = customer.limits && customer.plan !== "owner" && customer.state !== "NEW" ? customer.limits : null;
+    const detail = [signedUp, customer.state === "NEW" ? (customer.signedIn ? "terms not accepted" : "not signed in yet") : limits ? "" : computers, seen].filter(Boolean).join(" · ");
     const actions: HTMLElement[] = [];
-    // Its limits, any account's but the owner's: changed under its row.
-    if (line && editing?.userId !== customer.userId) {
-      const b = h("button", { className: "link", type: "button", textContent: "Limits" });
-      b.addEventListener("click", () => {
-        editing = { userId: customer.userId, draft: { ...customer.limits!.set } };
-        render();
-        rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
-      });
-      actions.push(b);
-    }
+    const limiting =
+      limits && editing?.userId !== customer.userId
+        ? () => {
+            editing = { userId: customer.userId, draft: { ...limits.set } };
+            render();
+            rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
+          }
+        : null;
     // A tester's or Business invite is the owner's other panels', started with this email.
     const link = (text: string, to: "testers" | "business") => {
       const b = h("button", { className: "link", type: "button", textContent: text });
@@ -102,16 +101,11 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
     return h(
       "li",
       { className: `tester customer-row${customer.state === "EXPIRED" || customer.state === "DISABLED" || customer.state === "NEW" ? " over" : ""}` },
-      h(
-        "span",
-        { className: "tester-text" },
-        h("span", { className: "tester-email", textContent: name, title: name }),
-        h("span", { className: "tester-detail", textContent: detail, title: detail }),
-        ...(line ? [h("span", { className: `tester-detail tester-limits${line.over ? " over-limit" : ""}`, textContent: line.text })] : []),
-      ),
+      h("span", { className: "tester-text" }, h("span", { className: "tester-email", textContent: name, title: name }), h("span", { className: "tester-detail", textContent: detail, title: detail })),
       h("span", { className: "customer-plan", textContent: PLAN_NAMES[customer.plan] }),
       h("span", { className: `pill ${tone}`, textContent: label }),
       h("span", { className: "tester-action" }, ...actions),
+      ...(limits ? [limitsRow(h, limits, limiting)] : []),
     );
   }
 

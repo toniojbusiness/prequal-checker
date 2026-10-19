@@ -3940,7 +3940,22 @@ kbd {
   width: 100%;
 }
 
-/* A row's limits line: its profiles and computers against what it may have; over them (a limit lowered below), in the warning colour. */
+/*
+ * A row's limits, on a line of its own across the row's columns, under its email: its profiles and
+ * computers against what it may have (over them, a limit lowered below, in the warning colour), and Limits.
+ */
+.row-limits {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-top: -2px;
+}
+
+.row-limits .link {
+  font-size: var(--text-sm);
+}
+
 .tester-limits {
   font-variant-numeric: tabular-nums;
 }
@@ -4059,15 +4074,6 @@ kbd {
   margin-bottom: var(--space-2);
 }
 
-/* A tester's row: Limits and End access side by side, the column wide enough for both so pills line up. */
-.tester-row {
-  grid-template-columns: minmax(0, 1fr) 84px 172px;
-}
-
-.tester-row .tester-action {
-  display: flex;
-  gap: var(--space-4);
-}
 
 /* Business: the invite on two rows (its email, its monthly price, Invite; then the owner's note), the accounts listed under it. */
 .business-form {
@@ -4099,9 +4105,9 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 
-/* A row per Business account: its email, price and note, its pill, Limits, Change price and End access, every row's columns the same so pills line up. */
+/* A row per Business account: its email, price and note, its pill, Change price and End access, every row's columns the same so pills line up. */
 .business-row {
-  grid-template-columns: minmax(0, 1fr) 92px 344px;
+  grid-template-columns: minmax(0, 1fr) 92px 232px;
 }
 
 /* Where the stage is narrow, a row's actions go under its email, so the email keeps its room. */
@@ -4111,9 +4117,11 @@ kbd {
     row-gap: 2px;
   }
 
+  /* Under its limits line, which keeps to the details it belongs with. */
   .business-row .tester-action {
     grid-column: 1 / -1;
     justify-self: start;
+    order: 1;
   }
 
   .business-row .tester-action:empty {
@@ -4409,7 +4417,7 @@ kbd {
 
 /* Every row's columns the same width, those with no actions too, so they line up as a table's. */
 .customer-row {
-  grid-template-columns: minmax(0, 1fr) 72px 92px 300px;
+  grid-template-columns: minmax(0, 1fr) 72px 92px 224px;
 }
 
 .customer-row .tester-action .link {
@@ -4426,6 +4434,7 @@ kbd {
   .customer-row .tester-action {
     grid-column: 1 / -1;
     justify-self: start;
+    order: 1;
   }
 
   .customer-row .tester-action:empty {
