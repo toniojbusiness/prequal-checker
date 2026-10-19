@@ -4,6 +4,7 @@ import { businessOpen, businessSubscription, businessView, priceCentsOf } from "
 import { businessDeps, type BusinessRouteOptions, noBusiness, retire } from "../lib/businessRoutes.ts";
 import { USER_ID } from "../lib/caller.ts";
 import { json, jsonBody, route, timestamp } from "../lib/http.ts";
+import { limitsOfAccount } from "../lib/limits.ts";
 import { stillOn } from "../lib/payments.ts";
 import { ownerRoute } from "../lib/testers.ts";
 
@@ -31,7 +32,7 @@ export function priceHandler(accounts: () => Accounts, options: BusinessRouteOpt
         const record = await table.record(target);
         const invite = record.business;
         if (!invite) return noBusiness();
-        const view = async (changed: typeof invite) => json(200, { business: businessView({ ...changed, userId: target }, record.subscription, await directory.describe(target), at) });
+        const view = async (changed: typeof invite) => json(200, { business: businessView({ ...changed, userId: target }, record.subscription, await directory.describe(target), at, await limitsOfAccount(table, record, at)) });
         if (!businessOpen(invite, at)) return json(409, { error: "business_ended", message: "Its Business access was ended: invite it again for a new price" });
         const on = businessSubscription(record.subscription);
         const subscriptionId = on?.providerSubscriptionId && stillOn(on, at) ? on.providerSubscriptionId : null;

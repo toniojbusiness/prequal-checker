@@ -20,6 +20,10 @@ export interface Entitlements {
 
 export const ENTITLEMENT_NAMES = ["maxDevices", "maxProfiles", "swapsPer30Days"] as const satisfies readonly (keyof Entitlements)[];
 
+/** The limits the owner's Admin panels set an account (limits.ts): its people and its computers. Its swaps stay the plan's, or the admin script's. */
+export const OWNER_LIMITS = ["maxProfiles", "maxDevices"] as const satisfies readonly (keyof Entitlements)[];
+export type OwnerLimit = (typeof OWNER_LIMITS)[number];
+
 /**
  * The captain's plans: OneProfile Pro, monthly, 2 computers; OneProfile Run, charged by the run as
  * each starts (runs.ts), 1 computer; 2 swaps a month each; and any number of people on both (the

@@ -30,8 +30,9 @@ export class Account extends Construct {
     api.route("GET", "/me", me.function);
 
     // Queries the account's partition; keys the sign-up's person with the fingerprint secret, to
-    // find their claim; reads whether a site's trial sign-up was taken for them (the account's runs
-    // partition), and takes one: a transaction of a put and an update.
+    // find their claim, a draft of which it makes a run's (an update); reads whether a site's trial
+    // sign-up was taken for them (the account's runs partition), and takes one: a transaction of a
+    // put and an update.
     const trialSignups = new BackendFunction(this, "TrialSignups", {
       ...props,
       handler: "trialSignups",

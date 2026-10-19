@@ -85,6 +85,14 @@ test("an invite sends the email, the price in cents and the note, and shows a ne
   assert.equal(seen.length, 2);
 });
 
+test("an invite sends its profiles and computers; the list says each account's limits and a new one's defaults", async () => {
+  const limits = { maxProfiles: 10, maxDevices: null, set: { maxProfiles: 10, maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: null }, profiles: 0, computers: 0 };
+  answers = [json(200, { business: { ...ACME, limits }, invited: true, temporaryPassword: "R4v#tQ9m-Lp2Xw7=nKs" }), json(200, { business: [{ ...ACME, limits }], defaults: { maxProfiles: null, maxDevices: null } })];
+  const view = await service().invite("ops@acme.example", 49900, "", { maxProfiles: 10, maxDevices: "plan" });
+  assert.deepEqual(JSON.parse(seen[0]!.body), { email: "ops@acme.example", priceCents: 49900, limits: { maxProfiles: 10, maxDevices: "plan" } });
+  assert.deepEqual([view.accounts[0]?.limits, view.defaults], [limits, { maxProfiles: null, maxDevices: null }]);
+});
+
 test("a price change and an end go to the account's routes, and each refusal is said in the owner's words", async () => {
   answers = [json(200, { business: { ...BRIGHT, priceCents: 59900 } }), json(200, { business: [BRIGHT] })];
   const changed = await service().changePrice(BRIGHT.userId, 59900);

@@ -16,11 +16,12 @@ import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, u
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
 import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { type AdminService, type SiteRequestService, UNKNOWN as ADMIN_UNKNOWN } from "./api/adminService";
+import type { LimitsService } from "./api/limitsService";
 import { TRIAL_USED_UP } from "./api/runService";
-import { atProfileLimit, claimRefusal, NO_PROFILE_LIMIT, profileLimitNote, TRIAL_SIGNUPS_ONLY } from "../shared/plan";
+import { atProfileLimit, claimRefusal, NO_PROFILE_LIMIT, profileLimitNote, saveRefusal, TRIAL_SIGNUPS_ONLY } from "../shared/plan";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
-import type { ClaimResult } from "./api/profileService";
+import { claimIdentity, type ClaimResult } from "./api/profileService";
 import { type StartedRun, UNCHARGED } from "./api/runService";
 import { builtBackend } from "./api/config";
 import { computerName } from "./api/deviceService";
@@ -57,7 +58,7 @@ import { missingReason } from "./adapters/questions";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { blockedNavigation, pageAddress, watchReplies } from "./siteReplies";
 import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
-import { answerSiteQuestion, loadProfile, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
+import { answerSiteQuestion, loadProfile, profileToSave, recordSiteQuestions, rememberAnswer, saveProfile, toView, validateProfile } from "./profile";
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
 import { sealMoveFile } from "./moveFile";
 import { answerMoveDialogs, forgetMoveFile, registerMoveFileIpc } from "./moveFileIpc";
@@ -340,6 +341,16 @@ const snapshotAdmin: Pick<AdminService, "overview" | "runs" | "customers" | "sit
     }
   : null;
 const snapshotSuggest: Pick<SiteRequestService, "suggest"> | null = snapshotAnswers ? { suggest: () => snapshotAnswers.suggest() } : null;
+/** --snapshot's answer to an account's limits saved: the limits asked for over a made-up account's 4 people and 2 computers, as the backend would answer them. */
+const snapshotLimits: Pick<LimitsService, "set"> | null = snapshotAnswers
+  ? {
+      set: async (_userId, settings) => {
+        const defaults = { maxProfiles: 2, maxDevices: 2 };
+        const applied = (name: "maxProfiles" | "maxDevices") => (settings[name] === "plan" ? defaults[name] : settings[name]);
+        return { maxProfiles: applied("maxProfiles"), maxDevices: applied("maxDevices"), set: settings, defaults, profiles: 4, computers: 2 };
+      },
+    }
+  : null;
 
 /** --snapshot's own gate, as it shows each screen: open on a made-up account of its temp userData, which no backend knows. */
 let snapshotGate: GateView | null = process.argv.includes("--snapshot") ? { state: "open", offline: false, problem: null } : null;
@@ -924,9 +935,11 @@ const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step" | "review-before-su
  * asked (signed out, no backend, a profile with no name); where the backend wasn't reached, or
  * refused for the account or this computer, it is the one known, and the run is said as it would be
  * then (POST /runs says why). Every run that calls the backend asks it: the sidebar's, a spool
- * job's and a command-line one's, test runs too, as each fills in the person's details.
+ * job's and a command-line one's, test runs too, as each fills in the person's details. A save of
+ * the profile's details asks it too (`draft`, claimedForSave), before they are written; a refusal
+ * then isn't the Account card's, as nothing was saved.
  */
-async function claimFor(profile: Profile, swap = false): Promise<{ fingerprint: string | null; view: ProfileClaimView | null }> {
+async function claimFor(profile: Profile, { swap = false, draft = false }: { swap?: boolean; draft?: boolean } = {}): Promise<{ fingerprint: string | null; view: ProfileClaimView | null }> {
   const service = backend();
   if (!service.api || !service.auth.signedIn()) return { fingerprint: null, view: null };
   const id = profileId();
@@ -934,7 +947,7 @@ async function claimFor(profile: Profile, swap = false): Promise<{ fingerprint: 
   const keep = profiles.saved.filter((other) => other !== id).map((other) => service.runs.profileCode(other));
   let result: ClaimResult | null;
   try {
-    result = await service.profiles.claimProfile(profile, { profile: service.runs.profileCode(id), keep, swap });
+    result = await service.profiles.claimProfile(profile, { profile: service.runs.profileCode(id), keep, swap, draft });
   } catch (err) {
     if (swap) throw err;
     return { fingerprint: await service.profiles.fingerprint(profile).catch(() => null), view: null };
@@ -953,8 +966,56 @@ async function claimFor(profile: Profile, swap = false): Promise<{ fingerprint: 
     nextSwapAt: result.nextSwapAt,
     tester: service.subscription.last().role === "tester",
   };
-  toSidebar("profiles:claim", view);
+  if (!draft || view.included) toSidebar("profiles:claim", view);
+  // A new person, or one given back: the account's people, as the profile card counts them, asked again.
+  if (view.included && view.change === "new") peopleChanged();
   return { fingerprint: result.fingerprint, view };
+}
+
+/**
+ * The person a save of the profile in use's details makes it (`profile`, as it would be saved:
+ * profileToSave), claimed before they are written (docs/profile-limits.md): another person past
+ * the plan's people throws why (saveRefusal), and nothing is saved. Where nothing could be asked
+ * (signed out, the backend unreached or refusing the account), the details are saved: their first
+ * run claims the person, and the backend refuses it there past the plan's.
+ */
+async function claimedForSave(profile: Profile): Promise<void> {
+  if (snapshotSaveRefused) throw new Error(saveRefusal(snapshotSaveRefused));
+  const { view } = await claimFor(profile, { draft: true });
+  if (view && !view.included) throw new Error(saveRefusal(view));
+}
+
+/** The account's people changed (a person claimed or given back): GET /me asked again, in the background, so the profile card's count follows. */
+function peopleChanged(): void {
+  if (snapshotGate || !backendApi?.api) return;
+  void backendApi.subscription.current({ timeoutMs: 10_000, retries: 1 }).catch(() => undefined);
+}
+
+/**
+ * A profile removed here (`code`, its code; `values`, what it was): its drafts given back
+ * (POST /profiles/release), the people its saves claimed that never ran. Where another profile
+ * here is the same person, that one claims it first, so it keeps its place. In the background,
+ * signed in alone: unreached, nothing is given back, and those people stay counted.
+ */
+async function releaseRemoved(code: string, values: Profile | null): Promise<void> {
+  const service = backend();
+  if (snapshotGate || !service.api || !service.auth.signedIn()) return;
+  try {
+    const person = values && claimIdentity(values)?.identity;
+    if (person) {
+      for (const other of profilesView().saved) {
+        const same = await loadProfile(path.join(profileStore(other).dir, "profile.bin")).catch(() => null);
+        if (same && claimIdentity(same)?.identity === person) {
+          await service.profiles.claimProfile(same, { profile: service.runs.profileCode(other), keep: [], draft: true });
+          break;
+        }
+      }
+    }
+    const released = await service.profiles.release(code);
+    if (released?.released) peopleChanged();
+  } catch (err) {
+    console.log(`A removed profile's people weren't given back: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 /** claimFor's fingerprint, for a run of `profile`: refused past the plan's people, it throws why (claimRefusal), and the run doesn't start. */
@@ -2929,10 +2990,14 @@ async function removeProfile(id: string): Promise<ProfilesView & { notice?: stri
   if (using) canChangeProfile();
   if (profilesView().profiles.length === 1) throw new Error("This is your only profile, so it can't be deleted");
   const { dir, partition } = profileStore(id);
+  // What its person was, and its code: its drafts are given back once it is gone (releaseRemoved).
+  const values = await loadProfile(path.join(dir, "profile.bin")).catch(() => null);
+  const code = backendApi?.api ? backendApi.runs.profileCode(id) : null;
   const failed = await revokeGmailOf(dir);
   // Checked again: a run may have started while Google was asked.
   if (using) canChangeProfile();
   deleteProfile(id);
+  if (code) void releaseRemoved(code, values);
   if (using) profileChanged();
   const storage = session.fromPartition(partition);
   await storage.clearStorageData();
@@ -2992,6 +3057,13 @@ function registerProfileIpc(): void {
     fromApp(event);
     return profileLimit();
   });
+  // The profile menu, or the editor of a blank profile, opened: a limit the owner changed since is asked for.
+  ipcMain.handle("profiles:limit-refresh", (event): void => {
+    fromApp(event);
+    if (Date.now() - limitAsked < LIMIT_ASK_MS) return;
+    limitAsked = Date.now();
+    peopleChanged();
+  });
   // Replace this person (the Account card): the profile in use's person takes one of the plan's
   // people's place, a person swap, as POST /profiles/claim decides. Not while a run is going, nor
   // for a profile not in use: its card was another profile's.
@@ -3002,7 +3074,7 @@ function registerProfileIpc(): void {
     if (id !== profileId()) throw new Error("Choose that profile first: Replace this person is for the profile in use.");
     const profile = await profileForRun();
     await sessionForRun();
-    const { view } = await claimFor(profile, true);
+    const { view } = await claimFor(profile, { swap: true });
     if (!view) throw new Error("Sign in to OneProfile to replace a person.");
     if (!view.included) throw new Error(claimRefusal(view));
     return view;
@@ -3118,12 +3190,18 @@ function registerIpc(): void {
     tell: (notice) => backend().auth.tell(notice),
   });
   registerBusinessIpc(fromSidebar, () => backend().business, (view) => toSidebar("business:status", view));
-  registerAdminIpc(fromSidebar, () => snapshotAdmin ?? backend().admin, () => snapshotSuggest ?? backend().siteRequests, async (name, text) => {
-    const { canceled, filePath } = await dialog.showSaveDialog(sidebar, { title: "Save the report", defaultPath: path.join(app.getPath("downloads"), name), filters: [{ name: "Report", extensions: ["json"] }] });
-    if (canceled || !filePath) return null;
-    await writeFile(filePath, text, { mode: 0o600 });
-    return filePath;
-  });
+  registerAdminIpc(
+    fromSidebar,
+    () => snapshotAdmin ?? backend().admin,
+    () => snapshotSuggest ?? backend().siteRequests,
+    async (name, text) => {
+      const { canceled, filePath } = await dialog.showSaveDialog(sidebar, { title: "Save the report", defaultPath: path.join(app.getPath("downloads"), name), filters: [{ name: "Report", extensions: ["json"] }] });
+      if (canceled || !filePath) return null;
+      await writeFile(filePath, text, { mode: 0o600 });
+      return filePath;
+    },
+    () => snapshotLimits ?? backend().limits,
+  );
   registerReportIpc(fromSidebar, {
     app: () => ({
       version: app.getVersion(),
@@ -3174,6 +3252,8 @@ function registerIpc(): void {
     const { active, saved } = profilesView();
     const limit = profileLimit();
     if (!saved.includes(active) && atProfileLimit(limit, saved.length)) throw new Error(profileLimitNote(limit));
+    // The person the details are, claimed before they are written: another person past the plan's people isn't saved.
+    await claimedForSave(await profileToSave(input));
     return profileView(await saveProfile(input));
   });
   ipcMain.handle("profile:otherAnswers", async (event): Promise<OfferedAnswer[]> => {
@@ -3753,6 +3833,23 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await js(`document.querySelector(".profile-form [name=accountPasswordLong]").scrollIntoView({ block: "center" })`);
   await both("profile-form-passwords");
   await js(`document.querySelector(".profile-form .secondary").click()`);
+  // The account's limit on people (docs/profile-limits.md): its count, then at it, New waits under
+  // the menu saying why, and the editor's save of another person is refused, nothing saved.
+  ui.send("profiles:limit", { max: 3, tester: true, used: 2 } satisfies ProfileLimit);
+  await js(`document.querySelector(".sidebar").scrollTop = 0`);
+  await both("profile-limit-count");
+  ui.send("profiles:limit", { max: 3, tester: true, used: 3 } satisfies ProfileLimit);
+  await js(`document.getElementById("profile-switch").click()`);
+  await both("profile-limit-full");
+  await js(`document.getElementById("profile-switch").click(); document.getElementById("profile-edit").click()`);
+  snapshotSaveRefused = { max: 3, tester: true };
+  await js(`(() => { const first = document.querySelector(".profile-form [name=firstName]"); first.value = "Robin"; document.querySelector(".profile-form button[type=submit]").click(); })()`);
+  while (!(await js(`!!document.querySelector(".profile-form .form-error:not([hidden])")`))) await new Promise((resolve) => setTimeout(resolve, 100));
+  await js(`document.querySelector(".profile-form .form-error").scrollIntoView({ block: "center" })`);
+  await both("profile-save-refused");
+  snapshotSaveRefused = null;
+  await js(`document.querySelector(".profile-form .secondary").click()`);
+  ui.send("profiles:limit", NO_PROFILE_LIMIT);
   const prequal = adapters.filter((a) => (a.kind ?? "prequal") === "prequal");
   const states: RunState[] = ["running", "needs-user", "ready-to-submit", "failed", "submitted", "stopped"];
   states.forEach((state, i) => sendStatus(prequal[i + 1]!.id, state, `Sample ${state} status`));
@@ -4342,7 +4439,7 @@ async function snapshotOwner(
   const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
   const { plan, devices, mac, pc } = given;
   const day = 86_400_000;
-  const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, issued: null, ...view } satisfies TestersView);
+  const testers = (view: Partial<TestersView>) => ui.send("testers:status", { state: "ready", testers: [], problem: null, notice: null, issued: null, defaults: { maxProfiles: 2, maxDevices: 2 }, ...view } satisfies TestersView);
   const inTesters = (code: string) => js(`(() => { const card = document.getElementById("testers-card"); ${code} })()`);
   plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", trialSignupsLeft: null, trialSignups: null });
   // The owner's account refers no one: GET /me says no referral for it.
@@ -4357,11 +4454,13 @@ async function snapshotOwner(
   await js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === "Manage").click()`);
   await both("account-owner-devices");
   await js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === "Done").click()`);
+  // A tester's own, none set: 2 people and 2 computers.
+  const testerLimits = { maxProfiles: 2, maxDevices: 2, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: 2, maxDevices: 2 }, profiles: 0, computers: 0 } as const;
   const rows: TestersView["testers"] = [
-    { userId: "7e57e700-0000-4000-8000-000000000001", email: "tess.tester@example.com", state: "ACTIVE", signedIn: false, grantedAt: new Date().toISOString(), endsAt: new Date(2026, 11, 1).toISOString(), cancelledAt: null },
-    { userId: "7e57e700-0000-4000-8000-000000000002", email: "ollie.reviewer@example.com", state: "ACTIVE", signedIn: true, grantedAt: new Date(Date.now() - 3 * day).toISOString(), endsAt: null, cancelledAt: null },
-    { userId: "7e57e700-0000-4000-8000-000000000003", email: "a-very-long-address-for-the-list@contractors.example.com", state: "ENDED", signedIn: true, grantedAt: new Date(Date.now() - 20 * day).toISOString(), endsAt: new Date(Date.now() - 2 * day).toISOString(), cancelledAt: null },
-    { userId: "7e57e700-0000-4000-8000-000000000004", email: "mara@example.com", state: "CANCELLED", signedIn: true, grantedAt: new Date(Date.now() - 30 * day).toISOString(), endsAt: null, cancelledAt: new Date(Date.now() - 9 * day).toISOString() },
+    { userId: "7e57e700-0000-4000-8000-000000000001", email: "tess.tester@example.com", state: "ACTIVE", signedIn: false, grantedAt: new Date().toISOString(), endsAt: new Date(2026, 11, 1).toISOString(), cancelledAt: null, limits: { ...testerLimits, maxProfiles: 3, set: { maxProfiles: 3, maxDevices: "plan" }, profiles: 3, computers: 1 } },
+    { userId: "7e57e700-0000-4000-8000-000000000002", email: "ollie.reviewer@example.com", state: "ACTIVE", signedIn: true, grantedAt: new Date(Date.now() - 3 * day).toISOString(), endsAt: null, cancelledAt: null, limits: { ...testerLimits, profiles: 1, computers: 2 } },
+    { userId: "7e57e700-0000-4000-8000-000000000003", email: "a-very-long-address-for-the-list@contractors.example.com", state: "ENDED", signedIn: true, grantedAt: new Date(Date.now() - 20 * day).toISOString(), endsAt: new Date(Date.now() - 2 * day).toISOString(), cancelledAt: null, limits: null },
+    { userId: "7e57e700-0000-4000-8000-000000000004", email: "mara@example.com", state: "CANCELLED", signedIn: true, grantedAt: new Date(Date.now() - 30 * day).toISOString(), endsAt: null, cancelledAt: new Date(Date.now() - 9 * day).toISOString(), limits: null },
   ];
   await js(`document.getElementById("admin-open").click()`);
   await settle();
@@ -4377,7 +4476,16 @@ async function snapshotOwner(
   testers({ testers: rows, notice: "ollie.reviewer@example.com already has an account: it's now a tester's, with its own password." });
   await both("admin-testers-granted");
   testers({ testers: rows });
-  await inTesters(`[...card.querySelectorAll(".tester .link")][1].click();`);
+  // A tester's limits, asked under its row: raised to 5, as the owner raises one at its 3.
+  await inTesters(`[...card.querySelectorAll(".tester .link")].find((b) => b.textContent === "Limits").click();`);
+  await inTesters(`const s = card.querySelector("[name=row-limits-max-profiles]"); s.value = "5"; s.dispatchEvent(new Event("change"));`);
+  await both("admin-testers-limits");
+  await inTesters(`[...card.querySelectorAll(".row-ask button")].find((b) => b.textContent === "Cancel").click();`);
+  // The invite with its limits chosen.
+  await inTesters(`const s = card.querySelector("[name=tester-max-profiles]"); s.value = "3"; s.dispatchEvent(new Event("change"));`);
+  await both("admin-testers-invite-limits");
+  await inTesters(`const s = card.querySelector("[name=tester-max-profiles]"); s.value = "plan"; s.dispatchEvent(new Event("change"));`);
+  await inTesters(`[...card.querySelectorAll(".tester .link")].filter((b) => b.textContent === "End access")[1].click();`);
   await both("admin-testers-cancel-confirm");
   await inTesters(`[...card.querySelectorAll("button")].find((b) => b.textContent === "Keep").click(); const i = card.querySelector("[name=tester-email]"); i.value = "not an email"; card.querySelector("form button[type=submit]").click();`);
   await both("admin-testers-invite-error");
@@ -4389,7 +4497,9 @@ async function snapshotOwner(
   await both("admin-testers-offline");
 
   // The Business panel: the invite, the accounts in each state, a price change and an end asked under their rows.
-  const business = (view: Partial<BusinessPanelView>) => ui.send("business:status", { state: "ready", accounts: [], problem: null, notice: null, issued: null, ...view } satisfies BusinessPanelView);
+  const business = (view: Partial<BusinessPanelView>) => ui.send("business:status", { state: "ready", accounts: [], problem: null, notice: null, issued: null, defaults: { maxProfiles: null, maxDevices: null }, ...view } satisfies BusinessPanelView);
+  // Business's own, none set: any number of each.
+  const businessLimits = { maxProfiles: null, maxDevices: null, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: null }, profiles: 0, computers: 0 } as const;
   const inBusiness = (code: string) => js(`(() => { const card = document.getElementById("business-card"); ${code} })()`);
   await js(`document.querySelector('.admin-nav-item[data-panel="business"]').click()`);
   await settle();
@@ -4398,11 +4508,11 @@ async function snapshotOwner(
   business({});
   await both("admin-business-empty");
   const accounts: BusinessPanelView["accounts"] = [
-    { userId: "b0000000-0000-4000-8000-000000000001", email: "ops@acme-lending.example", state: "INVITED", signedIn: false, priceCents: 49900, note: "Acme Lending, 12 seats, agreed on the Oct 14 call", invitedAt: new Date().toISOString(), periodEnd: null, endedAt: null, endsAt: null },
-    { userId: "b0000000-0000-4000-8000-000000000002", email: "it@brightpath-credit.example", state: "ACTIVE", signedIn: true, priceCents: 125000, note: "BrightPath Credit", invitedAt: new Date(Date.now() - 10 * day).toISOString(), periodEnd: new Date(Date.now() + 20 * day).toISOString(), endedAt: null, endsAt: null },
-    { userId: "b0000000-0000-4000-8000-000000000003", email: "billing@northwind-auto-finance-partners.example.com", state: "PAST_DUE", signedIn: true, priceCents: 29900, note: "", invitedAt: new Date(Date.now() - 40 * day).toISOString(), periodEnd: new Date(Date.now() - day).toISOString(), endedAt: null, endsAt: null },
-    { userId: "b0000000-0000-4000-8000-000000000004", email: "team@harbor-loans.example", state: "CANCELLED", signedIn: true, priceCents: 79900, note: "Harbor Loans: moving to their own tool", invitedAt: new Date(Date.now() - 50 * day).toISOString(), periodEnd: new Date(Date.now() + 12 * day).toISOString(), endedAt: new Date(Date.now() - 2 * day).toISOString(), endsAt: new Date(Date.now() + 12 * day).toISOString() },
-    { userId: "b0000000-0000-4000-8000-000000000005", email: "hello@summit-cu.example", state: "CANCELLED", signedIn: true, priceCents: 19900, note: "", invitedAt: new Date(Date.now() - 90 * day).toISOString(), periodEnd: null, endedAt: new Date(Date.now() - 30 * day).toISOString(), endsAt: new Date(Date.now() - 30 * day).toISOString() },
+    { userId: "b0000000-0000-4000-8000-000000000001", email: "ops@acme-lending.example", state: "INVITED", signedIn: false, priceCents: 49900, note: "Acme Lending, 12 seats, agreed on the Oct 14 call", invitedAt: new Date().toISOString(), periodEnd: null, endedAt: null, endsAt: null, limits: { ...businessLimits } },
+    { userId: "b0000000-0000-4000-8000-000000000002", email: "it@brightpath-credit.example", state: "ACTIVE", signedIn: true, priceCents: 125000, note: "BrightPath Credit", invitedAt: new Date(Date.now() - 10 * day).toISOString(), periodEnd: new Date(Date.now() + 20 * day).toISOString(), endedAt: null, endsAt: null, limits: { ...businessLimits, maxProfiles: 25, set: { maxProfiles: 25, maxDevices: "plan" }, profiles: 18, computers: 6 } },
+    { userId: "b0000000-0000-4000-8000-000000000003", email: "billing@northwind-auto-finance-partners.example.com", state: "PAST_DUE", signedIn: true, priceCents: 29900, note: "", invitedAt: new Date(Date.now() - 40 * day).toISOString(), periodEnd: new Date(Date.now() - day).toISOString(), endedAt: null, endsAt: null, limits: { ...businessLimits, profiles: 9, computers: 4 } },
+    { userId: "b0000000-0000-4000-8000-000000000004", email: "team@harbor-loans.example", state: "CANCELLED", signedIn: true, priceCents: 79900, note: "Harbor Loans: moving to their own tool", invitedAt: new Date(Date.now() - 50 * day).toISOString(), periodEnd: new Date(Date.now() + 12 * day).toISOString(), endedAt: new Date(Date.now() - 2 * day).toISOString(), endsAt: new Date(Date.now() + 12 * day).toISOString(), limits: { ...businessLimits, profiles: 5, computers: 2 } },
+    { userId: "b0000000-0000-4000-8000-000000000005", email: "hello@summit-cu.example", state: "CANCELLED", signedIn: true, priceCents: 19900, note: "", invitedAt: new Date(Date.now() - 90 * day).toISOString(), periodEnd: null, endedAt: new Date(Date.now() - 30 * day).toISOString(), endsAt: new Date(Date.now() - 30 * day).toISOString(), limits: null },
   ];
   business({ accounts, notice: "Invited ops@acme-lending.example to Business.", issued: { email: "ops@acme-lending.example", password: "R4v#tQ9m-Lp2Xw7=nKs" } });
   await both("admin-business-invited");
@@ -4561,17 +4671,17 @@ async function snapshotAdminPanels(both: (name: string) => Promise<void>, given:
   await both("admin-runs-offline");
 
   const customers: CustomerRow[] = [
-    { userId: "c0000000-0000-4000-8000-000000000001", email: "jordan.lee@example.com", createdAt: ago(0), signedIn: true, state: "TRIAL", plan: "trial", computers: 1, lastSeenAt: ago(0) },
-    { userId: "c0000000-0000-4000-8000-000000000002", email: "priya.n@example.com", createdAt: ago(1), signedIn: true, state: "NEW", plan: "none", computers: 0, lastSeenAt: null },
-    { userId: "c0000000-0000-4000-8000-000000000003", email: "marcus.whitfield-longname@credit-builders.example.com", createdAt: ago(3), signedIn: true, state: "ACTIVE", plan: "pro", computers: 2, lastSeenAt: ago(1) },
-    { userId: "c0000000-0000-4000-8000-000000000004", email: "ana@example.com", createdAt: ago(6), signedIn: true, state: "ACTIVE", plan: "run", computers: 1, lastSeenAt: ago(2) },
-    { userId: "c0000000-0000-4000-8000-000000000005", email: "it@brightpath-credit.example", createdAt: ago(10), signedIn: true, state: "ACTIVE", plan: "business", computers: 6, lastSeenAt: ago(0) },
-    { userId: "c0000000-0000-4000-8000-000000000006", email: "ops@acme-lending.example", createdAt: ago(12), signedIn: false, state: "INVITED", plan: "business", computers: 0, lastSeenAt: null },
-    { userId: "c0000000-0000-4000-8000-000000000007", email: "tess.tester@example.com", createdAt: ago(14), signedIn: true, state: "TESTER", plan: "tester", computers: 1, lastSeenAt: ago(4) },
-    { userId: "c0000000-0000-4000-8000-000000000008", email: "sam.k@example.com", createdAt: ago(20), signedIn: true, state: "PAST_DUE", plan: "pro", computers: 1, lastSeenAt: ago(5) },
-    { userId: "c0000000-0000-4000-8000-000000000009", email: "lee.r@example.com", createdAt: ago(33), signedIn: true, state: "CANCELLED", plan: "pro", computers: 1, lastSeenAt: ago(9) },
-    { userId: "c0000000-0000-4000-8000-000000000010", email: "chris@example.com", createdAt: ago(41), signedIn: true, state: "EXPIRED", plan: "none", computers: 1, lastSeenAt: ago(30) },
-    { userId: "c0000000-0000-4000-8000-000000000011", email: "", createdAt: ago(60), signedIn: false, state: "EXPIRED", plan: "none", computers: 0, lastSeenAt: null },
+    { userId: "c0000000-0000-4000-8000-000000000001", email: "jordan.lee@example.com", createdAt: ago(0), signedIn: true, state: "TRIAL", plan: "trial", computers: 1, lastSeenAt: ago(0), limits: { maxProfiles: null, maxDevices: 2, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 2 }, profiles: 1, computers: 1 } },
+    { userId: "c0000000-0000-4000-8000-000000000002", email: "priya.n@example.com", createdAt: ago(1), signedIn: true, state: "NEW", plan: "none", computers: 0, lastSeenAt: null, limits: null },
+    { userId: "c0000000-0000-4000-8000-000000000003", email: "marcus.whitfield-longname@credit-builders.example.com", createdAt: ago(3), signedIn: true, state: "ACTIVE", plan: "pro", computers: 2, lastSeenAt: ago(1), limits: { maxProfiles: 5, maxDevices: 2, set: { maxProfiles: 5, maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 2 }, profiles: 4, computers: 2 } },
+    { userId: "c0000000-0000-4000-8000-000000000004", email: "ana@example.com", createdAt: ago(6), signedIn: true, state: "ACTIVE", plan: "run", computers: 1, lastSeenAt: ago(2), limits: { maxProfiles: null, maxDevices: 1, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 1 }, profiles: 3, computers: 1 } },
+    { userId: "c0000000-0000-4000-8000-000000000005", email: "it@brightpath-credit.example", createdAt: ago(10), signedIn: true, state: "ACTIVE", plan: "business", computers: 6, lastSeenAt: ago(0), limits: { maxProfiles: 25, maxDevices: null, set: { maxProfiles: 25, maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: null }, profiles: 18, computers: 6 } },
+    { userId: "c0000000-0000-4000-8000-000000000006", email: "ops@acme-lending.example", createdAt: ago(12), signedIn: false, state: "INVITED", plan: "business", computers: 0, lastSeenAt: null, limits: { maxProfiles: null, maxDevices: null, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: null }, profiles: 0, computers: 0 } },
+    { userId: "c0000000-0000-4000-8000-000000000007", email: "tess.tester@example.com", createdAt: ago(14), signedIn: true, state: "TESTER", plan: "tester", computers: 1, lastSeenAt: ago(4), limits: { maxProfiles: 3, maxDevices: 2, set: { maxProfiles: 3, maxDevices: "plan" }, defaults: { maxProfiles: 2, maxDevices: 2 }, profiles: 4, computers: 1 } },
+    { userId: "c0000000-0000-4000-8000-000000000008", email: "sam.k@example.com", createdAt: ago(20), signedIn: true, state: "PAST_DUE", plan: "pro", computers: 1, lastSeenAt: ago(5), limits: { maxProfiles: null, maxDevices: 2, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 2 }, profiles: 2, computers: 1 } },
+    { userId: "c0000000-0000-4000-8000-000000000009", email: "lee.r@example.com", createdAt: ago(33), signedIn: true, state: "CANCELLED", plan: "pro", computers: 1, lastSeenAt: ago(9), limits: { maxProfiles: null, maxDevices: 2, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 2 }, profiles: 1, computers: 1 } },
+    { userId: "c0000000-0000-4000-8000-000000000010", email: "chris@example.com", createdAt: ago(41), signedIn: true, state: "EXPIRED", plan: "none", computers: 1, lastSeenAt: ago(30), limits: { maxProfiles: null, maxDevices: 2, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 2 }, profiles: 1, computers: 1 } },
+    { userId: "c0000000-0000-4000-8000-000000000011", email: "", createdAt: ago(60), signedIn: false, state: "EXPIRED", plan: "none", computers: 0, lastSeenAt: null, limits: null },
   ];
   answers.customers = new Promise(() => undefined);
   await nav("customers");
@@ -4580,6 +4690,11 @@ async function snapshotAdminPanels(both: (name: string) => Promise<void>, given:
   await nav("overview");
   await nav("customers");
   await both("admin-customers");
+  // A customer's limits, asked under its row: lowered below the people it has, saying what that does.
+  await js(`[...document.querySelectorAll("#customers-card .customer-row .link")].find((b) => b.textContent === "Limits").click()`);
+  await js(`(() => { const s = document.querySelector("#customers-card [name=row-limits-max-profiles]"); s.value = "3"; s.dispatchEvent(new Event("change")); })()`);
+  await both("admin-customers-limits");
+  await js(`[...document.querySelectorAll("#customers-card .row-ask button")].find((b) => b.textContent === "Cancel").click()`);
   await js(`(() => { const i = document.querySelector("[name=customers-search]"); i.value = "example.com lee"; i.dispatchEvent(new Event("input")); })()`);
   await both("admin-customers-search");
   await js(`(() => { const i = document.querySelector("[name=customers-search]"); i.value = "nobody"; i.dispatchEvent(new Event("input")); })()`);
@@ -5861,6 +5976,13 @@ function accountChanged(view: AuthView): void {
 function gateNow(): GateView {
   return snapshotGate ?? backend().gate.view();
 }
+
+/** For --snapshot: a save's claim refused, as the backend would refuse another person at the limit (profile-save-refused). */
+let snapshotSaveRefused: { max: number; tester: boolean } | null = null;
+
+/** How often the profile menu may ask the backend again for the limit on profiles (profiles:limit-refresh), and when it last did. */
+const LIMIT_ASK_MS = 60_000;
+let limitAsked = 0;
 
 /** For --snapshot: the limit on profiles its screens show, in place of the backend's. */
 let snapshotLimit: ProfileLimit | null = null;

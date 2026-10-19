@@ -2,6 +2,7 @@ import { type AdminFetched, CUSTOMER_PLANS, CUSTOMER_STATES, type CustomerPlan, 
 import { ApiError, type ApiClient } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
 import type { AdminOverview, AdminRuns, CustomerList, ReportList, ReportWhole, SiteRequestChanged, SiteRequestDomain, SiteRequestList, SiteSuggested } from "./contract";
+import { limitsViewOf } from "./limitsService";
 
 /** Nothing known: not asked yet, or not the owner's account. */
 export const UNKNOWN = { state: "unknown", data: null, problem: null } as const;
@@ -158,7 +159,7 @@ function runsOf(answer: AdminRuns): RunsFigures {
 function customersOf(answer: CustomerList): CustomerRow[] {
   return (Array.isArray(answer?.customers) ? answer.customers : []).flatMap((customer) =>
     typeof customer?.userId === "string" && CUSTOMER_STATES.includes(customer.state) && CUSTOMER_PLANS.includes(customer.plan)
-      ? [{ userId: customer.userId, email: text(customer.email), createdAt: time(customer.createdAt), signedIn: customer.signedIn === true, state: customer.state, plan: customer.plan, computers: count(customer.computers), lastSeenAt: time(customer.lastSeenAt) }]
+      ? [{ userId: customer.userId, email: text(customer.email), createdAt: time(customer.createdAt), signedIn: customer.signedIn === true, state: customer.state, plan: customer.plan, computers: count(customer.computers), lastSeenAt: time(customer.lastSeenAt), limits: limitsViewOf(customer.limits) }]
       : [],
   );
 }

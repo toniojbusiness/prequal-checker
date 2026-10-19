@@ -164,7 +164,17 @@ test("the owner invites a tester by email: the account is made with a temporary 
   assert.equal(invited, true);
   assert.equal(password, t.passwords[0]);
   assert.deepEqual(t.invites, ["tess.tester@example.com"]);
-  assert.deepEqual(tester, { userId: tester.userId, email: "tess.tester@example.com", state: "ACTIVE", signedIn: false, grantedAt: "2026-10-14T12:00:00Z", endsAt: "2026-11-30T00:00:00Z", cancelledAt: null });
+  assert.deepEqual(tester, {
+    userId: tester.userId,
+    email: "tess.tester@example.com",
+    state: "ACTIVE",
+    signedIn: false,
+    grantedAt: "2026-10-14T12:00:00Z",
+    endsAt: "2026-11-30T00:00:00Z",
+    cancelledAt: null,
+    // A tester's own, none set: 2 people and 2 computers.
+    limits: { maxProfiles: 2, maxDevices: 2, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: 2, maxDevices: 2 }, profiles: 0, computers: 0 },
+  });
   assert.deepEqual(t.item(`USER#${tester.userId}`, "TESTER"), { GSI1PK: "TESTERS", GSI1SK: `USER#${tester.userId}`, grantedBy: OWNER, grantedAt: "2026-10-14T12:00:00Z", endsAt: "2026-11-30T00:00:00Z" });
   assert.deepEqual(t.audits, [{ at: "2026-10-14T12:00:00Z", actor: OWNER, action: "tester.invite", target: tester.userId, endsAt: "2026-11-30T00:00:00Z", invited: true }]);
   const kept = JSON.stringify([t.keys().map((k) => t.item(...(k.split("|") as [string, string]))), t.audits]);

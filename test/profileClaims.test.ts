@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import { ApiClient } from "../src/main/api/apiClient";
-import { anchorIdentity, claimIdentity, normalizedIdentity, partialIdentity, profileFingerprint, ProfileService } from "../src/main/api/profileService";
+import { anchorIdentity, claimIdentity, nameAnchors, normalizedIdentity, partialIdentity, profileFingerprint, ProfileService } from "../src/main/api/profileService";
 
 const SAM = { firstName: "Sam", lastName: "Sample", dateOfBirth: "1990-01-01", ssn: "123456789", addressLine1: "1 Example Street", zip: "00000" };
 
@@ -69,16 +69,43 @@ test("a profile is claimed with its fingerprint, from the account's salt, for it
   assert.deepEqual(await service().claimProfile(SAM, FOR), { included: true, used: 1, max: 2, change: "new", swapsLeft: 2, swapsPer30Days: 2, nextSwapAt: null, replaceable: false, fingerprint });
   assert.deepEqual(seen.map((request) => `${request.method} ${request.url}`), ["GET /me", "POST /profiles/claim"]);
   const sent = JSON.parse(seen[1]?.body ?? "");
-  assert.deepEqual(Object.keys(sent), ["fingerprint", "profile", "replaces", "anchor", "keep"]);
+  assert.deepEqual(Object.keys(sent), ["fingerprint", "profile", "replaces", "anchor", "anchors", "keep"]);
   assert.equal(sent.fingerprint, fingerprint);
   assert.equal(sent.profile, P1);
   // The other profiles' codes, whose people a swap keeps: never the profile's own.
   assert.deepEqual(sent.keep, [P2]);
   // The same profile's fingerprints from before it had its SSN or date of birth, for the backend to move a claim by.
   assert.equal(sent.replaces.length, 3);
-  // Its date of birth and SSN's, which stays the same while its name is corrected.
+  // Its date of birth and SSN's, which stays the same while its name is corrected; its name's with each, the same while the other is.
   assert.equal(sent.anchor, await profileFingerprint(anchorIdentity(SAM) ?? "", "the-account-salt"));
+  assert.deepEqual(sent.anchors, await Promise.all(nameAnchors(SAM).map((anchor) => profileFingerprint(anchor, "the-account-salt"))));
   assert.ok(!seen.some((request) => /123456789|Sample|1990/.test(request.body)));
+  // A run's claim: no draft. A save's: a draft, until its person runs.
+  assert.equal(sent.draft, undefined);
+  answers = [json(200, { userId: "u", profiles: { used: 1, max: 2, salt: "the-account-salt" } }), json(200, { profile: { new: false, change: "same" }, profiles: { used: 1, max: 2 } })];
+  seen = [];
+  await service().claimProfile(SAM, { ...FOR, draft: true });
+  assert.equal(JSON.parse(seen.at(-1)?.body ?? "{}").draft, true);
+});
+
+test("a removed profile's drafts are given back by its code; signed out, nothing is asked", async () => {
+  answers = [json(200, { released: 1, profiles: { used: 2 } })];
+  seen = [];
+  assert.deepEqual(await service().release(P1), { released: 1, profiles: { used: 2 } });
+  assert.deepEqual([seen[0]?.method, seen[0]?.url, JSON.parse(seen[0]?.body ?? "")], ["POST", "/profiles/release", { profile: P1 }]);
+  seen = [];
+  assert.equal(await service(false).release(P1), null);
+  assert.equal(seen.length, 0);
+});
+
+test("the name's anchors are the name with the date of birth, and with the SSN: one of the three corrected keeps one; none without the whole identity", () => {
+  assert.deepEqual(nameAnchors(SAM), ["oneprofile-person-name-birth-v1|sam|sample|1990-01-01", "oneprofile-person-name-ssn-v1|sam|sample|123456789"]);
+  const [birth, ssn] = nameAnchors(SAM);
+  assert.equal(nameAnchors({ ...SAM, ssn: "987654321" })[0], birth, "the SSN corrected: the name and date of birth stay");
+  assert.equal(nameAnchors({ ...SAM, dateOfBirth: "1991-02-02" })[1], ssn, "the date of birth corrected: the name and SSN stay");
+  assert.equal(nameAnchors({ ...SAM, firstName: "SAM", lastName: "Sample-" })[0], birth, "the name as normalizedIdentity takes it");
+  assert.deepEqual(nameAnchors({ ...SAM, ssn: "" }), []);
+  assert.deepEqual(claimIdentity(SAM)?.anchors, nameAnchors(SAM));
 });
 
 test("past the plan's people, the profile isn't included: whether a swap could take it on, the swaps left and when the next frees up", async () => {
@@ -153,7 +180,7 @@ test("a partial identity is the name and address, case, accents and punctuation 
   assert.equal(partialIdentity(SAM, { dateOfBirth: true, ssn: true }), "oneprofile-person-partial-v1|sam|sample|1examplestreet|00000|1990-01-01|123456789");
   assert.notEqual(partialIdentity({ ...SAM, zip: "00001" }, keep), partialIdentity(SAM, keep));
   assert.equal(partialIdentity({ ...SAM, addressLine1: "" }, keep), null);
-  assert.deepEqual(claimIdentity({ ...SAM, ssn: "", dateOfBirth: "" }), { identity: partialIdentity(SAM, keep), partial: true, parts: [], replaces: [], anchor: null });
+  assert.deepEqual(claimIdentity({ ...SAM, ssn: "", dateOfBirth: "" }), { identity: partialIdentity(SAM, keep), partial: true, parts: [], replaces: [], anchor: null, anchors: [] });
   assert.deepEqual(claimIdentity({ ...SAM, ssn: "" })?.parts, ["dateOfBirth"]);
   assert.equal(claimIdentity({ ...SAM, ssn: "" })?.partial, true);
   assert.equal(claimIdentity(SAM)?.identity, normalizedIdentity(SAM));

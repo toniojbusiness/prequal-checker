@@ -3,6 +3,8 @@ import { DynamoDBDocumentClient, ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { type AccountRecord, emptyRecord, sortInto } from "./accounts.ts";
 import { type AccountState, accountStatus, type AccountStatus } from "./accountState.ts";
 import { PLAN_PRICES_CENTS, YEARLY_PRICES_CENTS } from "./payments.ts";
+import { isPlan, type PlanId } from "./plans.ts";
+import { limitsView, type LimitsView } from "./limits.ts";
 import type { Log } from "./log.ts";
 import type { People, Person } from "./people.ts";
 import type { RunItem } from "./runs.ts";
@@ -19,18 +21,21 @@ import type { Billed } from "./stripe.ts";
 /** The items an account's state is worked out from, every OneProfile Run run and every trial sign-up: the rest of the table is left out. */
 export interface Snapshot {
   records: Map<string, AccountRecord>;
+  /** The plans' PLAN# items, where seeded: what an account's limits are over (limits.ts). */
+  plans: Map<PlanId, Record<string, unknown>>;
   runs: (RunItem & { userId: string })[];
   /** When each of the trial's sign-ups was taken (POST /trial/signups): nothing of its site or profile, whose codes are the app's. */
   trialSignups: { userId: string; takenAt: string }[];
 }
 
-/** The sort keys a snapshot reads: an account's items that decide its state, and its devices and runs. */
-const WHOLE = ["ACCOUNT", "TRIAL", "SUBSCRIPTION", "TESTER", "BUSINESS", "USAGE"];
+/** The sort keys a snapshot reads: an account's items that decide its state and its limits (its ENTITLEMENTS, and the plans'), and its devices and runs. */
+const WHOLE = ["ACCOUNT", "TRIAL", "SUBSCRIPTION", "TESTER", "BUSINESS", "USAGE", "ENTITLEMENTS"];
 const PREFIXES = ["DEVICE#", "RUN#", "TRIALSIGNUP#"];
 
 /** `items` (the table's, as a scan reads them) sorted into each account's record and the runs; any other kind left out. */
 export function snapshotOf(items: Iterable<Record<string, unknown>>): Snapshot {
   const records = new Map<string, AccountRecord>();
+  const plans: Snapshot["plans"] = new Map();
   const runs: Snapshot["runs"] = [];
   const trialSignups: Snapshot["trialSignups"] = [];
   for (const { PK, SK, ...item } of items) {
@@ -41,6 +46,8 @@ export function snapshotOf(items: Iterable<Record<string, unknown>>): Snapshot {
       const record = records.get(userId) ?? emptyRecord();
       records.set(userId, record);
       sortInto(record, sk, item);
+    } else if (pk.startsWith("PLAN#") && sk === "ENTITLEMENTS" && isPlan(pk.slice("PLAN#".length))) {
+      plans.set(pk.slice("PLAN#".length) as PlanId, item);
     } else if (pk.startsWith("RUNS#") && sk.startsWith("RUN#")) {
       runs.push({ ...(item as unknown as RunItem), userId: pk.slice("RUNS#".length) });
     } else if (pk.startsWith("RUNS#") && sk.startsWith("TRIALSIGNUP#") && typeof item.takenAt === "string") {
@@ -49,7 +56,7 @@ export function snapshotOf(items: Iterable<Record<string, unknown>>): Snapshot {
   }
   // An account deleted is no customer: its mark (accountData.ts) stays a day, and nothing else.
   for (const [userId, record] of records) if (record.account?.deletedAt) records.delete(userId);
-  return { records, runs, trialSignups };
+  return { records, plans, runs, trialSignups };
 }
 
 export interface Everything {
@@ -126,6 +133,8 @@ export interface CustomerView {
   computers: number;
   /** When one of its computers was last seen. */
   lastSeenAt: string | null;
+  /** Its limits on people and computers (docs/profile-limits.md), and what it has of them. */
+  limits: LimitsView;
 }
 
 /** How `record`'s account stands at `now`, `owner` where it is in the owner's group (its token's group, people.ts' owners). */
@@ -148,10 +157,11 @@ export function customersOf(snapshot: Snapshot, people: readonly Person[], owner
   return [...listed.values()]
     .map((person) => {
       const record = snapshot.records.get(person.userId) ?? emptyRecord();
-      const { state, plan } = standing(record, owners.has(person.userId), now);
+      const { status, state, plan } = standing(record, owners.has(person.userId), now);
       const active = record.devices.filter((device) => device.status === "ACTIVE");
       const seen = record.devices.map((device) => device.lastSeenAt).filter((at): at is string => typeof at === "string").sort();
-      return { userId: person.userId, email: person.email, createdAt: person.createdAt ?? record.account?.createdAt ?? null, signedIn: person.signedIn, state, plan, computers: active.length, lastSeenAt: seen.at(-1) ?? null };
+      const limits = limitsView(record, status, status.plan && status.role !== "tester" ? (snapshot.plans.get(status.plan) ?? null) : null);
+      return { userId: person.userId, email: person.email, createdAt: person.createdAt ?? record.account?.createdAt ?? null, signedIn: person.signedIn, state, plan, computers: active.length, lastSeenAt: seen.at(-1) ?? null, limits };
     })
     .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? "") || a.userId.localeCompare(b.userId));
 }

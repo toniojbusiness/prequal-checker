@@ -323,6 +323,59 @@ test("a partial claim is put marked partial with its parts; a move is one transa
   });
 });
 
+test("a run makes a draft claim a run's; a removal gives back the profile's drafts as read, and as many people, all or none", async () => {
+  const { sent, accounts } = table();
+  assert.equal(await accounts.ranProfile("u", "k"), "written");
+  assert.deepEqual((sent[0] as UpdateCommand).input, {
+    TableName: "prequal-checker-test",
+    Key: { PK: "USER#u", SK: "PROFILE#k" },
+    UpdateExpression: "REMOVE #draft",
+    ConditionExpression: "attribute_exists(PK) AND attribute_exists(#draft)",
+    ExpressionAttributeNames: { "#draft": "draft" },
+  });
+  await accounts.rebindProfile("u", "k", { profile: "c", anchors: ["b", "s"], ran: true });
+  assert.deepEqual([(sent[1] as UpdateCommand).input.UpdateExpression, (sent[1] as UpdateCommand).input.ExpressionAttributeValues], ["SET #profile = :profile, #anchors = if_not_exists(#anchors, :anchors) REMOVE #draft", { ":profile": "c", ":anchors": ["b", "s"] }]);
+  assert.equal(await accounts.releaseProfiles("u", []), "written");
+  assert.equal(sent.length, 2, "nothing to give back: nothing sent");
+  await accounts.releaseProfiles("u", [{ key: "k", claimedAt: "t", profile: "c", draft: true }, { key: "k2", claimedAt: "t", profile: "c", draft: true }]);
+  const [first, , account] = (sent[2] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(first?.Delete, {
+    TableName: "prequal-checker-test",
+    Key: { PK: "USER#u", SK: "PROFILE#k" },
+    ConditionExpression: "attribute_exists(PK) AND #draft = :true AND #profile = :profile",
+    ExpressionAttributeNames: { "#draft": "draft", "#profile": "profile" },
+    ExpressionAttributeValues: { ":true": true, ":profile": "c" },
+  });
+  assert.deepEqual(account?.Update, { TableName: "prequal-checker-test", Key: { PK: "USER#u", SK: "ACCOUNT" }, UpdateExpression: "SET activeProfiles = activeProfiles - :n", ConditionExpression: "attribute_exists(PK) AND activeProfiles >= :n", ExpressionAttributeValues: { ":n": 2 } });
+  const raced = table(() => {
+    throw cancelled("ConditionalCheckFailed", "None", "None");
+  });
+  assert.equal(await raced.accounts.releaseProfiles("u", [{ key: "k", claimedAt: "t", profile: "c", draft: true }]), "conflict");
+});
+
+test("the owner's limits set the ENTITLEMENTS item's people and computers, \"plan\" removing one, with who and when, and their record in one transaction", async () => {
+  const { sent, accounts } = table();
+  const audit = { at: "t", actor: "o", action: "limits.set" as const, target: "u", maxProfiles: 3, maxDevices: "plan" as const };
+  await accounts.setLimits("u", { settings: { maxProfiles: 3, maxDevices: "plan" }, at: "t", by: "o" }, audit);
+  const [limits, record] = (sent[0] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(limits?.Update, {
+    TableName: "prequal-checker-test",
+    Key: { PK: "USER#u", SK: "ENTITLEMENTS" },
+    UpdateExpression: "SET #maxProfiles = :maxProfiles, #grantedBy = :grantedBy, #grantedAt = :grantedAt, #reason = :reason REMOVE #maxDevices",
+    ExpressionAttributeNames: { "#maxProfiles": "maxProfiles", "#grantedBy": "grantedBy", "#grantedAt": "grantedAt", "#reason": "reason", "#maxDevices": "maxDevices" },
+    ExpressionAttributeValues: { ":maxProfiles": 3, ":grantedBy": "o", ":grantedAt": "t", ":reason": "set from the Admin panel" },
+  });
+  assert.deepEqual([record?.Put?.Item?.PK, record?.Put?.Item?.action, record?.Put?.Item?.maxProfiles], ["AUDIT", "limits.set", 3]);
+  // Any number: null, kept as one.
+  await accounts.setLimits("u", { settings: { maxProfiles: null, maxDevices: 4 }, at: "t", by: "o" }, audit);
+  assert.deepEqual(((sent[1] as TransactWriteCommand).input.TransactItems ?? [])[0]?.Update?.ExpressionAttributeValues, { ":maxProfiles": null, ":maxDevices": 4, ":grantedBy": "o", ":grantedAt": "t", ":reason": "set from the Admin panel" });
+  // With an invite: the grant, the limits and the record, together.
+  await accounts.grantTester("u", { grantedBy: "o", grantedAt: "t" }, audit, { settings: { maxProfiles: 3, maxDevices: "plan" }, at: "t", by: "o" });
+  assert.deepEqual(((sent[2] as TransactWriteCommand).input.TransactItems ?? []).map((item) => Object.keys(item)[0]), ["Put", "Update", "Put"]);
+  await accounts.inviteBusiness("u", { invitedBy: "o", invitedAt: "t", priceCents: 100, priceId: "p" }, audit, { settings: { maxProfiles: 3, maxDevices: "plan" }, at: "t", by: "o" });
+  assert.deepEqual(((sent[3] as TransactWriteCommand).input.TransactItems ?? []).map((item) => Object.keys(item)[0]), ["Put", "Update", "Put"]);
+});
+
 test("the owner's computers and people are counted with no limit in the condition", async () => {
   const { sent, accounts } = table();
   await accounts.registerDevice("u", { version: 3, device: DEVICE, was: null, maxDevices: null });
@@ -442,7 +495,14 @@ test("every write names in its expressions each name and value it is sent, as Dy
     await accounts.moveProfile("u", { from, to: { key: "k", claimedAt: "t" } });
     await accounts.moveProfile("u", { from, to: { key: "k", claimedAt: "t" }, counted: { version: 0, field: "recentCorrections", times: ["t"] } });
   }
-  for (const anchor of ["n", undefined]) await accounts.rebindProfile("u", "k", { profile: "c", ...(anchor ? { anchor } : {}) });
+  for (const anchor of ["n", undefined]) for (const anchors of [["b", "s"], undefined]) for (const ran of [true, false]) await accounts.rebindProfile("u", "k", { profile: "c", ...(anchor ? { anchor } : {}), ...(anchors ? { anchors } : {}), ran });
+  await accounts.ranProfile("u", "k");
+  await accounts.releaseProfiles("u", [{ key: "k", claimedAt: "t", profile: "c", draft: true }, { key: "k2", claimedAt: "t", profile: "c", draft: true }]);
+  for (const settings of [{ maxProfiles: 3, maxDevices: "plan" as const }, { maxProfiles: "plan" as const, maxDevices: null }, { maxProfiles: "plan" as const, maxDevices: "plan" as const }, { maxProfiles: 5, maxDevices: 2 }]) {
+    await accounts.setLimits("u", { settings, at: "t", by: "o" }, { at: "t", actor: "o", action: "limits.set", target: "u" });
+  }
+  await accounts.grantTester("u", { grantedBy: "o", grantedAt: "t" }, { at: "t", actor: "o", action: "tester.invite", target: "u" }, { settings: { maxProfiles: 3, maxDevices: "plan" }, at: "t", by: "o" });
+  await accounts.inviteBusiness("u", { invitedBy: "o", invitedAt: "t", priceCents: 100, priceId: "p" }, { at: "t", actor: "o", action: "business.invite", target: "u" }, { settings: { maxProfiles: null, maxDevices: 4 }, at: "t", by: "o" });
   for (const last of [true, false]) for (const seen of [0, 3]) await accounts.takeTrialSignup("u", { profile: "p", site: "s", person: "h", at: "t", seen, last });
   await accounts.startTrial("u", TRIAL);
   await accounts.acceptTerms("u", { version: "2026-10", at: "t", installationId: null, network: null });

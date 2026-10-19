@@ -31,35 +31,36 @@ export class Business extends Construct {
 
     // Reads the owner's partition and the account's; makes the account with a temporary password and
     // no email (or reads the one there); makes its Stripe price, archiving an ended invitation's;
-    // puts its invitation and the record of it (a transaction of two puts).
+    // puts its invitation, its limits and the record of it (a transaction of two puts and an
+    // update), and reads Business's plan for its limits.
     const create = new BackendFunction(this, "Create", { ...props, handler: "adminBusinessCreate", description: "POST /admin/business: the owner invites an account to OneProfile Business at a monthly price", environment, timeout });
-    data.grant(create.role, "dynamodb:Query", "dynamodb:PutItem");
+    data.grant(create.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
     create.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"], resources: [auth.userPool.userPoolArn] }));
     stripeKey.grantRead(create.role);
     api.route("POST", "/admin/business", create.function, { throttle });
 
     // Reads the owner's partition, the invitations from GSI1, each account's partition (its
-    // subscription), and each one's email from the user pool.
+    // subscription and limits) and its plan, and each one's email from the user pool.
     const list = new BackendFunction(this, "List", { ...props, handler: "adminBusinessList", description: "GET /admin/business: the owner's Business accounts", environment: { TABLE_NAME: data.table.tableName, USER_POOL_ID: auth.userPool.userPoolId } });
-    data.grant(list.role, "dynamodb:Query");
+    data.grant(list.role, "dynamodb:Query", "dynamodb:GetItem");
     data.grantIndexQuery(list.role);
     list.role.addToPrincipalPolicy(getUser);
     api.route("GET", "/admin/business", list.function);
 
-    // Reads the owner's partition and the account's; makes the new Stripe price, moves its
-    // subscription to it and archives the old; changes the invitation and records it (a transaction
-    // of an update and a put).
+    // Reads the owner's partition and the account's, and its plan for its limits; makes the new
+    // Stripe price, moves its subscription to it and archives the old; changes the invitation and
+    // records it (a transaction of an update and a put).
     const price = new BackendFunction(this, "Price", { ...props, handler: "adminBusinessPrice", description: "POST /admin/business/{userId}/price: the owner changes a Business account's price from its next billing period", environment, timeout });
-    data.grant(price.role, "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem");
+    data.grant(price.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
     price.role.addToPrincipalPolicy(getUser);
     stripeKey.grantRead(price.role);
     api.route("POST", "/admin/business/{userId}/price", price.function, { throttle });
 
-    // Reads the owner's partition and the account's; ends its Stripe subscription (at once, or at its
-    // period's end) and archives its price; ends the invitation and records it (a transaction of an
-    // update and a put).
+    // Reads the owner's partition and the account's, and its plan for its limits; ends its Stripe
+    // subscription (at once, or at its period's end) and archives its price; ends the invitation
+    // and records it (a transaction of an update and a put).
     const end = new BackendFunction(this, "End", { ...props, handler: "adminBusinessEnd", description: "POST /admin/business/{userId}/end: the owner ends a Business account's access, at its period's end or at once", environment, timeout });
-    data.grant(end.role, "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem");
+    data.grant(end.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
     end.role.addToPrincipalPolicy(getUser);
     stripeKey.grantRead(end.role);
     api.route("POST", "/admin/business/{userId}/end", end.function, { throttle });

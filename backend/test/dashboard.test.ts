@@ -32,8 +32,9 @@ function items(): Record<string, unknown>[] {
     user(1, "ACCOUNT", accepted),
     user(1, "TRIAL", { plan: "pro", startedAt: "2026-10-14T00:00:00Z", signups: 30, signupsUsed: 3 }),
     user(1, `DEVICE#${INSTALLATION}`, { status: "ACTIVE", lastSeenAt: "2026-10-15T10:00:00Z" }),
-    // 2: Pro, paid, two computers and one removed.
-    user(2, "ACCOUNT", accepted),
+    // 2: Pro, paid, two computers and one removed; 2 people, over the 1 the owner lowered it to.
+    user(2, "ACCOUNT", { ...accepted, activeProfiles: 2 }),
+    user(2, "ENTITLEMENTS", { maxProfiles: 1, grantedBy: OWNER, grantedAt: "2026-10-14T00:00:00Z", reason: "set from the Admin panel" }),
     user(2, "SUBSCRIPTION", { status: "ACTIVE", plan: "pro", provider: "stripe", providerSubscriptionId: "sub_pro_old" }),
     user(2, "DEVICE#a", { status: "ACTIVE", lastSeenAt: "2026-10-12T00:00:00Z" }),
     user(2, "DEVICE#b", { status: "ACTIVE", lastSeenAt: "2026-10-14T00:00:00Z" }),
@@ -56,9 +57,10 @@ function items(): Record<string, unknown>[] {
     // 6: invited to Business, not subscribed.
     user(6, "ACCOUNT", accepted),
     user(6, "BUSINESS", { invitedBy: OWNER, invitedAt: "2026-10-10T00:00:00Z", priceCents: 49900, priceId: "price_c" }),
-    // 7: a tester.
-    user(7, "ACCOUNT", accepted),
+    // 7: a tester, the owner's 3 people and any number of computers over a tester's own.
+    user(7, "ACCOUNT", { ...accepted, activeProfiles: 2 }),
     user(7, "TESTER", { grantedBy: OWNER, grantedAt: "2026-10-01T00:00:00Z" }),
+    user(7, "ENTITLEMENTS", { maxProfiles: 3, maxDevices: null, swapsPer30Days: 5 }),
     // 8: Pro, cancelled, its period on.
     user(8, "ACCOUNT", accepted),
     user(8, "SUBSCRIPTION", { status: "CANCELLED", plan: "pro", currentPeriodEnd: "2026-10-30T00:00:00Z" }),
@@ -77,7 +79,8 @@ function items(): Record<string, unknown>[] {
     user(1, "TERMS#2026-10", { acceptedAt: "x" }),
     user(1, "PROFILE#k", { claimedAt: "x" }),
     { PK: "AUDIT", SK: "2026-10-01T00:00:00Z#x", action: "tester.grant" },
-    { PK: "PLAN#pro", SK: "ENTITLEMENTS", maxDevices: 2 },
+    // A plan's item, which its accounts' limits are over: Business's 3 computers here, not none.
+    { PK: "PLAN#business", SK: "ENTITLEMENTS", maxDevices: 3 },
     // The trial's sign-ups: when each was taken, never its codes.
     { PK: `RUNS#${id(1)}`, SK: "TRIALSIGNUP#s1#p", profile: "code", person: "code", takenAt: "2026-10-14T01:00:00Z" },
     { PK: `RUNS#${id(1)}`, SK: "TRIALSIGNUP#s2#p", profile: "code", person: "code", takenAt: "2026-10-15T01:00:00Z" },
@@ -151,7 +154,25 @@ test("each account's plan and state are its own requests', NEW before it accepte
       ["pro", "ACTIVE"],
     ],
   );
-  assert.deepEqual(customers.find((c) => c.userId === OWNER)!, { userId: OWNER, email: "owner@example.com", createdAt: "2026-09-01T00:00:00Z", signedIn: true, state: "OWNER", plan: "owner", computers: 0, lastSeenAt: null });
+  const unset = { maxProfiles: "plan", maxDevices: "plan" };
+  assert.deepEqual(customers.find((c) => c.userId === OWNER)!, {
+    userId: OWNER,
+    email: "owner@example.com",
+    createdAt: "2026-09-01T00:00:00Z",
+    signedIn: true,
+    state: "OWNER",
+    plan: "owner",
+    computers: 0,
+    lastSeenAt: null,
+    limits: { maxProfiles: null, maxDevices: null, set: unset, defaults: { maxProfiles: null, maxDevices: null }, profiles: 0, computers: 0 },
+  });
+  // Each one's limits: the owner's overrides over the plan's (its PLAN# item's, else the code's), or a tester's own.
+  assert.deepEqual(of(7).limits, { maxProfiles: 3, maxDevices: null, set: { maxProfiles: 3, maxDevices: null }, defaults: { maxProfiles: 2, maxDevices: 2 }, profiles: 2, computers: 0 });
+  assert.deepEqual(of(2).limits, { maxProfiles: 1, maxDevices: 2, set: { maxProfiles: 1, maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 2 }, profiles: 2, computers: 2 }, "lowered below what it has");
+  assert.deepEqual([of(5).limits.maxProfiles, of(5).limits.maxDevices, of(6).limits.maxDevices], [null, 3, 3], "Business's, invited or paid");
+  assert.deepEqual([of(1).limits.maxDevices, of(4).limits.maxDevices], [2, 1], "the trial's plan's, and Run's");
+  assert.equal(of(9).limits.maxDevices, 2, "its trial over: its trial's plan's");
+  assert.deepEqual(of(11).limits, { maxProfiles: null, maxDevices: null, set: unset, defaults: { maxProfiles: null, maxDevices: null }, profiles: 0, computers: 0 }, "no plan: its overrides alone");
   // Its active computers, and when any was last seen (a removed one too).
   assert.deepEqual([of(2).computers, of(2).lastSeenAt, of(1).computers], [2, "2026-10-15T11:00:00Z", 1]);
   assert.deepEqual([of(6).email, of(6).signedIn], ["c6@example.com", false]);
@@ -218,8 +239,8 @@ test("the table is read whole in 4 parts at once, every page of each, keeping on
     TableName: "prequal-checker-test",
     Segment: 0,
     TotalSegments: 4,
-    FilterExpression: "SK IN (:sk0, :sk1, :sk2, :sk3, :sk4, :sk5) OR begins_with(SK, :prefix0) OR begins_with(SK, :prefix1) OR begins_with(SK, :prefix2)",
-    ExpressionAttributeValues: { ":sk0": "ACCOUNT", ":sk1": "TRIAL", ":sk2": "SUBSCRIPTION", ":sk3": "TESTER", ":sk4": "BUSINESS", ":sk5": "USAGE", ":prefix0": "DEVICE#", ":prefix1": "RUN#", ":prefix2": "TRIALSIGNUP#" },
+    FilterExpression: "SK IN (:sk0, :sk1, :sk2, :sk3, :sk4, :sk5, :sk6) OR begins_with(SK, :prefix0) OR begins_with(SK, :prefix1) OR begins_with(SK, :prefix2)",
+    ExpressionAttributeValues: { ":sk0": "ACCOUNT", ":sk1": "TRIAL", ":sk2": "SUBSCRIPTION", ":sk3": "TESTER", ":sk4": "BUSINESS", ":sk5": "USAGE", ":sk6": "ENTITLEMENTS", ":prefix0": "DEVICE#", ":prefix1": "RUN#", ":prefix2": "TRIALSIGNUP#" },
   });
   assert.deepEqual(sent.find((command) => command.input.ExclusiveStartKey)?.input.ExclusiveStartKey, { PK: "x", SK: "y" });
 });

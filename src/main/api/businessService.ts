@@ -1,10 +1,11 @@
-import type { BusinessPanelView, BusinessRow } from "../../shared/types";
+import type { BusinessPanelView, BusinessRow, LimitSettings } from "../../shared/types";
 import { ApiError, type ApiClient } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
 import type { BusinessAccount, BusinessChanged, BusinessInvited, BusinessList, InviteBusiness } from "./contract";
+import { defaultsOf, limitsViewOf } from "./limitsService";
 
 /** Nothing known: not asked yet, or not the owner's account. */
-export const UNKNOWN_BUSINESS: BusinessPanelView = { state: "unknown", accounts: [], problem: null, notice: null, issued: null };
+export const UNKNOWN_BUSINESS: BusinessPanelView = { state: "unknown", accounts: [], problem: null, notice: null, issued: null, defaults: null };
 
 /** The least and most a Business month may cost, in US cents, as the backend takes them: $1 to $999,999.99. */
 export const BUSINESS_MIN_CENTS = 100;
@@ -18,8 +19,9 @@ const STRIPE_TIMEOUT_MS = 30_000;
 
 /**
  * The owner's OneProfile Business accounts (docs/api-contract.md, the /admin/business routes), for
- * the Admin view's Business panel: listed, invited by email at a monthly price (a new account's
- * temporary password shown to the owner once, to hand on: no email is sent), a price changed from
+ * the Admin view's Business panel: listed, invited by email at a monthly price with its people and
+ * computers (docs/profile-limits.md; a new account's temporary password shown to the owner once, to
+ * hand on: no email is sent), a price changed from
  * the next billing period, access ended at the period's end or now. A display of the backend's
  * answers: the backend refuses every one of these for any account but the owner's, so nothing here
  * decides who may.
@@ -45,14 +47,15 @@ export class BusinessService {
   async current(): Promise<BusinessPanelView> {
     if (!this.api || !this.signedIn()) return this.set(UNKNOWN_BUSINESS);
     try {
-      return this.set({ ...UNKNOWN_BUSINESS, state: "ready", accounts: rowsOf((await this.list()).business) });
+      const listed = await this.list();
+      return this.set({ ...UNKNOWN_BUSINESS, state: "ready", accounts: rowsOf(listed.business), defaults: defaultsOf(listed.defaults) });
     } catch (err) {
       return this.set({ ...this.view, state: this.view.state === "ready" ? "ready" : "offline", problem: problemOf(err), notice: null, issued: null });
     }
   }
 
-  /** Invites `email` to Business at `priceCents` a month, with the owner's `note` ("" for none). A refusal throws, in words. */
-  async invite(email: string, priceCents: number, note: string): Promise<BusinessPanelView> {
+  /** Invites `email` to Business at `priceCents` a month, with the owner's `note` ("" for none) and `limits` (none: as they are). A refusal throws, in words. */
+  async invite(email: string, priceCents: number, note: string, limits: LimitSettings | null = null): Promise<BusinessPanelView> {
     const address = String(email ?? "").trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) throw new Error("Enter the account's email address.");
     if (!validPrice(priceCents)) throw new Error(PRICE_PROBLEM);
@@ -60,7 +63,7 @@ export class BusinessService {
     if (text.length > NOTE_LENGTH) throw new Error(`Keep the note to ${NOTE_LENGTH} characters.`);
     let answer: BusinessInvited;
     try {
-      answer = await this.grant({ email: address, priceCents, ...(text ? { note: text } : {}) });
+      answer = await this.grant({ email: address, priceCents, ...(text ? { note: text } : {}), ...(limits ? { limits } : {}) });
     } catch (err) {
       throw new Error(problemOf(err));
     }
@@ -181,6 +184,7 @@ function rowsOf(accounts: BusinessAccount[] | undefined): BusinessRow[] {
             periodEnd: time(account.periodEnd),
             endedAt: time(account.endedAt),
             endsAt: time(account.endsAt),
+            limits: limitsViewOf(account.limits),
           },
         ]
       : [],
@@ -201,7 +205,7 @@ function problemOf(err: unknown): string {
     if (err.code === "business_has_subscription") return "That account has a OneProfile Pro subscription on. Invite it once that ends.";
     if (err.code === "business_ended") return "That account's Business access was ended. Invite it again for a new price.";
     if (err.code === "business_changed") return "That account changed meanwhile. Look at the list again.";
-    if (err.code === "bad_request") return "Check the email address, the price and the note.";
+    if (err.code === "bad_request") return "Check the email address, the price, the note and the limits.";
   }
   return "That didn't work. Try again in a moment.";
 }

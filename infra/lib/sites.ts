@@ -104,16 +104,20 @@ export class Sites extends Construct {
     // Reads the account's partition and its plan (seeding it the first time); claims a person (a
     // transaction of a put and an update), keyed with the fingerprint secret; moves a claim (a
     // partial one completed, a person corrected or swapped: a transaction of a delete, a put and,
-    // counting a correction or a swap, an update), and binds one to its profile (an update).
+    // counting a correction or a swap, an update), and binds one to its profile, or makes a draft
+    // a run's (an update). POST /profiles/release too, in the same function, as the stack's
+    // resources are few: a removed profile's drafts given back (a transaction of their deletes and
+    // the account's count lowered).
     const claim = new BackendFunction(this, "Claim", {
       ...props,
       handler: "profilesClaim",
-      description: "POST /profiles/claim: claims a person against the plan's",
+      description: "POST /profiles/claim: claims a person against the plan's; POST /profiles/release: a removed profile's drafts given back",
       environment: { TABLE_NAME: data.table.tableName, FINGERPRINT_SECRET_ARN: data.fingerprintSecret.secretArn },
     });
     data.grant(claim.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
     data.fingerprintSecret.grantRead(claim.role);
     api.route("POST", "/profiles/claim", claim.function);
+    api.route("POST", "/profiles/release", claim.function);
 
     const github = config.github;
     if (github) {

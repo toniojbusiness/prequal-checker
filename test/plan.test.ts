@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { machineIdOf, machineKeyOf, machineKeyReader, type MachineIdSources } from "../src/main/api/machineKey";
-import { atProfileLimit, claimRefusal, countdown, intervalSwitch, lastDay, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, replaceQuestion, RUN_EXPLAINED, runsSoFar, termLines, TRIAL_SIGNUPS, trialLeft, YEARLY_SAVING } from "../src/shared/plan";
+import { atProfileLimit, claimRefusal, countdown, coversNote, intervalSwitch, lastDay, peopleIn, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, profilesCount, replaceQuestion, RUN_EXPLAINED, runsSoFar, saveRefusal, termLines, TRIAL_SIGNUPS, trialLeft, YEARLY_SAVING } from "../src/shared/plan";
 import type { PlanView, SwitchQuoteView } from "../src/shared/types";
 
 const MAC_ID = "564D8B3C-1A2B-4C3D-9E8F-0123456789AB";
@@ -104,19 +104,35 @@ test("a trial says its sign-ups left, never a countdown, what it covers, and off
 
 test("profiles wait at a tester's 2 people alone, the note saying so: Pro, Run, Business, the trial and the owner's never", () => {
   const tester = profileLimitOf(plan({ state: "TESTER", role: "tester", reason: "tester", maxProfiles: 2 }));
-  assert.deepEqual(tester, { max: 2, tester: true });
+  assert.deepEqual(tester, { max: 2, tester: true, used: null });
   assert.equal(atProfileLimit(tester, 1), false, "below it");
   assert.equal(atProfileLimit(tester, 2), true, "at it");
   assert.equal(atProfileLimit(tester, 3), true, "past it, as one made before");
-  assert.equal(profileLimitNote(tester), "Your tester access covers 2 people. Remove one first.");
+  assert.equal(profileLimitNote(tester), "Your tester access covers 2 people, and both are in use.");
   const trial = profileLimitOf(plan({}));
   const pro = profileLimitOf(plan({ state: "ACTIVE", plan: "pro", reason: "subscription_active", maxProfiles: null }));
   const run = profileLimitOf(plan({ state: "ACTIVE", plan: "run", reason: "subscription_active", maxProfiles: null }));
   const business = profileLimitOf(plan({ state: "ACTIVE", plan: "business", reason: "subscription_active", maxProfiles: null }));
   const owner = profileLimitOf(plan({ state: "OWNER", plan: null, role: "owner", reason: "owner", maxProfiles: null }));
-  for (const limit of [trial, pro, run, business, owner]) assert.deepEqual([limit, atProfileLimit(limit, 500)], [{ max: null, tester: false }, false], "no limit");
+  for (const limit of [trial, pro, run, business, owner]) assert.deepEqual([limit, atProfileLimit(limit, 500)], [{ max: null, tester: false, used: null }, false], "no limit");
   // A limit an override set, on a plan: said as the plan's.
-  assert.equal(profileLimitNote({ max: 1, tester: false }), "Your plan covers 1 person. Remove one first.");
+  assert.equal(profileLimitNote({ max: 1, tester: false }), "Your plan covers 1 person, and it is in use.");
+});
+
+test("the account's people are the backend's count, or this computer's saved profiles where more; the card counts them against a limit, and says one reached", () => {
+  // The owner's 3 for a tester, 2 people claimed on every computer of the account.
+  const tester = profileLimitOf(plan({ state: "TESTER", role: "tester", reason: "tester", maxProfiles: 3, profilesUsed: 2 }));
+  assert.deepEqual(tester, { max: 3, tester: true, used: 2 });
+  assert.deepEqual([peopleIn(tester, 1), peopleIn(tester, 3), peopleIn({ ...tester, used: null }, 1)], [2, 3, 1], "another computer's people count; offline saves too");
+  assert.deepEqual([atProfileLimit(tester, 1), atProfileLimit({ ...tester, used: 3 }, 1), atProfileLimit(tester, 3)], [false, true, true]);
+  assert.deepEqual([profilesCount(tester, 1), profilesCount({ ...tester, used: 3 }, 2), profilesCount({ max: null, tester: false, used: 7 }, 2)], ["Profiles: 2 of 3", "Profiles: 3 of 3", null]);
+  assert.equal(profileLimitNote({ ...tester, used: 3 }), "Your tester access covers 3 people, and all 3 are in use.");
+  assert.equal(profileLimitNote({ max: 5, tester: false }), "Your plan covers 5 people, and all 5 are in use.", "an owner's limit on a customer's plan");
+  assert.equal(coversNote(tester), "Your tester access covers 3 people.");
+  // A save of another person refused at the limit: nothing saved, and how to save.
+  assert.equal(saveRefusal({ max: 3, tester: true }), "These details are a different person, and your tester access covers 3 people, all in use. They weren't saved: change the name, date of birth or SSN back.");
+  assert.equal(saveRefusal({ max: 2, tester: false }), "These details are a different person, and your plan covers 2 people, both in use. They weren't saved: change the name, date of birth or SSN back.");
+  assert.equal(saveRefusal({ max: 1, tester: true }), "These details are a different person, and your tester access covers 1 person, already in use. They weren't saved: change the name, date of birth or SSN back.");
 });
 
 test("the countdown: days and hours, hours and minutes, minutes and seconds, then ending", () => {

@@ -1,17 +1,20 @@
 import { lastDay } from "../shared/plan";
-import type { Api, PlanView, TesterRow, TestersView } from "../shared/types";
+import type { Api, LimitSettings, PlanView, TesterRow, TestersView } from "../shared/types";
 import type { AdminPanel } from "./admin";
+import { limitFields, limitsEditor, limitsLine, PLAN_DEFAULT } from "./limits";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
 /**
  * The owner's testers, the Admin view's Testers panel (docs/api-contract.md, the /admin/testers
  * routes): asked for only while the backend says the signed-in account is the owner's (`show`, from
- * the Account card's plan), and again each time the panel opens. An email and an optional last day
- * invite one (free Pro until then, or until cancelled): a new account's temporary password shows
+ * the Account card's plan), and again each time the panel opens. An email, an optional last day and
+ * how many profiles and computers (docs/profile-limits.md; Plan default: a tester's own) invite one
+ * (free Pro until then, or until cancelled): a new account's temporary password shows
  * once, with Copy, for the owner to hand on, as OneProfile emails nothing; it goes with Done or the
  * owner's next step, and is never kept. The testers are listed, those with access first, each with
- * End access, which asks first. The backend decides each action: this panel only says what it answered.
+ * its profiles and computers, Limits, and End access, which asks first. The backend decides each
+ * action: this panel only says what it answered.
  */
 export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err: unknown) => string, changed: () => void = () => undefined): { show(plan: PlanView | null): void; panel: AdminPanel } {
   const summary = panel.querySelector<HTMLElement>("#testers-summary")!;
@@ -24,9 +27,14 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
   let view: TestersView | null = null;
   /** The tester whose cancelling is being confirmed. */
   let confirming: string | null = null;
-  /** What the owner typed that isn't secret, kept across a re-render. */
+  /** The tester whose limits are being changed under its row, and what is chosen. */
+  let editing: { userId: string; draft: LimitSettings } | null = null;
+  /** What the owner typed or chose that isn't secret, kept across a re-render. */
   let email = "";
   let until = "";
+  let limits: LimitSettings = { ...PLAN_DEFAULT };
+  /** The invite's two menus, told the defaults once the list says them. */
+  let inviteLimits: ReturnType<typeof limitFields> | null = null;
   let ask = 0;
   /** A list asked for and not answered yet, for the Try again of a list that couldn't be had. */
   let loading = false;
@@ -81,13 +89,16 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
     const date = h("input", { name: "tester-until", type: "date", value: until, min: `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}` });
     const submit = h("button", { className: "primary", type: "submit", textContent: "Invite tester" });
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
+    const fields = limitFields(h, "tester", limits, view?.defaults ?? null, (next) => (limits = next));
+    inviteLimits = fields;
     const el = h(
       "form",
       { className: "invite-form", noValidate: true, ariaLabel: "Invite a tester" },
       h("label", { className: "field invite-email" }, h("span", { textContent: "Email" }), input),
       h("label", { className: "field invite-until" }, h("span", { textContent: "Last day (optional)" }), date),
       h("div", { className: "invite-submit" }, submit),
-      h("p", { className: "field-hint invite-hint", textContent: "Free Pro access through the last day. Leave it empty for no end date." }),
+      h("div", { className: "invite-limits" }, fields.el),
+      h("p", { className: "field-hint invite-hint", textContent: "Free Pro access through the last day. Leave it empty for no end date. Profiles is how many people they can add, on all their computers." }),
       problem,
     );
     input.addEventListener("input", () => (email = input.value));
@@ -116,10 +127,11 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
       say(null);
       submit.disabled = true;
       submit.textContent = "Inviting…";
-      api.inviteTester(email, endsAt).then(
+      api.inviteTester(email, endsAt, fields.value()).then(
         (next) => {
           email = "";
           until = "";
+          limits = { ...PLAN_DEFAULT };
           // The invite sent: its form is made again, empty.
           form.replaceChildren();
           shown(next);
@@ -200,26 +212,66 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
     );
   }
 
+  /** A tester's limits changed under its row: the backend's answer, then the testers listed again. */
+  function changingLimits(row: TesterRow & { limits: NonNullable<TesterRow["limits"]> }, draft: LimitSettings): HTMLElement {
+    return limitsEditor(h, {
+      name: row.email || "this tester",
+      limits: row.limits,
+      draft,
+      save: async (next) => {
+        await api.setLimits(row.userId, next);
+        load();
+      },
+      close: () => {
+        editing = null;
+        render();
+      },
+      cleanError,
+    });
+  }
+
   /** A group of testers under its heading: those with access, or those whose access is over. */
   function group(title: string, rows: TesterRow[]): HTMLElement[] {
     if (!rows.length) return [];
     const items = rows.flatMap((row) => {
       const name = row.email || "Account deleted";
       const [label, tone] = status(row);
-      const item = h(
-        "li",
-        { className: `tester${row.state === "ACTIVE" ? "" : " over"}` },
-        h("span", { className: "tester-text" }, h("span", { className: "tester-email", textContent: name, title: name }), h("span", { className: "tester-detail", textContent: detail(row) })),
-        h("span", { className: `pill ${tone}`, textContent: label }),
-        h("span", { className: "tester-action" }, ...(row.state === "ACTIVE" && confirming !== row.userId
-          ? [button("link danger", "End access", () => {
+      const line = row.limits ? limitsLine(row.limits) : null;
+      const asking = confirming === row.userId || editing?.userId === row.userId;
+      const actions = row.state === "ACTIVE" && !asking
+        ? [
+            ...(row.limits
+              ? [button("link", "Limits", () => {
+                  confirming = null;
+                  editing = { userId: row.userId, draft: { ...row.limits!.set } };
+                  render();
+                  rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
+                })]
+              : []),
+            button("link danger", "End access", () => {
+              editing = null;
               confirming = row.userId;
               render();
               rest.querySelector<HTMLButtonElement>(".row-confirm .secondary")?.focus();
-            })]
-          : [])),
+            }),
+          ]
+        : [];
+      const item = h(
+        "li",
+        { className: `tester tester-row${row.state === "ACTIVE" ? "" : " over"}` },
+        h(
+          "span",
+          { className: "tester-text" },
+          h("span", { className: "tester-email", textContent: name, title: name }),
+          h("span", { className: "tester-detail", textContent: detail(row) }),
+          ...(line && row.state === "ACTIVE" ? [h("span", { className: `tester-detail tester-limits${line.over ? " over-limit" : ""}`, textContent: line.text })] : []),
+        ),
+        h("span", { className: `pill ${tone}`, textContent: label }),
+        h("span", { className: "tester-action" }, ...actions),
       );
-      return confirming === row.userId ? [item, cancelling(row)] : [item];
+      if (confirming === row.userId) return [item, cancelling(row)];
+      if (editing?.userId === row.userId && row.limits) return [item, changingLimits({ ...row, limits: row.limits }, editing.draft)];
+      return [item];
     });
     return [h("h3", { className: "admin-group" }, h("span", { textContent: title }), h("span", { className: "tab-count", textContent: String(rows.length) })), h("ul", { className: "testers" }, ...items)];
   }
@@ -250,6 +302,7 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
     // The form is made once a list is asked for, and again only once an invite is sent, so a
     // render while the owner types keeps what is typed and where the keyboard is.
     if (!form.childElementCount) form.append(inviteForm());
+    inviteLimits?.known(view?.defaults ?? null);
     const offline = view?.state === "offline" && view.testers.length && view.problem ? [h("p", { className: "account-line offline", role: "status", textContent: view.problem })] : [];
     rest.replaceChildren(
       ...(view?.notice ? [h("p", { className: "account-notice", role: "status", textContent: view.notice })] : []),
@@ -295,8 +348,10 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
       owner = now;
       view = null;
       confirming = null;
+      editing = null;
       email = "";
       until = "";
+      limits = { ...PLAN_DEFAULT };
       ask++;
       form.replaceChildren();
       if (owner) load();
@@ -310,6 +365,7 @@ export function initTesters(api: Api, h: H, panel: HTMLElement, cleanError: (err
       opened() {
         // Asked again, as testers sign in and grants end meanwhile.
         confirming = null;
+        editing = null;
         if (owner) load();
         form.querySelector<HTMLInputElement>("[name=tester-email]")?.focus();
       },

@@ -98,6 +98,20 @@ test("inviting sends the email and the end, shows a new tester's temporary passw
   assert.deepEqual(again.testers.map((row) => [row.email, row.state]), [["tess@example.com", "ACTIVE"], ["ollie@example.com", "ACTIVE"]]);
 });
 
+test("an invite sends its profiles and computers; the list says each tester's limits and a new one's defaults", async () => {
+  const limits = { maxProfiles: 3, maxDevices: 2, set: { maxProfiles: 3, maxDevices: "plan" }, defaults: { maxProfiles: 2, maxDevices: 2 }, profiles: 0, computers: 0 };
+  answers = [json(200, { tester: { ...TESS, limits }, invited: true, temporaryPassword: "kQ7#vHn2-pXw9Rt4=mZa" }), json(200, { testers: [{ ...TESS, limits }], defaults: { maxProfiles: 2, maxDevices: 2 } })];
+  const view = await service().invite("tess@example.com", null, { maxProfiles: 3, maxDevices: "plan" });
+  assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), { email: "tess@example.com", limits: { maxProfiles: 3, maxDevices: "plan" } });
+  assert.deepEqual([view.testers[0]?.limits, view.defaults], [limits, { maxProfiles: 2, maxDevices: 2 }]);
+  // A backend before limits: none shown, and none sent where none were chosen.
+  seen = [];
+  answers = [json(200, { tester: TESS, invited: false }), json(200, { testers: [TESS] })];
+  const old = await service().invite("tess@example.com", null);
+  assert.deepEqual(JSON.parse(seen[0]?.body ?? ""), { email: "tess@example.com" });
+  assert.deepEqual([old.testers[0]?.limits, old.defaults], [null, null]);
+});
+
 test("a temporary password shown goes with the owner's next step: the list asked again, or a refusal", async () => {
   answers = [json(200, { tester: TESS, invited: true, temporaryPassword: "kQ7#vHn2-pXw9Rt4=mZa" }), json(200, { testers: [TESS] })];
   const testers = service();
@@ -129,7 +143,7 @@ test("what an invite is refused for, in words; a bad email or a past day is caug
     ["tester_is_owner", "That's your own account."],
     ["tester_email_invalid", "That email address can't be used for an account."],
     ["tester_end_past", "Pick an end date after today, or leave it empty for no end."],
-    ["bad_request", "Check the email address and the end date."],
+    ["bad_request", "Check the email address, the end date and the limits."],
     ["internal_error", "That didn't work. Try again in a moment."],
   ] as const) {
     answers = [json(error === "owner_required" ? 403 : error === "internal_error" ? 500 : 400, { error })];

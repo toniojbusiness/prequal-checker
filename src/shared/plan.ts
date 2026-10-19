@@ -37,22 +37,58 @@ export function trialLeft(left: number, total: number = TRIAL_SIGNUPS): string {
 export const TRIAL_SIGNUPS_ONLY = "Your free trial covers sign-ups and simple sign-ups. Prequalifications and quotes need a plan: choose one from your Account.";
 
 /** No limit known: Add profile never waits (the backend still refuses a profile past the plan's). */
-export const NO_PROFILE_LIMIT: ProfileLimit = { max: null, tester: false };
+export const NO_PROFILE_LIMIT: ProfileLimit = { max: null, tester: false, used: null };
 
-/** The limit on profiles `view` (GET /me's answer) says: none on any plan, the trial's too; a tester's 2. */
+/** The limit on profiles `view` (GET /me's answer) says: none on any plan, the trial's too; a tester's 2, or what the owner set (docs/profile-limits.md); and the people the account has. */
 export function profileLimitOf(view: PlanView): ProfileLimit {
-  return { max: view.maxProfiles, tester: view.role === "tester" };
+  return { max: view.maxProfiles, tester: view.role === "tester", used: view.profilesUsed ?? null };
 }
 
-/** Whether `count` profiles already take all the people `limit` covers, so another can't be added. */
+/**
+ * The people the account has, as far as is known: the backend's count (every computer's), or this
+ * computer's `count` profiles with details saved where they are more (saved while it couldn't be
+ * asked).
+ */
+export function peopleIn(limit: ProfileLimit, count: number): number {
+  return Math.max(count, limit.used ?? 0);
+}
+
+/** Whether `count` profiles here, or the account's people, already take all the people `limit` covers, so another can't be added. */
 export function atProfileLimit(limit: ProfileLimit, count: number): boolean {
-  return limit.max !== null && count >= limit.max;
+  return limit.max !== null && peopleIn(limit, count) >= limit.max;
 }
 
-/** What Add profile says while it waits at the limit, a tester's (every plan covers any number): "Your tester access covers 2 people. Remove one first." */
+/** Whose limit it is, in words: a tester's access, or the plan's (an owner's limit on a customer's account). */
+function whoseLimit(limit: { tester?: boolean }): string {
+  return limit.tester ? "Your tester access" : "Your plan";
+}
+
+/** A number of people, in words: "1 person", "3 people". */
+const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+
+/** What the limit covers, in a sentence: "Your tester access covers 3 people." (an import's note says what that leaves room for). */
+export function coversNote(limit: ProfileLimit): string {
+  return `${whoseLimit(limit)} covers ${people(limit.max ?? 0)}.`;
+}
+
+/** What Add profile says while it waits at the limit: "Your tester access covers 3 people, and all 3 are in use." */
 export function profileLimitNote(limit: ProfileLimit): string {
   const max = limit.max ?? 0;
-  return `${limit.tester ? "Your tester access" : "Your plan"} covers ${max} ${max === 1 ? "person" : "people"}. Remove one first.`;
+  return `${whoseLimit(limit)} covers ${people(max)}, and ${max === 1 ? "it is" : max === 2 ? "both are" : `all ${max} are`} in use.`;
+}
+
+/** The profile card's count, where the account has a limit: "Profiles: 2 of 3"; null with none. */
+export function profilesCount(limit: ProfileLimit, count: number): string | null {
+  return limit.max === null ? null : `Profiles: ${peopleIn(limit, count)} of ${limit.max}`;
+}
+
+/**
+ * Why a profile's details weren't saved (docs/profile-limits.md): they are another person, and the
+ * people the access covers are all in use (POST /profiles/claim's refusal).
+ */
+export function saveRefusal(view: Pick<ProfileClaimView, "max" | "tester">): string {
+  const max = view.max ?? 0;
+  return `These details are a different person, and ${whoseLimit(view).toLowerCase()} covers ${people(max)}, ${max === 1 ? "already in use" : max === 2 ? "both in use" : "all in use"}. They weren't saved: change the name, date of birth or SSN back.`;
 }
 
 /** The action that swaps the person a profile is for one of the plan's (POST /profiles/claim `swap`). */

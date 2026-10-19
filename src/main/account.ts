@@ -6,6 +6,7 @@ import type { AdminService, SiteRequestService } from "./api/adminService";
 import type { AuthService } from "./api/authService";
 import type { BusinessService } from "./api/businessService";
 import type { DeviceService } from "./api/deviceService";
+import { type LimitsService, settingsOf } from "./api/limitsService";
 import type { PromotionService } from "./api/promotionService";
 import type { RewardsService } from "./api/rewardsService";
 import type { RunService } from "./api/runService";
@@ -125,7 +126,7 @@ export function registerAccountIpc(
       return work(...args);
     });
   tester("testers:get", () => testers().current());
-  tester("testers:invite", (email, endsAt) => testers().invite(text(email), typeof endsAt === "string" && endsAt ? endsAt : null));
+  tester("testers:invite", (email, endsAt, limits) => testers().invite(text(email), typeof endsAt === "string" && endsAt ? endsAt : null, settingsOf(limits)));
   tester("testers:cancel", (userId) => testers().cancel(text(userId)));
   tester("testers:dismiss-password", async () => testers().dismissPassword());
   // The temporary password shown, copied by the main process, which holds it: the renderer only asks.
@@ -161,7 +162,7 @@ export function registerBusinessIpc(fromSidebar: (event: IpcMainInvokeEvent | Ip
     });
   const cents = (value: unknown): number => (typeof value === "number" ? value : Number.NaN);
   handle("business:get", () => business().current());
-  handle("business:invite", (email, priceCents, note) => business().invite(text(email), cents(priceCents), text(note)));
+  handle("business:invite", (email, priceCents, note, limits) => business().invite(text(email), cents(priceCents), text(note), settingsOf(limits)));
   handle("business:price", (userId, priceCents) => business().changePrice(text(userId), cents(priceCents)));
   handle("business:end", (userId, when) => business().end(text(userId), when === "now" ? "now" : "period_end"));
   handle("business:dismiss-password", () => business().dismissPassword());
@@ -176,15 +177,16 @@ export function registerBusinessIpc(fromSidebar: (event: IpcMainInvokeEvent | Ip
 /**
  * The owner's Admin figure panels (adminService.ts): the overview, the runs, the customers, the sites
  * customers asked for and the problems they reported, each asked of the backend as its panel opens,
- * a requested site's status set, and a report read whole or saved as a file the owner chooses
- * (`save`); and suggesting a site, for any signed-in account. From the sidebar's own page only: the
- * backend refuses the owner's for any other account.
+ * a requested site's status set, an account's limits set (limitsService.ts), and a report read
+ * whole or saved as a file the owner chooses (`save`); and suggesting a site, for any signed-in
+ * account. From the sidebar's own page only: the backend refuses the owner's for any other account.
  */
 export function registerAdminIpc(
   fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,
   admin: () => Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report">,
   siteRequests: () => Pick<SiteRequestService, "suggest">,
   save: (name: string, text: string) => Promise<string | null>,
+  limits: () => Pick<LimitsService, "set">,
 ): void {
   const handle = (channel: string, work: (...args: unknown[]) => Promise<unknown>) =>
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
@@ -194,6 +196,11 @@ export function registerAdminIpc(
   handle("admin:overview", () => admin().overview());
   handle("admin:runs", () => admin().runs());
   handle("admin:customers", () => admin().customers());
+  handle("admin:limits", async (userId, settings) => {
+    const asked = settingsOf(settings);
+    if (!asked) throw new Error("Choose each limit from its list.");
+    return limits().set(text(userId), asked);
+  });
   handle("admin:site-requests", () => admin().siteRequests());
   handle("admin:site-request-status", (domain, status) => admin().setSiteRequestStatus(text(domain), (SITE_REQUEST_STATUSES.includes(status as SiteRequestStatus) ? status : "") as SiteRequestStatus));
   handle("sites:suggest", (name, url, note) => siteRequests().suggest(text(name), text(url), text(note)));

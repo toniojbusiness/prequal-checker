@@ -1,5 +1,5 @@
 import { PASSPHRASE_MIN, passphraseProblem, passphraseStrength, STRENGTH_LABELS } from "../shared/passphrase";
-import { profileLimitNote } from "../shared/plan";
+import { coversNote } from "../shared/plan";
 import type { Api, MoveImportChoice, MoveImported, MoveImportPreview, MovePreviewProfile, ProfilesView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -283,8 +283,8 @@ export function importPreview(h: H, view: MoveImportPreview, how: PreviewHow): H
     limit.textContent = max === null
       ? `This computer will have ${plural(total, "saved profile")}.`
       : over
-        ? `${profileLimitNote(view.limit)} This would make ${total} saved here: ${how.leaveOut ? `leave ${total - max} out, or replace` : "replace"} one of the same name.`
-        : `${view.limit.tester ? "Your tester access" : "Your plan"} covers ${max} ${max === 1 ? "person" : "people"}; this computer will have ${plural(total, "saved profile")}.`;
+        ? `${coversNote(view.limit)} This would make ${total} saved here: ${how.leaveOut ? `leave ${total - max} out, or replace` : "replace"} one of the same name.`
+        : `${coversNote(view.limit).slice(0, -1)}; this computer will have ${plural(total, "saved profile")}.`;
     const count = adding + replacing;
     go.textContent = count ? `${how.action} ${plural(count, "profile")}` : how.action;
     // A backup's restore of profiles all here already still goes on: this computer then syncs with it.

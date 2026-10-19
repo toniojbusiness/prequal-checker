@@ -1,5 +1,6 @@
-import type { Api, BusinessPanelView, BusinessRow, PlanView } from "../shared/types";
+import type { Api, BusinessPanelView, BusinessRow, LimitSettings, PlanView } from "../shared/types";
 import type { AdminPanel } from "./admin";
+import { limitFields, limitsEditor, limitsLine, PLAN_DEFAULT } from "./limits";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -23,9 +24,11 @@ export function dollarsOf(cents: number): string {
  * owner's (`show`, from the Account card's plan), and again each time the panel opens. An email, a
  * monthly price and an optional note invite one: a new account's temporary password shows once,
  * with Copy, for the owner to hand on, as OneProfile emails nothing; it goes with Done or the
- * owner's next step, and is never kept. The accounts are listed, those still open first, each with
- * Change price (from its next billing period) and End access (at its period's end, or now), each
- * asked under its row. The backend decides each action: this panel only says what it answered.
+ * owner's next step, and is never kept. How many profiles and computers it may have go with the
+ * invite (docs/profile-limits.md; Plan default: Business's, any number). The accounts are listed,
+ * those still open first, each with its profiles and computers, Limits, Change price (from its next
+ * billing period) and End access (at its period's end, or now), each asked under its row. The
+ * backend decides each action: this panel only says what it answered.
  */
 export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (err: unknown) => string, changed: () => void = () => undefined): { show(plan: PlanView | null): void; panel: AdminPanel } {
   const summary = panel.querySelector<HTMLElement>("#business-summary")!;
@@ -36,12 +39,15 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
   body.replaceChildren(form, rest);
   let owner = false;
   let view: BusinessPanelView | null = null;
-  /** The account whose price change or end is being asked under its row, and which. */
-  let asking: { userId: string; kind: "price" | "end" } | null = null;
-  /** What the owner typed that isn't secret, kept across a re-render. */
+  /** The account whose price change, end or limits is being asked under its row, and which (with the limits chosen). */
+  let asking: { userId: string; kind: "price" | "end" } | { userId: string; kind: "limits"; draft: LimitSettings } | null = null;
+  /** What the owner typed or chose that isn't secret, kept across a re-render. */
   let email = "";
   let price = "";
   let note = "";
+  let limits: LimitSettings = { ...PLAN_DEFAULT };
+  /** The invite's two menus, told the defaults once the list says them. */
+  let inviteLimits: ReturnType<typeof limitFields> | null = null;
   let ask = 0;
   /** A list asked for and not answered yet, for the Try again of a list that couldn't be had. */
   let loading = false;
@@ -103,6 +109,8 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
     const remark = h("input", { name: "business-note", type: "text", value: note, autocomplete: "off", maxLength: 200, placeholder: "Who they are, for you alone" });
     const submit = h("button", { className: "primary", type: "submit", textContent: "Invite to Business" });
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
+    const fields = limitFields(h, "business", limits, view?.defaults ?? null, (next) => (limits = next));
+    inviteLimits = fields;
     const el = h(
       "form",
       { className: "invite-form business-form", noValidate: true, ariaLabel: "Invite an account to OneProfile Business" },
@@ -110,6 +118,7 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
       h("label", { className: "field invite-price" }, h("span", { textContent: "Monthly price (USD)" }), h("span", { className: "price-input" }, h("span", { className: "price-sign", textContent: "$", ariaHidden: "true" }), amount)),
       h("div", { className: "invite-submit" }, submit),
       h("label", { className: "field invite-note" }, h("span", { textContent: "Note (optional)" }), remark),
+      h("div", { className: "invite-limits" }, fields.el),
       h("p", { className: "field-hint invite-hint", textContent: "They see only OneProfile Business, at this price, and pay it monthly through Stripe. The note is yours alone." }),
       problem,
     );
@@ -139,11 +148,12 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
       say(null);
       submit.disabled = true;
       submit.textContent = "Inviting…";
-      api.inviteBusiness(email, cents, note).then(
+      api.inviteBusiness(email, cents, note, fields.value()).then(
         (next) => {
           email = "";
           price = "";
           note = "";
+          limits = { ...PLAN_DEFAULT };
           // The invite sent: its form is made again, empty.
           form.replaceChildren();
           shown(next);
@@ -282,12 +292,31 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
     );
   }
 
+  /** An account's limits changed under its row: the backend's answer, then the accounts listed again. */
+  function changingLimits(row: BusinessRow & { limits: NonNullable<BusinessRow["limits"]> }, draft: LimitSettings): HTMLElement {
+    return limitsEditor(h, {
+      name: row.email || "this account",
+      limits: row.limits,
+      draft,
+      save: async (next) => {
+        await api.setLimits(row.userId, next);
+        load();
+      },
+      close: () => {
+        asking = null;
+        render();
+      },
+      cleanError,
+    });
+  }
+
   /** A group of accounts under its heading: those still open, or those whose access the owner ended. */
   function group(title: string, rows: BusinessRow[]): HTMLElement[] {
     if (!rows.length) return [];
     const items = rows.flatMap((row) => {
       const name = row.email || "Account deleted";
       const [label, tone] = status(row);
+      const line = row.limits ? limitsLine(row.limits) : null;
       const actions: HTMLElement[] = [];
       if (!asking || asking.userId !== row.userId) {
         const ask = (kind: "price" | "end") => () => {
@@ -295,7 +324,12 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
           render();
           rest.querySelector<HTMLElement>(kind === "price" ? "[name=business-new-price]" : ".row-confirm .secondary")?.focus();
         };
-        if (open(row)) actions.push(button("link", "Change price", ask("price")), button("link danger", "End access", ask("end")));
+        const limiting = () => {
+          asking = { userId: row.userId, kind: "limits", draft: { ...row.limits!.set } };
+          render();
+          rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
+        };
+        if (open(row)) actions.push(...(row.limits ? [button("link", "Limits", limiting)] : []), button("link", "Change price", ask("price")), button("link danger", "End access", ask("end")));
         else if (ahead(row.endsAt)) actions.push(button("link danger", "End now", ask("end")));
       }
       const item = h(
@@ -307,11 +341,13 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
           h("span", { className: "tester-email", textContent: name, title: name }),
           h("span", { className: "tester-detail", textContent: detail(row) }),
           ...(row.note ? [h("span", { className: "tester-detail business-note", textContent: row.note, title: row.note })] : []),
+          ...(line && open(row) ? [h("span", { className: `tester-detail tester-limits${line.over ? " over-limit" : ""}`, textContent: line.text })] : []),
         ),
         h("span", { className: `pill ${tone}`, textContent: label }),
         h("span", { className: "tester-action" }, ...actions),
       );
       if (asking?.userId !== row.userId) return [item];
+      if (asking.kind === "limits") return row.limits ? [item, changingLimits({ ...row, limits: row.limits }, asking.draft)] : [item];
       return [item, asking.kind === "price" ? pricing(row) : ending(row)];
     });
     return [h("h3", { className: "admin-group" }, h("span", { textContent: title }), h("span", { className: "tab-count", textContent: String(rows.length) })), h("ul", { className: "testers" }, ...items)];
@@ -340,6 +376,7 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
     // The form is made once a list is asked for, and again only once an invite is sent, so a
     // render while the owner types keeps what is typed and where the keyboard is.
     if (!form.childElementCount) form.append(inviteForm());
+    inviteLimits?.known(view?.defaults ?? null);
     const offline = view?.state === "offline" && view.accounts.length && view.problem ? [h("p", { className: "account-line offline", role: "status", textContent: view.problem })] : [];
     rest.replaceChildren(
       ...(view?.notice ? [h("p", { className: "account-notice", role: "status", textContent: view.notice })] : []),
@@ -388,6 +425,7 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
       email = "";
       price = "";
       note = "";
+      limits = { ...PLAN_DEFAULT };
       ask++;
       form.replaceChildren();
       if (owner) load();

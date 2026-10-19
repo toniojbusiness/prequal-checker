@@ -1,5 +1,5 @@
-import { type AccountItem, type Accounts, type AuditEntry, type BusinessInvite, type BusinessItem, emptyRecord, type LeaseItem, sortInto, type TesterGrant, type TesterItem } from "../src/lib/accounts.ts";
-import { PLAN_DEFAULTS } from "../src/lib/plans.ts";
+import { type AccountItem, type Accounts, type AuditEntry, type BusinessInvite, type BusinessItem, emptyRecord, type LeaseItem, LIMITS_REASON, type LimitsSet, sortInto, type TesterGrant, type TesterItem } from "../src/lib/accounts.ts";
+import { OWNER_LIMITS, PLAN_DEFAULTS } from "../src/lib/plans.ts";
 
 /**
  * The accounts table in memory, keeping its items as tableAccounts writes them, for the handlers'
@@ -21,6 +21,15 @@ export function memoryAccounts() {
   const writing = (name: string) => before.write?.(name);
   /** The AUDIT items, in the order written. */
   const audits: AuditEntry[] = [];
+  /** The owner's limits written to the account's ENTITLEMENTS item, as tableAccounts' limitsUpdate writes them. */
+  const setLimits = (userId: string, { settings, at, by }: LimitsSet) => {
+    const item: Record<string, unknown> = { ...items.get(key(user(userId), "ENTITLEMENTS")), grantedBy: by, grantedAt: at, reason: LIMITS_REASON };
+    for (const name of OWNER_LIMITS) {
+      if (settings[name] === "plan") delete item[name];
+      else item[name] = settings[name];
+    }
+    items.set(key(user(userId), "ENTITLEMENTS"), item);
+  };
 
   const accounts: Accounts = {
     async account(userId) {
@@ -30,6 +39,9 @@ export function memoryAccounts() {
       const record = emptyRecord();
       for (const { SK, ...item } of partition(user(userId))) sortInto(record, SK, item);
       return structuredClone(record);
+    },
+    async planItem(plan) {
+      return items.get(key(`PLAN#${plan}`, "ENTITLEMENTS")) ?? null;
     },
     async plan(plan) {
       const found = items.get(key(`PLAN#${plan}`, "ENTITLEMENTS"));
@@ -117,11 +129,32 @@ export function memoryAccounts() {
       if (counted) put(user(userId), "ACCOUNT", { [counted.field]: counted.times, version: counted.version + 1 });
       return "written";
     },
-    async rebindProfile(userId, claimed, { profile, anchor }) {
+    async rebindProfile(userId, claimed, { profile, anchor, anchors, ran }) {
       writing("rebindProfile");
       const was = items.get(key(user(userId), `PROFILE#${claimed}`));
       if (!was) return "conflict";
-      put(user(userId), `PROFILE#${claimed}`, { profile, ...(anchor && !was.anchor ? { anchor } : {}) });
+      put(user(userId), `PROFILE#${claimed}`, { profile, ...(anchor && !was.anchor ? { anchor } : {}), ...(anchors?.length && !was.anchors ? { anchors: [...anchors] } : {}) });
+      if (ran) delete items.get(key(user(userId), `PROFILE#${claimed}`))!.draft;
+      return "written";
+    },
+    async ranProfile(userId, claimed) {
+      writing("ranProfile");
+      const was = items.get(key(user(userId), `PROFILE#${claimed}`));
+      if (!was?.draft) return "conflict";
+      delete was.draft;
+      return "written";
+    },
+    async releaseProfiles(userId, drafts) {
+      writing("releaseProfiles");
+      if (!drafts.length) return "written";
+      const found = account(userId);
+      const still = drafts.every((draft) => {
+        const was = items.get(key(user(userId), `PROFILE#${draft.key}`));
+        return was?.draft === true && was.profile === draft.profile;
+      });
+      if (!still || !found || Number(found.activeProfiles ?? 0) < drafts.length) return "conflict";
+      for (const draft of drafts) items.delete(key(user(userId), `PROFILE#${draft.key}`));
+      put(user(userId), "ACCOUNT", { activeProfiles: Number(found.activeProfiles) - drafts.length });
       return "written";
     },
     async profileSalt(userId, salt) {
@@ -150,9 +183,15 @@ export function memoryAccounts() {
       const seen = account.computers instanceof Set ? account.computers : new Set<string>();
       put(user(userId), "ACCOUNT", { computers: new Set([...seen, computer]) });
     },
-    async grantTester(userId, grant, audit) {
+    async grantTester(userId, grant, audit, limits) {
       writing("grantTester");
       items.set(key(user(userId), "TESTER"), { GSI1PK: "TESTERS", GSI1SK: user(userId), ...grant });
+      if (limits) setLimits(userId, limits);
+      audits.push({ ...audit });
+    },
+    async setLimits(userId, limits, audit) {
+      writing("setLimits");
+      setLimits(userId, limits);
       audits.push({ ...audit });
     },
     async cancelTester(userId, { at, by }, audit) {
@@ -180,11 +219,12 @@ export function memoryAccounts() {
       const { GSI1PK: _pk, GSI1SK: _sk, ...invite } = found;
       return structuredClone(invite) as unknown as BusinessItem;
     },
-    async inviteBusiness(userId, invite, audit) {
+    async inviteBusiness(userId, invite, audit, limits) {
       writing("inviteBusiness");
       const found = items.get(key(user(userId), "BUSINESS"));
       if (found && !(typeof found.endsAt === "string" && found.endsAt <= invite.invitedAt)) return "conflict";
       items.set(key(user(userId), "BUSINESS"), { GSI1PK: "BUSINESS", GSI1SK: user(userId), ...invite });
+      if (limits) setLimits(userId, limits);
       audits.push({ ...audit });
       return "written";
     },

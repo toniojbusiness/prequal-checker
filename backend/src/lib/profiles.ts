@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import type { AccountItem, AccountRecord, ProfileClaimItem } from "./accounts.ts";
+import type { AccountItem, AccountRecord, Accounts, ProfileClaimItem } from "./accounts.ts";
 import { leftOf, recentOf } from "./devices.ts";
 import { json, type Response } from "./http.ts";
 
@@ -21,8 +21,13 @@ import { json, type Response } from "./http.ts";
  * counted apart from its device removals).
  * A claim is moved without counting a new person only where the same profile becomes the same
  * person with more (a partial claim completed, with strictly more of its date of birth and SSN),
- * or the same person corrected: its name changed while its date of birth and SSN stay the same (its
- * `anchor`), within the plan's swapsPer30Days such corrections in 30 days.
+ * or the same person corrected: one of its name, date of birth and SSN changed while the other two
+ * stay the same (its `anchor`, the date of birth and SSN, or one of its `anchors`, the name with
+ * each of them), within the plan's swapsPer30Days such corrections in 30 days.
+ *
+ * The app claims a profile's person as its details are saved, not only as it runs
+ * (docs/profile-limits.md): such a claim is a `draft` until its person runs, and a draft the
+ * profile's removal gives back (POST /profiles/release), as a person saved but never run.
  */
 
 /** A fingerprint as the app derives them: 32 bytes of scrypt, base64url. */
@@ -37,7 +42,7 @@ export function profileKeyOf(fingerprint: string, secret: string): string {
   return createHmac("sha256", secret).update(`profile:${fingerprint}`).digest("base64url");
 }
 
-/** What a claim's `anchor` keeps of the app's fingerprint of the date of birth and SSN: the backend's HMAC of it, as a profile's key is. */
+/** What a claim's `anchor` (or one of its `anchors`) keeps of the app's fingerprint of two parts of the identity: the backend's HMAC of it, as a profile's key is. */
 export function anchorKeyOf(fingerprint: string, secret: string): string {
   return createHmac("sha256", secret).update(`profile-anchor:${fingerprint}`).digest("base64url");
 }
@@ -73,6 +78,14 @@ export function claimOf(record: Pick<AccountRecord, "profiles">, key: string): P
   return record.profiles.find((claim) => claim.key === key) ?? null;
 }
 
+/**
+ * The person of `claim` runs (POST /runs, POST /trial/signups): a draft is one no more, so the
+ * profile's removal no longer gives it back. A draft gone or run meanwhile is left as it is.
+ */
+export async function running(accounts: Pick<Accounts, "ranProfile">, userId: string, claim: ProfileClaimItem): Promise<void> {
+  if (claim.draft) await accounts.ranProfile(userId, claim.key);
+}
+
 /** 409 profile_not_claimed: a run, or a trial's sign-up, for a person the account hasn't claimed (POST /profiles/claim first). */
 export function notClaimed(): Response {
   return json(409, { error: "profile_not_claimed", message: "This profile's person isn't one of the account's people: claim it (POST /profiles/claim) first" });
@@ -88,13 +101,18 @@ export interface ClaimAsked {
   replaces: Set<string>;
   /** The key of the anchor (its date of birth and SSN), for a whole identity's claim that sent one. */
   anchor: string | null;
+  /** The keys of its other anchors (the name with the date of birth, and with the SSN), for a whole identity's claim that sent them. */
+  anchors: Set<string>;
+  /** Whether a save of the profile's details asks it (a draft), rather than a run. */
+  draft: boolean;
 }
 
 /**
  * What a claim is, of the account's claims: the person claimed already (`same`); a partial claim of
  * the same profile completed by it (`completed`: one named in `replaces` with strictly fewer of the
- * date of birth and SSN); the same profile's person with its name corrected (`corrected`: a whole
- * claim with the same anchor, while the account has corrections left); or a new person.
+ * date of birth and SSN); the same profile's person corrected (`corrected`: a whole claim with the
+ * same anchor, its name corrected, or one of the same anchors, its date of birth or SSN corrected,
+ * while the account has corrections left); or a new person.
  */
 export type ClaimKind = { kind: "same"; claim: ProfileClaimItem } | { kind: "completed"; from: ProfileClaimItem } | { kind: "corrected"; from: ProfileClaimItem } | { kind: "new" };
 
@@ -104,8 +122,8 @@ export function claimKind(record: Pick<AccountRecord, "profiles">, asked: ClaimA
   const own = record.profiles.filter((claim) => claim.profile === asked.profile).sort(byAge);
   const completed = own.find((claim) => claim.partial && asked.replaces.has(claim.key) && strictlyLess(partsOf(claim), asked.parts));
   if (completed) return { kind: "completed", from: completed };
-  if (!asked.partial && asked.anchor && correctionsLeft !== 0) {
-    const corrected = own.find((claim) => !claim.partial && claim.anchor === asked.anchor);
+  if (!asked.partial && (asked.anchor || asked.anchors.size) && correctionsLeft !== 0) {
+    const corrected = own.find((claim) => !claim.partial && ((!!asked.anchor && claim.anchor === asked.anchor) || (claim.anchors ?? []).some((anchor) => asked.anchors.has(anchor))));
     if (corrected) return { kind: "corrected", from: corrected };
   }
   return { kind: "new" };
@@ -123,6 +141,11 @@ export function releasedBySwap(record: Pick<AccountRecord, "profiles">, profile:
 }
 
 const byAge = (a: ProfileClaimItem, b: ProfileClaimItem) => Date.parse(a.claimedAt) - Date.parse(b.claimedAt);
+
+/** The drafts the profile `profile` claimed last (saved, never run): what its removal gives back. */
+export function draftsOf(record: Pick<AccountRecord, "profiles">, profile: string): ProfileClaimItem[] {
+  return record.profiles.filter((claim) => claim.draft === true && claim.profile === profile);
+}
 
 /** The account's person swaps of the last 30 days, oldest first. */
 export function recentPersonSwaps(account: Pick<AccountItem, "recentPersonSwaps"> | null, now: Date): string[] {

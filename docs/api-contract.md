@@ -17,10 +17,12 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /sessions/lease` | token, active device | 5, built (step 9) | `devices.ts` | `sessionService.ts` |
 | `DELETE /sessions/lease` | token, installation | 5, built (step 9) | `devices.ts` | `sessionService.ts` |
 | `GET /sites` | token, active device, session | 6, built with 5 | `sites.ts` | `sitesService.ts` |
-| `POST /profiles/claim` | token, active device, session | 6, built with 5; enforced at runs, with swaps and corrections | `sites.ts` | `profileService.ts` |
+| `POST /profiles/claim` | token, active device, session | 6, built with 5; enforced at runs, with swaps and corrections; asked at each save too (drafts) | `sites.ts` | `profileService.ts` |
+| `POST /profiles/release` | token, active device, session | built with profile limits (docs/profile-limits.md), in the claim's function | `sites.ts` | `profileService.ts` |
 | `POST /admin/testers` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `GET /admin/testers` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
 | `DELETE /admin/testers/{userId}` | token, active device, session, owner | built | `admin.ts` | `testerService.ts` |
+| `POST /admin/accounts/{userId}/limits` | token, active device, session, owner | built with profile limits, in the testers' DELETE's function | `admin.ts` | `limitsService.ts` |
 | `POST /admin/business` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
 | `GET /admin/business` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
 | `POST /admin/business/{userId}/price` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
@@ -181,6 +183,8 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 403 | `business_not_invited` | `POST /billing/checkout` of `business` for an account with no open invitation to it: never invited, or its access ended by the owner |
 | 404 | `device_not_found` | No such device on the account |
 | 404 | `tester_not_found` | No tester of that user id |
+| 404 | `account_not_found` | `POST /admin/accounts/{userId}/limits` for an account not in the user pool (or an id that isn't one) |
+| 400 | `limits_owner` | `POST /admin/accounts/{userId}/limits` for the owner's own account, which has no limits |
 | 404 | `business_not_found` | No Business invitation of that user id |
 | 404 | `report_not_found` | `GET /admin/reports/{reportId}` for a report there is no longer (kept 90 days), or an id that isn't one |
 | 413 | `report_too_large` | `POST /reports` or `/reports/signed-out` with a body past 256 KB; `maxBytes` |
@@ -189,7 +193,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
 | 409 | `session_in_use` | Another installation holds the session; `heldBy` (its `label`, `platform`, `since`, `lastSeenAt`) |
 | 409 | `session_taken_over` | Another installation took the session over from this one; `takenBy` (its `label`, `platform`, and `at`, when) |
-| 409 | `profile_limit_reached` | The people a tester's access covers (2; no plan has a limit, unless an override set one) are all claimed; `max`, `swapsLeft`, `swapsPer30Days`, `nextSwapAt`, `replaceable` (whether a swap could give one up for this person) |
+| 409 | `profile_limit_reached` | The people the account covers (a tester's 2; no plan has a limit, unless the owner or an override set one) are all claimed; `max`, `swapsLeft`, `swapsPer30Days`, `nextSwapAt`, `replaceable` (whether a swap could give one up for this person). Answered to a save's claim (`draft`), the app doesn't save the details |
 | 409 | `profile_swap_limit_reached` | `POST /profiles/claim` with `swap`, and no person swaps left in 30 days; `nextSwapAt` |
 | 409 | `profile_not_claimed` | `POST /runs` or `POST /trial/signups` for a person (`fingerprint`) the account didn't claim: a profile edited into another person past the plan's. The app claims it first (`POST /profiles/claim`) |
 | 403 | `trial_signups_used` | `POST /trial/signups` for a new site once the trial's sign-ups are all taken; `trial` (its counts) |
@@ -639,11 +643,21 @@ the plan's people, and past them refused.
   A swap asked where none is needed (the person claimed already, or the plan's people not all
   claimed) uses none.
 - **A correction**: `anchor` is the fingerprint of the profile's date of birth and SSN alone
-  (`oneprofile-person-anchor-v1|<date of birth>|<SSN>`, the same scrypt and salt), sent with a whole
-  identity. A claim of the same profile with another `fingerprint` and the same anchor is the same
-  person with its name corrected: its claim is moved to the new key (`new: false`,
-  `change: "corrected"`, nothing used, even at the plan's limit), within the plan's
-  `swapsPer30Days` corrections in any 30 days; past them it is a new person.
+  (`oneprofile-person-anchor-v1|<date of birth>|<SSN>`, the same scrypt and salt), and `anchors`
+  (up to 2) those of its name with its date of birth and with its SSN
+  (`oneprofile-person-name-birth-v1|<first>|<last>|<date of birth>`,
+  `oneprofile-person-name-ssn-v1|<first>|<last>|<SSN>`), sent with a whole identity. A claim of the
+  same profile with another `fingerprint` and the same anchor, or one of the same anchors, is the
+  same person with one of its name, date of birth and SSN corrected: its claim is moved to the new
+  key (`new: false`, `change: "corrected"`, nothing used, even at the plan's limit), within the
+  plan's `swapsPer30Days` corrections in any 30 days; past them it is a new person. A claim from
+  before `anchors` were kept is given them at its next `change: "same"`.
+- **A save's claim** (`draft: true`, docs/profile-limits.md): the app claims the profile's person as
+  its details are saved, before they are written, and doesn't save them where it is refused. A new
+  person it claims is kept a draft (`draft` on the `PROFILE#` item) until it runs: a claim without
+  `draft` (a run's) of the same person, `POST /runs` or `POST /trial/signups` clears it. A claim
+  moved (completed, corrected) stays a draft only while both are. A draft is what
+  `POST /profiles/release` gives back.
 - **A partial identity.** The date of birth and SSN are optional. A profile without them, or one of
   them, is claimed with `partial: true` by a fingerprint of its partial identity instead: first and
   last name as above, street and ZIP (letters and digits only, in lower case), and whichever of the
@@ -669,8 +683,26 @@ the plan's people, and past them refused.
 
 Errors: `409 profile_limit_reached` (`max`, `swapsLeft`, `swapsPer30Days`, `nextSwapAt`,
 `replaceable`), `409 profile_swap_limit_reached` (`max`, `swapsPer30Days`, `nextSwapAt`), `400
-bad_request` (a fingerprint, profile code, `parts`, `anchor` with a partial one, `swap` or `keep`
-that isn't one), the session, device and account checks.
+bad_request` (a fingerprint, profile code, `parts`, `anchor` or `anchors` with a partial one, more
+than 2 `anchors`, `draft`, `swap` or `keep` that isn't one), the session, device and account checks.
+
+### `POST /profiles/release`
+
+Token, active device, session, the account checks. The profile `profile` (its code, as
+`POST /profiles/claim` has it) was removed on the computer: its drafts, the people its saves
+claimed that never ran, are given back (deleted, with as many of `activeProfiles`, in one
+transaction), so a person saved but never run frees its place. A person that ran stays claimed,
+so removing a profile and adding another never goes through people (a person swap alone gives one
+up), as does one another profile claimed since. The app sends it after the profile is gone, having
+first claimed the person for any other profile on the computer that is the same person. Served by
+the claim's function; the plan isn't read.
+
+```json
+{ "profile": "q5Yc0b5a4f7e3c1d4e2f9a" }
+200 { "released": 1, "profiles": { "used": 2 } }
+```
+
+Errors: `400 bad_request` (a profile code that isn't one), the session, device and account checks.
 
 ### `POST /admin/testers`
 
@@ -685,13 +717,16 @@ within the user pool's 3 days. An account already there, in use or invited befor
 signed in, is made a tester as it is, with no password (`invited: false`; `tester.signedIn` says
 which): no function may set a password, so a new temporary one for a tester never signed in is the
 operator's (deployment.md, section 14, `temporary-password`). The tester accepts the terms like
-anyone, and gets no trial. The grant and its record (who, what, when: an `AUDIT` item) are written
+anyone, and gets no trial. `limits` (optional) sets how many people's profiles and computers it may
+have, as `POST /admin/accounts/{userId}/limits` takes them; none given leaves them as they are. The
+grant, its limits and its record (who, what, when, the limits: an `AUDIT` item) are written
 together. Granting a tester again replaces its grant: a new end, or one cancelled given back. The
-email is trimmed and taken in lower case, as sign-in is.
+email is trimmed and taken in lower case, as sign-in is. The answer's `tester.limits` is as that
+route answers them.
 
 ```json
-{ "email": "tess@example.com", "endsAt": "2026-12-01T05:00:00Z" }
-200 { "tester": { "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": false, "grantedAt": "2026-10-14T17:00:00Z", "endsAt": "2026-12-01T05:00:00Z", "cancelledAt": null }, "invited": true, "temporaryPassword": "kQ7#vHn2-pXw9Rt4=mZa" }
+{ "email": "tess@example.com", "endsAt": "2026-12-01T05:00:00Z", "limits": { "maxProfiles": 3, "maxDevices": "plan" } }
+200 { "tester": { "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": false, "grantedAt": "2026-10-14T17:00:00Z", "endsAt": "2026-12-01T05:00:00Z", "cancelledAt": null, "limits": { "maxProfiles": 3, "maxDevices": 2, "set": { "maxProfiles": 3, "maxDevices": "plan" }, "defaults": { "maxProfiles": 2, "maxDevices": 2 }, "profiles": 0, "computers": 0 } }, "invited": true, "temporaryPassword": "kQ7#vHn2-pXw9Rt4=mZa" }
 ```
 
 Errors: `403 owner_required`, `400 tester_end_past`, `400 tester_email_invalid`, `400
@@ -702,11 +737,13 @@ tester_is_owner`, `400 bad_request`, the device and account checks, `403 session
 Token, active device, the account checks, session, owner. Every tester the owner made, newest grant first,
 running, ended or cancelled, each with its email from the user pool (null for an account no longer
 there; the table keeps none) and whether it has signed in yet (`signedIn: false`: its invite's
-temporary password still unused). Listed from an index, which can lag a write by a moment: the app
-keeps the row a `POST` or `DELETE` answered over the listed one.
+temporary password still unused), and its `limits`. Listed from an index, which can lag a write by
+a moment: the app keeps the row a `POST` or `DELETE` answered over the listed one. `defaults` is a
+new tester's limits with none set (a tester's own: 2 people, 2 computers), for the invite's Plan
+default.
 
 ```json
-200 { "testers": [{ "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": true, "grantedAt": "…", "endsAt": null, "cancelledAt": null }] }
+200 { "testers": [{ "userId": "7e57…", "email": "tess@example.com", "state": "ACTIVE", "signedIn": true, "grantedAt": "…", "endsAt": null, "cancelledAt": null, "limits": { … } }], "defaults": { "maxProfiles": 2, "maxDevices": 2 } }
 ```
 
 Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
@@ -724,6 +761,34 @@ nothing.
 
 Errors: `404 tester_not_found`, `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
 
+### `POST /admin/accounts/{userId}/limits`
+
+Token, active device, the account checks, session, owner (docs/profile-limits.md). Sets how many
+people's profiles (`maxProfiles`) and computers (`maxDevices`) the account may have, over its
+plan's or a tester's own, in its `ENTITLEMENTS` item, which every request of the account reads: a
+whole number from 1 to 999, `null` for any number, or `"plan"` to remove the override (the plan's,
+or a tester's own, then). Both are given; the account's swaps stay as they are. Any account in the
+user pool but the owner's own: a tester's, a Business account's, or a customer's on any plan,
+before or after it subscribes (the override is the account's, not its plan's: it stays if its
+plan changes). A limit below what the account has keeps every person and computer it has usable,
+and lets no new one in until it is under the limit. The change and its record (an `AUDIT` item,
+`limits.set`: who, when, the limits as set, `"none"` for any number) are written together. Served
+by the testers' `DELETE`'s function.
+
+The answer's `limits` (as each owner list's rows have them): what applies now (`maxProfiles`,
+`maxDevices`; `null` for any number), what was set (`set`), what applies with none set
+(`defaults`), and what the account has: its people claimed on every computer (`profiles`) and its
+`ACTIVE` computers (`computers`). An account with no plan (lapsed, or nothing started) has its
+overrides alone.
+
+```json
+{ "maxProfiles": 5, "maxDevices": "plan" }
+200 { "account": { "userId": "7e57…", "email": "tess@example.com", "limits": { "maxProfiles": 5, "maxDevices": 2, "set": { "maxProfiles": 5, "maxDevices": "plan" }, "defaults": { "maxProfiles": 2, "maxDevices": 2 }, "profiles": 3, "computers": 1 } } }
+```
+
+Errors: `404 account_not_found`, `400 limits_owner`, `400 bad_request`, `403 owner_required`, the
+device and account checks, `403 session_required`, `409 session_taken_over`.
+
 ### `POST /admin/business`
 
 Token, active device, the account checks, session, owner. Invites the account of `email` to
@@ -737,12 +802,13 @@ nowhere else. An account already there is invited as it is (`invited: false`). S
 given a monthly price of the account's own, on Business's product (`oneprofile-business`), its
 lookup key `oneprofile-business-<userId>`, its metadata naming the account; the invitation (a
 `BUSINESS` item with the price and its id) and its record (an `AUDIT` item: who, when, the price,
-never the password) are written together. The account starts no trial, and from its next request
+never the password) are written together, with `limits` (optional, as for a tester's invite:
+Plan default is Business's, any number of each). The account starts no trial, and from its next request
 is offered Business alone (`GET /me`'s `business_invited`) until it subscribes. An ended
 invitation is replaced, its price archived.
 
 ```json
-{ "email": "ops@acme-lending.example", "priceCents": 49900, "note": "Acme Lending, 12 seats" }
+{ "email": "ops@acme-lending.example", "priceCents": 49900, "note": "Acme Lending, 12 seats", "limits": { "maxProfiles": 12, "maxDevices": "plan" } }
 200 { "business": { "userId": "b000…", "email": "ops@acme-lending.example", "signedIn": false, "state": "INVITED", "priceCents": 49900, "note": "Acme Lending, 12 seats", "invitedAt": "2026-10-15T18:00:00Z", "periodEnd": null, "endedAt": null, "endsAt": null }, "invited": true, "temporaryPassword": "R4v#tQ9m-Lp2Xw7=nKs" }
 ```
 
@@ -766,8 +832,9 @@ in, its price and note, and how it stands (`state`):
 | `CANCELLED` | The owner ended its access (`endedAt`, until `endsAt`), or the account cancelled its subscription in Stripe's portal, its paid period running on to `periodEnd` |
 
 `periodEnd` is the Business subscription's paid period's end while one is on (its renewal, or a
-cancelled one's end), as the table has it. Listed from an index, which can lag a write by a moment:
-the app keeps the row a change answered over the listed one.
+cancelled one's end), as the table has it; `limits` as `POST /admin/accounts/{userId}/limits`
+answers them, and `defaults` a new account's with none set. Listed from an index, which can lag a
+write by a moment: the app keeps the row a change answered over the listed one.
 
 ```json
 200 { "business": [{ "userId": "b000…", "email": "it@brightpath.example", "signedIn": true, "state": "ACTIVE", "priceCents": 125000, "note": "BrightPath Credit", "invitedAt": "…", "periodEnd": "2026-11-15T18:04:00Z", "endedAt": null, "endsAt": null }] }
@@ -864,8 +931,10 @@ Errors: `403 owner_required`, the device and account checks, `403 session_requir
 Token, active device, the account checks, session, owner. Every account in the user pool, newest
 first, with its `email` and `createdAt` (the user pool's; the table keeps no email), `signedIn`
 (false while a temporary password the owner handed on is unused), and from the table its `state`,
-`plan`, `computers` (its `ACTIVE` devices) and `lastSeenAt` (when any of its computers was last
-seen). An account the table has and the user pool doesn't is listed with no email.
+`plan`, `computers` (its `ACTIVE` devices), `lastSeenAt` (when any of its computers was last
+seen) and `limits` (as `POST /admin/accounts/{userId}/limits` answers them, from the same read: its
+`ENTITLEMENTS` item and the plans' `PLAN#` items). An account the table has and the user pool
+doesn't is listed with no email.
 
 | `state` | When |
 | --- | --- |
@@ -1151,7 +1220,7 @@ on the free trial, and takes one of its 30 sign-ups first: the app asks before e
 sign-up site (a single run, each of a YOLO run's sites, a spool job, a command-line run), and runs it
 only once answered. The codes are `POST /runs`'s: of the profile, and of the profile and the site;
 and `fingerprint`, the person's, as `POST /runs` has it: one the account didn't claim is `409
-profile_not_claimed`, on any plan.
+profile_not_claimed`, on any plan; a draft claim is one no more, as with `POST /runs`.
 
 ```json
 { "profile": "q5Yc0b5a4f7e3c1d4e2f9a", "site": "Jq3v9a8b7c6d5e4f3a2b0c", "fingerprint": "Jq3v…" }
@@ -1209,7 +1278,8 @@ of it; within 24 hours of a charged site run alone, running that site again is.
 - `fingerprint`: the person the profile is, as `POST /profiles/claim` claimed it. A person the
   account didn't claim is `409 profile_not_claimed` on any plan (Pro, a trial, a tester's, the
   owner's, Run), and the run doesn't start: a profile edited into another person past the plan's
-  people runs only once that person is claimed (or swapped in).
+  people runs only once that person is claimed (or swapped in). A claim a save made (a draft) is
+  one no more: the profile's removal no longer gives it back.
 - On OneProfile Run (a card saved through Stripe): a start a charged run of the last 24 hours
   covers (a pass of the same profile as the same person; for a site alone, also that site's own
   charged run alone) is a `retry`, charged nothing. The person is their claim's (corrected or

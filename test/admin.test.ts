@@ -8,9 +8,11 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import { AdminService, SiteRequestService, UNKNOWN } from "../src/main/api/adminService";
 import { ApiClient } from "../src/main/api/apiClient";
+import { LimitsService, limitsViewOf, settingsOf } from "../src/main/api/limitsService";
 import { moneyOf } from "../src/renderer/adminOverview";
 import { matching, seenOf } from "../src/renderer/customers";
-import type { CustomerRow } from "../src/shared/types";
+import { limitsLine, lowerNote } from "../src/renderer/limits";
+import type { AccountLimitsView, CustomerRow } from "../src/shared/types";
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
 let answers: Handler[] = [];
@@ -96,16 +98,37 @@ test("customers the panel can't show are left out, and each one's fields made sa
   answers = [
     json(200, {
       customers: [
-        { userId: "u1", email: "a@example.com", createdAt: "2026-10-01T00:00:00Z", signedIn: true, state: "ACTIVE", plan: "pro", computers: 2, lastSeenAt: "nonsense" },
-        { userId: "u2", email: null, createdAt: null, signedIn: false, state: "NEW", plan: "none", computers: -3, lastSeenAt: null },
+        {
+          userId: "u1",
+          email: "a@example.com",
+          createdAt: "2026-10-01T00:00:00Z",
+          signedIn: true,
+          state: "ACTIVE",
+          plan: "pro",
+          computers: 2,
+          lastSeenAt: "nonsense",
+          limits: { maxProfiles: 3, maxDevices: 2, set: { maxProfiles: 3, maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 2 }, profiles: 4, computers: 2 },
+        },
+        // Limits it can't read (a set limit that isn't one): none shown, rather than a wrong one.
+        { userId: "u2", email: null, createdAt: null, signedIn: false, state: "NEW", plan: "none", computers: -3, lastSeenAt: null, limits: { maxProfiles: 3, maxDevices: 2, set: { maxProfiles: "lots", maxDevices: "plan" }, defaults: {}, profiles: 1, computers: 0 } },
         { userId: "u3", email: "x@example.com", state: "WHATEVER", plan: "pro" },
         { email: "y@example.com", state: "ACTIVE", plan: "pro" },
       ],
     }),
   ];
   assert.deepEqual((await admin().customers()).data, [
-    { userId: "u1", email: "a@example.com", createdAt: "2026-10-01T00:00:00Z", signedIn: true, state: "ACTIVE", plan: "pro", computers: 2, lastSeenAt: null },
-    { userId: "u2", email: "", createdAt: null, signedIn: false, state: "NEW", plan: "none", computers: 0, lastSeenAt: null },
+    {
+      userId: "u1",
+      email: "a@example.com",
+      createdAt: "2026-10-01T00:00:00Z",
+      signedIn: true,
+      state: "ACTIVE",
+      plan: "pro",
+      computers: 2,
+      lastSeenAt: null,
+      limits: { maxProfiles: 3, maxDevices: 2, set: { maxProfiles: 3, maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 2 }, profiles: 4, computers: 2 },
+    },
+    { userId: "u2", email: "", createdAt: null, signedIn: false, state: "NEW", plan: "none", computers: 0, lastSeenAt: null, limits: null },
   ]);
 });
 
@@ -151,11 +174,53 @@ test("a site suggested is sent with its note, and what the user is told says whi
 
 test("the panels' words: money in whole dollars where whole, the customers a search and plan pick, when a computer was seen", () => {
   assert.deepEqual([moneyOf(0), moneyOf(19900), moneyOf(5995), moneyOf(12345600)], ["$0", "$199", "$59.95", "$123,456"]);
-  const row = (email: string, plan: CustomerRow["plan"]): CustomerRow => ({ userId: email, email, createdAt: null, signedIn: true, state: "ACTIVE", plan, computers: 1, lastSeenAt: null });
+  const row = (email: string, plan: CustomerRow["plan"]): CustomerRow => ({ userId: email, email, createdAt: null, signedIn: true, state: "ACTIVE", plan, computers: 1, lastSeenAt: null, limits: null });
   const rows = [row("jordan.lee@example.com", "trial"), row("lee.r@example.com", "pro"), row("ana@shop.example", "pro")];
   assert.deepEqual(matching(rows, " LEE ", "all").map((r) => r.email), ["jordan.lee@example.com", "lee.r@example.com"]);
   assert.deepEqual(matching(rows, "lee example", "pro").map((r) => r.email), ["lee.r@example.com"]);
   assert.deepEqual(matching(rows, "", "pro").length, 2);
   const now = new Date(2026, 9, 15, 18, 0);
   assert.deepEqual([seenOf(new Date(2026, 9, 15, 1).toISOString(), now), seenOf(new Date(2026, 9, 14, 23).toISOString(), now), seenOf(new Date(2026, 9, 3).toISOString(), now), seenOf(new Date(2025, 9, 3).toISOString(), now), seenOf(null, now)], ["today", "yesterday", "Oct 3", "Oct 3, 2025", ""]);
+});
+
+/** An account's limits as the backend answers them: a tester's own 2 and 2, the owner's 3 people set, and what it has. */
+const LIMITS: AccountLimitsView = { maxProfiles: 3, maxDevices: 2, set: { maxProfiles: 3, maxDevices: "plan" }, defaults: { maxProfiles: 2, maxDevices: 2 }, profiles: 2, computers: 1 };
+
+test("an account's limits are set by POST /admin/accounts/{userId}/limits, the backend's answer made safe; a refusal in words", async () => {
+  answers = [json(200, { account: { userId: "u1", email: "tess@example.com", limits: { ...LIMITS, maxProfiles: 5, set: { maxProfiles: 5, maxDevices: "plan" } } } })];
+  const limits = new LimitsService(api(), () => true);
+  assert.deepEqual(await limits.set("u1", { maxProfiles: 5, maxDevices: "plan" }), { ...LIMITS, maxProfiles: 5, set: { maxProfiles: 5, maxDevices: "plan" } });
+  assert.deepEqual([seen[0]?.method, seen[0]?.url, JSON.parse(seen[0]?.body ?? "")], ["POST", "/admin/accounts/u1/limits", { maxProfiles: 5, maxDevices: "plan" }]);
+  for (const [error, words] of [
+    ["owner_required", "Only the owner's account can change an account's limits."],
+    ["account_not_found", "That account isn't in OneProfile's sign-in any more."],
+    ["limits_owner", "Your own account has no limits."],
+    ["bad_request", "Choose each limit from its list."],
+  ] as const) {
+    answers = [json(error === "account_not_found" ? 404 : error === "owner_required" ? 403 : 400, { error })];
+    assert.equal(await refusal(limits.set("u1", { maxProfiles: 5, maxDevices: "plan" })), words, error);
+  }
+  seen = [];
+  assert.equal(await refusal(new LimitsService(api(), () => false).set("u1", { maxProfiles: 5, maxDevices: "plan" })), "Sign in to the owner's account first.");
+  assert.equal(seen.length, 0);
+});
+
+test("what the owner may send is each limit a number from 1 to 999, null or \"plan\"; what the backend sends is read only where whole", () => {
+  assert.deepEqual(settingsOf({ maxProfiles: 3, maxDevices: null }), { maxProfiles: 3, maxDevices: null });
+  assert.deepEqual(settingsOf({ maxProfiles: "plan", maxDevices: 999 }), { maxProfiles: "plan", maxDevices: 999 });
+  for (const bad of [{ maxProfiles: 0, maxDevices: 1 }, { maxProfiles: 1000, maxDevices: 1 }, { maxProfiles: "3", maxDevices: 1 }, { maxProfiles: 3 }, null, "x"]) assert.equal(settingsOf(bad), null, JSON.stringify(bad));
+  assert.deepEqual(limitsViewOf(LIMITS), LIMITS);
+  assert.deepEqual(limitsViewOf({ ...LIMITS, profiles: -1, computers: "two" }), { ...LIMITS, profiles: 0, computers: 0 });
+  for (const bad of [null, {}, { ...LIMITS, maxProfiles: "3" }, { ...LIMITS, set: null }, { ...LIMITS, defaults: { maxProfiles: 2 } }]) assert.equal(limitsViewOf(bad), null, JSON.stringify(bad));
+});
+
+test("a row's limits line, warned over them; and what a limit at or below what the account has does, in words", () => {
+  assert.deepEqual(limitsLine(LIMITS), { text: "Profiles 2 of 3 · Computers 1 of 2", over: false });
+  assert.deepEqual(limitsLine({ ...LIMITS, maxProfiles: null, maxDevices: null }), { text: "Profiles 2 · Computers 1", over: false });
+  assert.deepEqual(limitsLine({ ...LIMITS, profiles: 4 }), { text: "Profiles 4 of 3 · Computers 1 of 2", over: true }, "lowered below what it has");
+  assert.equal(lowerNote(LIMITS, { maxProfiles: 5, maxDevices: "plan" }), null, "raised: room for more");
+  assert.equal(lowerNote(LIMITS, { maxProfiles: 1, maxDevices: "plan" }), "It has 2 people now: they all keep working, but it can't add another until it has fewer than 1.");
+  assert.equal(lowerNote(LIMITS, { maxProfiles: "plan", maxDevices: 1 }), "It has 2 people now: they all keep working, but it can't add another until it has fewer than 2. It has 1 computer in use: it stays signed in, but it can't add another until it has fewer than 1.", "Plan default: the tester's own 2");
+  assert.equal(lowerNote({ ...LIMITS, profiles: 0, computers: 0 }, { maxProfiles: 1, maxDevices: 1 }), null, "nothing yet: room for one");
+  assert.equal(lowerNote(LIMITS, { maxProfiles: null, maxDevices: null }), null, "any number");
 });
