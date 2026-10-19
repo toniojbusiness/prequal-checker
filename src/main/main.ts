@@ -4834,10 +4834,10 @@ async function snapshotOverview(dir: string): Promise<void> {
 
 /**
  * A made-up YOLO run going on over `list`, at 6.2 sites a minute (snapshotAds, snapshotVideo): its
- * first `through` sites ended (a few needing John or failed), the next 4 running, the rest queued.
- * `through` may be part-way through a site, as a run is between two of them.
+ * first `through` sites ended (a few needing John, for what `needing` says, or failed), the next 4
+ * running, the rest queued. `through` may be part-way through a site, as a run is between two of them.
  */
-function yoloGoingOn(list: Array<{ site: SiteInfo; section?: SiteSection }>, through: number, now: number): { startedAt: string; sites: YoloSite[] } {
+function yoloGoingOn(list: Array<{ site: SiteInfo; section?: SiteSection }>, through: number, now: number, needing = "Check the box that says you're not a robot."): { startedAt: string; sites: YoloSite[] } {
   const perMinute = 6.2;
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
   const startedAgo = through / perMinute + 0.4;
@@ -4847,7 +4847,7 @@ function yoloGoingOn(list: Array<{ site: SiteInfo; section?: SiteSection }>, thr
       const state: YoloState = i < through ? (i % 97 === 41 ? "needs-user" : i % 211 === 17 ? "failed" : "done") : i < through + 4 ? "running" : "queued";
       const started = startedAgo - i / perMinute;
       return {
-        id: site.id, name: site.name, state, reason: state === "done" ? "Sign-up sent." : state === "needs-user" ? "Check the box that says you're not a robot." : state === "failed" ? "Couldn't find the Create account button." : "",
+        id: site.id, name: site.name, state, reason: state === "done" ? "Sign-up sent." : state === "needs-user" ? needing : state === "failed" ? "Couldn't find the Create account button." : "",
         ...(section ? { section } : {}),
         ...(state === "queued" ? {} : { startedAt: at(started) }),
         ...(state === "queued" || state === "running" ? {} : { endedAt: at(started - 0.12) }),
@@ -4856,12 +4856,12 @@ function yoloGoingOn(list: Array<{ site: SiteInfo; section?: SiteSection }>, thr
   };
 }
 
-/** The ledger as a made-up run (yoloGoingOn) has it meanwhile: its sites needing John or failed so, the running and queued ones not run yet. */
+/** The ledger as a made-up run (yoloGoingOn) has it meanwhile: its sites needing John (for what their reason says) or failed so, the running and queued ones not run yet. */
 function ledgerAsRun(run: YoloSite[], now: number): void {
   const at = new Date(now - 60_000).toISOString();
   for (const s of run) {
     if (s.state === "done") continue;
-    const record: SiteRecord | null = s.state === "needs-user" ? { state: "parked", done: false, reason: s.reason, at, need: "bot-check" } : s.state === "failed" ? { state: "failed", done: false, reason: s.reason, at } : null;
+    const record: SiteRecord | null = s.state === "needs-user" ? { state: "parked", done: false, reason: s.reason, at, need: needOf(s.reason) } : s.state === "failed" ? { state: "failed", done: false, reason: s.reason, at } : null;
     sidebar.webContents.send("ledger:update", s.id, record);
   }
 }
@@ -5128,9 +5128,11 @@ const ON_SCREEN_TEXT = `(() => {
  * window scrolls through the features: the sites, scheduled runs, profiles, backup and sync, inbox
  * cleanup, the phone, the plans and What's new. The same made-up data as the ad pictures
  * (fillOverview), the full site list, each state pushed as the main process would; nothing runs
- * and no backend is asked. `thumbnail.png` is the run going on. The text on screen is checked
- * every few frames, and kept as `text.txt`: the video fails if it shows the SSN or a bank's or
- * card issuer's name (a prequalification's site). Made into the video with
+ * and no backend is asked. `thumbnail.png` is the run going on. No bot check is shown: the sites
+ * needing John need an emailed code, and the schedule form's note names a site that needs you
+ * alone. The text on screen is checked every few frames, and kept as `text.txt`: the video fails
+ * if it shows the SSN, a bank's or card issuer's name (a prequalification's site), or a bot
+ * check. Made into the video with
  * `ffmpeg -framerate 30 -i frames/%05d.jpg -c:v libx264 -pix_fmt yuv420p -crf 18 video.mp4`.
  */
 async function snapshotVideo(dir: string): Promise<void> {
@@ -5145,7 +5147,12 @@ async function snapshotVideo(dir: string): Promise<void> {
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
   const words = (list: string[]) => list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   const prequals = sites.filter((s) => s.kind === "prequal");
-  const banned = new RegExp(`\\b(${words([...prequals.map((s) => s.name), ...prequals.map((s) => s.domain)])})\\b|\\b(bank|barclay\\w*|capital one|chase|citi\\w*|discover|wells fargo|american express|amex|mastercard|visa|synchrony|credit card|credit union|personal loan)\\b|SSN ending|Ends in \\d|987-?65-?432|\\b4320\\b`, "i");
+  const banned = new RegExp(`\\b(${words([...prequals.map((s) => s.name), ...prequals.map((s) => s.domain)])})\\b|\\b(bank|barclay\\w*|capital one|chase|citi\\w*|discover|wells fargo|american express|amex|mastercard|visa|synchrony|credit card|credit union|personal loan)\\b|SSN ending|Ends in \\d|987-?65-?432|\\b4320\\b|bot.?check|robot|captcha`, "i");
+  const needing = "Enter the code the site emailed you.";
+  // The schedule form's note without its bot check, which is one of the sites that need you.
+  const noBotCheck = `(() => {
+    for (const el of document.querySelectorAll("#schedule-form li")) el.textContent = el.textContent.replace("A bot check, or a site that needs you, stays as it is.", "A site that needs you stays as it is.");
+  })()`;
   const shown: string[] = [];
   const problems: string[] = [];
   const send = (method: string, params?: object) => ui.debugger.sendCommand(method, params);
@@ -5162,6 +5169,7 @@ async function snapshotVideo(dir: string): Promise<void> {
       if (t === 1) glides.splice(glides.indexOf(g), 1);
     }
     await js(HIDE_SSN);
+    await js(noBotCheck);
     await js(`new Promise((resolve) => requestAnimationFrame(() => resolve()))`);
     const { data } = (await send("Page.captureScreenshot", { format: "jpeg", quality: 94 })) as { data: string };
     await writeFile(path.join(dir, "frames", `${String(frames).padStart(5, "0")}.jpg`), Buffer.from(data, "base64"));
@@ -5248,7 +5256,7 @@ async function snapshotVideo(dir: string): Promise<void> {
     let through = first;
     const progress = (advance: number) => {
       through += advance;
-      const run = yoloGoingOn(list, through, Date.now());
+      const run = yoloGoingOn(list, through, Date.now(), needing);
       ui.send("yolo:status", { kind: EVERYTHING, test: false, startedAt: run.startedAt, stopping: false, parallel: 4, sites: run.sites } satisfies YoloRun);
       run.sites.forEach((s, i) => {
         // A running site's step by how far along it is; an ended one says how it went, once.
@@ -5267,7 +5275,7 @@ async function snapshotVideo(dir: string): Promise<void> {
       });
     };
     // The sites it ended needing John or failed so; those it takes again stay done until it does.
-    ledgerAsRun(yoloGoingOn(list, through, now).sites.filter((s) => s.state === "needs-user" || s.state === "failed"), now);
+    ledgerAsRun(yoloGoingOn(list, through, now, needing).sites.filter((s) => s.state === "needs-user" || s.state === "failed"), now);
     progress(0);
     await sidebarTo("yolo-card", 0.8, () => progress(0.1));
     for (let i = 0; i < 9 * VIDEO_FPS; i++) {
@@ -5276,7 +5284,7 @@ async function snapshotVideo(dir: string): Promise<void> {
     }
     // The run then finished, out of view, so the profile menu is John's to use again: its sign-ups
     // ended as the ones before them (the prequalifications and quotes all done), each running site's too.
-    const ended = yoloGoingOn(list, list.length, Date.now());
+    const ended = yoloGoingOn(list, list.length, Date.now(), needing);
     for (const [i, s] of ended.sites.entries()) {
       if (i < through || s.section === "prequal" || s.section === "quote") continue;
       if (said.has(s.id)) sendStatus(s.id, s.state === "done" ? "submitted" : s.state === "failed" ? "failed" : "parked", s.reason);
