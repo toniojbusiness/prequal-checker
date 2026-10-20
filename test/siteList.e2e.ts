@@ -233,8 +233,8 @@ app.whenReady().then(async () => {
         return { disabled: items.map((b) => b.disabled), note: menu.querySelector(".menu-note")?.textContent ?? null };
       })()`);
       // Two profiles here: a tester's two people are taken (or one an override set on a plan); three, or every plan's any number, aren't.
-      assert.deepEqual(await seen({ max: 2, tester: true }), { disabled: [true, true], note: "Your tester access covers 2 people. Remove one first." });
-      assert.deepEqual(await seen({ max: 1, tester: false }), { disabled: [true, true], note: "Your plan covers 1 person. Remove one first." });
+      assert.deepEqual(await seen({ max: 2, tester: true }), { disabled: [true, true], note: "Your tester access covers 2 people, and both are in use." });
+      assert.deepEqual(await seen({ max: 1, tester: false }), { disabled: [true, true], note: "Your plan covers 1 person, and it is in use." });
       assert.deepEqual(await seen({ max: 3, tester: true }), { disabled: [false, false], note: null });
       assert.deepEqual(await seen({ max: null, tester: false }), { disabled: [false, false], note: null });
       await js(`document.getElementById("profile-switch").click(); ${frame}`);

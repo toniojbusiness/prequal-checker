@@ -175,7 +175,7 @@ test("the plan's limit is said and kept: an import that would pass it changes no
   saveValues({ firstName: "Pat", email: "pat@example.com" });
   const here = profilesHere();
   assert.equal(previewImport("f", payload, here, TESTER).kept, 1, "a profile filled in here stays, and counts");
-  assert.throws(() => planImport(payload, here, ["add", "add"], TESTER), /^Error: Your tester access covers 2 people\. Remove one first\. This computer has 1 saved profile, so only 1 more can be added: leave some out, or replace a profile of the same name\.$/);
+  assert.throws(() => planImport(payload, here, ["add", "add"], TESTER), /^Error: Your tester access covers 2 people\. This computer has 1 saved profile, so only 1 more can be added: leave some out, or replace a profile of the same name\.$/);
   assert.throws(() => planImport(payload, here, ["skip", "skip"], TESTER), /Choose at least one profile/);
   assert.throws(() => planImport(payload, here, ["add"], TESTER), /Bad import request/);
   assert.equal(profilesView().profiles.length, 1);
@@ -183,7 +183,7 @@ test("the plan's limit is said and kept: an import that would pass it changes no
   assert.deepEqual(profilesView().profiles.map((p) => p.name), ["Profile 1", "Alex"]);
   // At the limit, nothing more is added; any number on a plan without one.
   assert.throws(() => planImport(payload, profilesHere(), ["skip", "add"], TESTER), /no more can be added/);
-  assert.throws(() => planImport(payload, profilesHere(), ["skip", "add"], { max: 1, tester: false }), /^Error: Your plan covers 1 person\. Remove one first\. This computer has 2 saved profiles, so no more can be added/);
+  assert.throws(() => planImport(payload, profilesHere(), ["skip", "add"], { max: 1, tester: false }), /^Error: Your plan covers 1 person\. This computer has 2 saved profiles, so no more can be added/);
   importAll(payload, ["skip", "add"], ANY);
   assert.deepEqual(profilesView().profiles.map((p) => p.name), ["Profile 1", "Alex", "Alex 2"]);
 });

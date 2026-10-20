@@ -8,6 +8,7 @@ const api: Api = {
   renameProfile: (id, name) => ipcRenderer.invoke("profiles:rename", id, name),
   deleteProfile: (id) => ipcRenderer.invoke("profiles:delete", id),
   profileLimit: () => ipcRenderer.invoke("profiles:limit"),
+  refreshProfileLimit: () => ipcRenderer.invoke("profiles:limit-refresh"),
   onProfileLimit: (callback) => {
     ipcRenderer.on("profiles:limit", (_event, limit: ProfileLimit) => callback(limit));
   },
@@ -186,7 +187,7 @@ const api: Api = {
     ipcRenderer.on("runs:payment", (_event, view: RunPaymentView | null) => callback(view));
   },
   getTesters: () => ipcRenderer.invoke("testers:get"),
-  inviteTester: (email, endsAt) => ipcRenderer.invoke("testers:invite", email, endsAt),
+  inviteTester: (email, endsAt, limits) => ipcRenderer.invoke("testers:invite", email, endsAt, limits),
   cancelTester: (userId) => ipcRenderer.invoke("testers:cancel", userId),
   dismissTesterPassword: () => ipcRenderer.invoke("testers:dismiss-password"),
   copyTesterPassword: () => ipcRenderer.invoke("testers:copy-password"),
@@ -194,7 +195,7 @@ const api: Api = {
     ipcRenderer.on("testers:status", (_event, view: TestersView) => callback(view));
   },
   getBusiness: () => ipcRenderer.invoke("business:get"),
-  inviteBusiness: (email, priceCents, note) => ipcRenderer.invoke("business:invite", email, priceCents, note),
+  inviteBusiness: (email, priceCents, note, limits) => ipcRenderer.invoke("business:invite", email, priceCents, note, limits),
   changeBusinessPrice: (userId, priceCents) => ipcRenderer.invoke("business:price", userId, priceCents),
   endBusiness: (userId, when) => ipcRenderer.invoke("business:end", userId, when),
   dismissBusinessPassword: () => ipcRenderer.invoke("business:dismiss-password"),
@@ -205,6 +206,7 @@ const api: Api = {
   getAdminOverview: () => ipcRenderer.invoke("admin:overview"),
   getAdminRuns: () => ipcRenderer.invoke("admin:runs"),
   getCustomers: () => ipcRenderer.invoke("admin:customers"),
+  setLimits: (userId, limits) => ipcRenderer.invoke("admin:limits", userId, limits),
   getSiteRequests: () => ipcRenderer.invoke("admin:site-requests"),
   setSiteRequestStatus: (domain, status) => ipcRenderer.invoke("admin:site-request-status", domain, status),
   suggestSite: (name, url, note) => ipcRenderer.invoke("sites:suggest", name, url, note),

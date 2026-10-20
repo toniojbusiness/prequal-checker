@@ -1,4 +1,4 @@
-import { profileLimitNote } from "../shared/plan";
+import { coversNote } from "../shared/plan";
 import type { MoveImportChoice, MoveImportPreview, MovePreviewProfile, ProfileLimit, ProfileRef } from "../shared/types";
 import { isDone, isLedger, ledgerRecords } from "./ledger";
 import { deriveKey, fairlySealed, type Kdf, newKdf, openWith, SCRYPT_COST, type ScryptCost, sealWith, splitSealed } from "./passphraseSeal";
@@ -235,7 +235,7 @@ export function planImport(payload: MovePayload, here: readonly ProfileHere[], c
   const total = saved.filter((p) => !plan.replace.some((r) => r.id === p.id)).length + [...plan.add, ...plan.replace].filter(({ from }) => from.profile !== null).length;
   if (max !== null && total > max) {
     const room = Math.max(0, max - saved.length);
-    throw new Error(`${profileLimitNote(limit)} This computer has ${saved.length} saved profile${saved.length === 1 ? "" : "s"}, so ${room ? `only ${room} more can be added` : "no more can be added"}: leave some out, or replace a profile of the same name.`);
+    throw new Error(`${coversNote(limit)} This computer has ${saved.length} saved profile${saved.length === 1 ? "" : "s"}, so ${room ? `only ${room} more can be added` : "no more can be added"}: leave some out, or replace a profile of the same name.`);
   }
   plan.remove = gone.map((p) => p.id);
   return plan;

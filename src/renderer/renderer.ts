@@ -510,8 +510,8 @@ function openForm(scrollTo?: "site-questions"): void {
   // Add only for a profile with nothing saved yet; one saved, even one that can't be read, is edited.
   const existing = !!profile || !!profileError;
   const save = h("button", { className: "primary", type: "submit", textContent: existing ? "Save changes" : "Add profile" });
-  // A blank profile past the people the plan covers couldn't run: Add profile waits, saying so,
-  // until another is removed. Only profiles with details saved count.
+  // A blank profile past the people the plan covers couldn't be saved: Add profile waits, saying
+  // so. The account's people (every computer's) count, and this computer's profiles with details.
   const full = h("p", { className: "field-hint form-limit", id: "profile-form-limit", hidden: true });
   renderFormLimit = () => {
     const over = !existing && atProfileLimit(profileLimit, profileList.saved.filter((id) => id !== profileList.active).length);
@@ -522,6 +522,8 @@ function openForm(scrollTo?: "site-questions"): void {
     else save.removeAttribute("aria-describedby");
   };
   renderFormLimit();
+  // A blank profile's first details take one of the people: the limit is asked for again, in case the owner changed it.
+  if (!existing) void api.refreshProfileLimit().catch(() => undefined);
   cancel.addEventListener("click", closeForm);
   form.replaceChildren(jump, ...controls, ...asked.nodes, ...saved.nodes, error, full, h("div", { className: "form-actions" }, cancel, save));
   form.onsubmit = async (event) => {
@@ -2669,7 +2671,7 @@ async function openApp(): Promise<void> {
   new ResizeObserver(sendPanelTop).observe($("panel-head"));
   const overview = initOverview(api, h, $("overview-card"));
   const runsPanel = initRuns(api, h, $("runs-card"));
-  const customers = initCustomers(api, h, $("customers-card"), (to, email) => adminView?.go(to, email));
+  const customers = initCustomers(api, h, $("customers-card"), (to, email) => adminView?.go(to, email), cleanIpcError);
   const testers = initTesters(api, h, $("testers-card"), cleanIpcError, () => adminView?.render());
   const business = initBusiness(api, h, $("business-card"), cleanIpcError, () => adminView?.render());
   const promotions = initPromotions(api, h, $("promotions-card"), cleanIpcError, () => adminView?.render());
@@ -2792,6 +2794,7 @@ async function openApp(): Promise<void> {
   switcher = initProfiles(api, h, $("profile-card"), profiles, {
     cleanError: cleanIpcError,
     limit: () => profileLimit,
+    refreshLimit: () => void api.refreshProfileLimit().catch(() => undefined),
     changed,
     why: () => (isBusy() ? "A site is running. Wait for it to end, or stop it, to change profiles." : ""),
     switched,

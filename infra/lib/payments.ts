@@ -78,7 +78,7 @@ export class Payments extends Construct {
     api.route("GET", "/billing/switch", quote.function, { throttle: { rateLimit: 5, burstLimit: 10 } });
 
     // Reads the account's partition (the run's person's claim among it, keyed with the fingerprint
-    // secret), a run's record, its runs' covers of the last day (its own partition), its promo codes
+    // secret, a draft of which it makes a run's: an update), a run's record, its runs' covers of the last day (its own partition), its promo codes
     // and credits, and the month's count; puts a run's record with its OPENRUNS item, taking the
     // code and credits its charge takes off (a transaction of a put and updates),
     // then moves it on as Stripe answers: its payment's id, then charged with its cover put, waiting

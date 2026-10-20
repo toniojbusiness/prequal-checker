@@ -835,12 +835,16 @@ export interface ProfilesView {
 /**
  * How many people's profiles the account covers (GET /me, the last answer within the offline day):
  * `max` null for any number (every plan's, the trial's and the owner's) or where it isn't known, a
- * tester's 2; `tester` for what the note at the limit says (src/shared/plan.ts profileLimitNote). The
- * backend still refuses a profile past it (POST /profiles/claim): this keeps one from being made.
+ * tester's 2 or what the owner set (docs/profile-limits.md); `used`, the people the backend counts
+ * on every computer of the account (null where it isn't known); `tester` for what the note at the
+ * limit says (src/shared/plan.ts profileLimitNote). The backend still refuses a person past it
+ * (POST /profiles/claim): this keeps one from being made.
  */
 export interface ProfileLimit {
   max: number | null;
   tester: boolean;
+  /** Absent in one kept by a version before it. */
+  used?: number | null;
 }
 
 /**
@@ -1119,6 +1123,8 @@ export interface PlanView {
   plan: "pro" | "run" | "business" | null;
   /** How many people's profiles the plan covers (GET /me's `profiles.max`, else `entitlements.maxProfiles`): null for any number, or where the answer doesn't say. */
   maxProfiles: number | null;
+  /** The people the account has, claimed on every computer (GET /me's `profiles.used`): null where the answer doesn't say. */
+  profilesUsed?: number | null;
   /** On OneProfile Run, the runs charged this month that started, what each costs, and what they were charged after promo codes and credits, in US cents: the card's count. Null on any other plan. */
   usage: { runs: number; centsPerRun: number; chargedCents?: number } | null;
   /** The owner's account (unrestricted, never billed), a tester's while its grant runs, or neither: the backend's to say, from the token's group and the account's items. */
@@ -1313,6 +1319,8 @@ export interface TestersView {
    * hand on, until they close it or do anything else: kept in memory alone, never written or logged.
    */
   issued: { email: string; password: string } | null;
+  /** A new tester's limits with none set, for the invite's Plan default: unknown until listed. */
+  defaults?: LimitDefaults | null;
 }
 
 /** One of the owner's testers, as the card lists it. */
@@ -1326,6 +1334,34 @@ export interface TesterRow {
   grantedAt: string;
   endsAt: string | null;
   cancelledAt: string | null;
+  /** Its people and computers (docs/profile-limits.md); null from a backend before them. */
+  limits: AccountLimitsView | null;
+}
+
+/** What the owner sets a limit to: a number (1 to 999), null for any number, or "plan" for the plan's (or a tester's own). */
+export type LimitSetting = number | null | "plan";
+
+/** An account's people's profiles and computers, as the owner sets them (POST /admin/accounts/{userId}/limits). */
+export interface LimitSettings {
+  maxProfiles: LimitSetting;
+  maxDevices: LimitSetting;
+}
+
+/** What an account's limits are with none set: its plan's, or a tester's own (null: any number). */
+export interface LimitDefaults {
+  maxProfiles: number | null;
+  maxDevices: number | null;
+}
+
+/** An account's limits as the Admin panels show them (docs/profile-limits.md): what applies, what the owner set, the defaults, and what it has. */
+export interface AccountLimitsView {
+  maxProfiles: number | null;
+  maxDevices: number | null;
+  set: LimitSettings;
+  defaults: LimitDefaults;
+  /** Its people, on every computer, and its computers in use. */
+  profiles: number;
+  computers: number;
 }
 
 /**
@@ -1342,6 +1378,8 @@ export interface BusinessPanelView {
   notice: string | null;
   /** The temporary password of the account just invited, shown this once, as a tester's: kept in memory alone, never written or logged. */
   issued: { email: string; password: string } | null;
+  /** A new account's limits with none set (Business's), for the invite's Plan default: unknown until listed. */
+  defaults?: LimitDefaults | null;
 }
 
 /** One of the owner's Business accounts, as the panel lists it. */
@@ -1362,6 +1400,8 @@ export interface BusinessRow {
   /** When the owner ended its access, and when that access ends; null while they haven't. */
   endedAt: string | null;
   endsAt: string | null;
+  /** Its people and computers (docs/profile-limits.md); null from a backend before them. */
+  limits: AccountLimitsView | null;
 }
 
 /**
@@ -1419,6 +1459,8 @@ export interface CustomerRow {
   plan: CustomerPlan;
   computers: number;
   lastSeenAt: string | null;
+  /** Its people and computers (docs/profile-limits.md); null from a backend before them. */
+  limits: AccountLimitsView | null;
 }
 
 /** Where a site customers asked for stands, as the owner sets it. */
@@ -1582,6 +1624,8 @@ export interface Api {
   deleteProfile(id: string): Promise<ProfilesView & { notice?: string }>;
   /** How many profiles the account's plan covers, as last known: Add profile waits at it. */
   profileLimit(): Promise<ProfileLimit>;
+  /** Asks the backend again (GET /me, at most once a minute): a changed limit comes through onProfileLimit. */
+  refreshProfileLimit(): Promise<void>;
   /** Tells `callback` each time that changes (GET /me answered, signed in or out). */
   onProfileLimit(callback: (limit: ProfileLimit) => void): void;
   /**
@@ -1870,8 +1914,8 @@ export interface Api {
   onRunPayment(callback: (view: RunPaymentView | null) => void): void;
   /** The owner's testers, asked of the backend now: refused there for any account but the owner's. */
   getTesters(): Promise<TestersView>;
-  /** Invites a tester by email, with free Pro until `endsAt` (an ISO time), or until cancelled with null: a new account's temporary password is the view's `issued`, once. */
-  inviteTester(email: string, endsAt: string | null): Promise<TestersView>;
+  /** Invites a tester by email, with free Pro until `endsAt` (an ISO time), or until cancelled with null, and its people and computers: a new account's temporary password is the view's `issued`, once. */
+  inviteTester(email: string, endsAt: string | null, limits: LimitSettings): Promise<TestersView>;
   /** Closes the temporary password shown: it is forgotten. */
   dismissTesterPassword(): Promise<TestersView>;
   /** Copies the temporary password shown to the clipboard (the main process holds it): false when none is shown. */
@@ -1882,8 +1926,8 @@ export interface Api {
   onTesters(callback: (view: TestersView) => void): void;
   /** The owner's OneProfile Business accounts, asked of the backend now: refused there for any account but the owner's. */
   getBusiness(): Promise<BusinessPanelView>;
-  /** Invites an account to OneProfile Business by email at `priceCents` a month, with the owner's note: a new account's temporary password is the view's `issued`, once. */
-  inviteBusiness(email: string, priceCents: number, note: string): Promise<BusinessPanelView>;
+  /** Invites an account to OneProfile Business by email at `priceCents` a month, with the owner's note and its people and computers: a new account's temporary password is the view's `issued`, once. */
+  inviteBusiness(email: string, priceCents: number, note: string, limits: LimitSettings): Promise<BusinessPanelView>;
   /** Changes a Business account's monthly price, from its next billing period. */
   changeBusinessPrice(userId: string, priceCents: number): Promise<BusinessPanelView>;
   /** Ends a Business account's access: at its paid period's end, or now. */
@@ -1900,6 +1944,8 @@ export interface Api {
   getAdminRuns(): Promise<AdminFetched<RunsFigures>>;
   /** Every account, asked of the backend now: the owner's alone. */
   getCustomers(): Promise<AdminFetched<CustomerRow[]>>;
+  /** Sets an account's people and computers (docs/profile-limits.md): the owner's alone. A refusal throws, in words. */
+  setLimits(userId: string, limits: LimitSettings): Promise<AccountLimitsView>;
   /** The sites customers asked for, by domain, asked of the backend now: the owner's alone. */
   getSiteRequests(): Promise<AdminFetched<SiteRequestRow[]>>;
   /** Marks a requested domain new, planned, added or declined: the list after, or a refusal thrown in words. */

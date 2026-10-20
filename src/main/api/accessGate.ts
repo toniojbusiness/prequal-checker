@@ -267,7 +267,8 @@ export class AccessGate {
       if (checked.pool !== pool || typeof checked.userId !== "string" || typeof checked.at !== "number" || !Number.isFinite(checked.at)) return null;
       const limit = checked.profiles;
       const max = limit?.max;
-      const profiles = limit && (max === null || (typeof max === "number" && Number.isSafeInteger(max) && max >= 0)) ? { max: max ?? null, tester: limit.tester === true } : undefined;
+      const used = limit?.used;
+      const profiles = limit && (max === null || (typeof max === "number" && Number.isSafeInteger(max) && max >= 0)) ? { max: max ?? null, tester: limit.tester === true, used: typeof used === "number" && Number.isSafeInteger(used) && used >= 0 ? used : null } : undefined;
       return { pool, userId: checked.userId, at: checked.at, ...(profiles ? { profiles } : {}) };
     } catch {
       // Sealed with another key, or damaged: as good as none.

@@ -1,15 +1,16 @@
-import type { TesterRow, TestersView } from "../../shared/types";
+import type { LimitSettings, TesterRow, TestersView } from "../../shared/types";
 import { ApiError, type ApiClient } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
 import type { InviteTester, Tester, TesterCancelled, TesterGranted, TesterList } from "./contract";
+import { defaultsOf, limitsViewOf } from "./limitsService";
 
 /** Nothing known: not asked yet, or not the owner's account. */
-export const UNKNOWN_TESTERS: TestersView = { state: "unknown", testers: [], problem: null, notice: null, issued: null };
+export const UNKNOWN_TESTERS: TestersView = { state: "unknown", testers: [], problem: null, notice: null, issued: null, defaults: null };
 
 /**
  * The owner's testers (docs/api-contract.md, the /admin/testers routes), for the owner's Testers
- * card: listed, invited by email (a new account's temporary password shown to the owner once, to
- * hand on: no email is sent), cancelled. A display of the backend's answers: the backend refuses
+ * card: listed, invited by email with their people and computers (docs/profile-limits.md; a new
+ * account's temporary password shown to the owner once, to hand on: no email is sent), cancelled. A display of the backend's answers: the backend refuses
  * every one of these for any account but the owner's, so nothing here decides who may.
  *
  * The temporary password is kept in this view alone, in memory, until the owner closes it or does
@@ -33,20 +34,21 @@ export class TesterService {
   async current(): Promise<TestersView> {
     if (!this.api || !this.signedIn()) return this.set(UNKNOWN_TESTERS);
     try {
-      return this.set({ ...UNKNOWN_TESTERS, state: "ready", testers: rowsOf((await this.list()).testers) });
+      const listed = await this.list();
+      return this.set({ ...UNKNOWN_TESTERS, state: "ready", testers: rowsOf(listed.testers), defaults: defaultsOf(listed.defaults) });
     } catch (err) {
       return this.set({ ...this.view, state: this.view.state === "ready" ? "ready" : "offline", problem: problemOf(err), notice: null, issued: null });
     }
   }
 
-  /** Invites `email` as a tester until `endsAt` (an ISO time), or until cancelled (null). A refusal throws, in words. */
-  async invite(email: string, endsAt: string | null): Promise<TestersView> {
+  /** Invites `email` as a tester until `endsAt` (an ISO time), or until cancelled (null), with `limits` (none: as they are). A refusal throws, in words. */
+  async invite(email: string, endsAt: string | null, limits: LimitSettings | null = null): Promise<TestersView> {
     const address = String(email ?? "").trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) throw new Error("Enter the tester's email address.");
     if (endsAt !== null && !(Date.parse(endsAt) > Date.now())) throw new Error("Pick an end date after today, or leave it empty for no end.");
     let answer: TesterGranted;
     try {
-      answer = await this.grant({ email: address, ...(endsAt ? { endsAt } : {}) });
+      answer = await this.grant({ email: address, ...(endsAt ? { endsAt } : {}), ...(limits ? { limits } : {}) });
     } catch (err) {
       throw new Error(problemOf(err));
     }
@@ -131,6 +133,7 @@ function rowsOf(testers: Tester[] | undefined): TesterRow[] {
             grantedAt: tester.grantedAt,
             endsAt: typeof tester.endsAt === "string" ? tester.endsAt : null,
             cancelledAt: typeof tester.cancelledAt === "string" ? tester.cancelledAt : null,
+            limits: limitsViewOf(tester.limits),
           },
         ]
       : [],
@@ -147,7 +150,7 @@ function problemOf(err: unknown): string {
     if (err.code === "tester_is_owner") return "That's your own account.";
     if (err.code === "tester_email_invalid") return "That email address can't be used for an account.";
     if (err.code === "tester_end_past") return "Pick an end date after today, or leave it empty for no end.";
-    if (err.code === "bad_request") return "Check the email address and the end date.";
+    if (err.code === "bad_request") return "Check the email address, the end date and the limits.";
   }
   return "That didn't work. Try again in a moment.";
 }

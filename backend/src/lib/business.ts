@@ -1,4 +1,5 @@
 import type { BusinessInvite, BusinessItem, SubscriptionItem } from "./accounts.ts";
+import type { LimitsView } from "./limits.ts";
 import { stillOn } from "./payments.ts";
 import { BUSINESS_PLAN } from "./plans.ts";
 
@@ -87,9 +88,11 @@ export interface BusinessView {
   /** When the owner ended the account's access, and when that access ends (then, or at the period's end); null while they haven't. */
   endedAt: string | null;
   endsAt: string | null;
+  /** Its limits on people and computers (docs/profile-limits.md), and what it has of them. */
+  limits: LimitsView;
 }
 
-export function businessView(invite: BusinessInvite, subscription: SubscriptionItem | null, user: { email: string | null; signedIn: boolean } | null, now: Date): BusinessView {
+export function businessView(invite: BusinessInvite, subscription: SubscriptionItem | null, user: { email: string | null; signedIn: boolean } | null, now: Date, limits: LimitsView): BusinessView {
   const on = businessSubscription(subscription);
   return {
     userId: invite.userId,
@@ -102,5 +105,6 @@ export function businessView(invite: BusinessInvite, subscription: SubscriptionI
     periodEnd: on && stillOn(on, now) ? (on.currentPeriodEnd ?? null) : null,
     endedAt: invite.endedAt ?? null,
     endsAt: invite.endsAt ?? null,
+    limits,
   };
 }

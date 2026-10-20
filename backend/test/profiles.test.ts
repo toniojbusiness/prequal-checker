@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { claimHandler } from "../src/handlers/profilesClaim.ts";
 import { logger } from "../src/lib/log.ts";
-import { anchorKeyOf, claimKind, partsOf, personOf, profileKeyOf, releasedBySwap } from "../src/lib/profiles.ts";
+import { anchorKeyOf, claimKind, draftsOf, partsOf, personOf, profileKeyOf, releasedBySwap } from "../src/lib/profiles.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
 import { memoryAccounts } from "./accounts.ts";
 import { signedIn } from "./events.ts";
@@ -30,6 +30,7 @@ const SAM_TYPO_3 = "V".repeat(43);
 const P1 = "profileOne000000000000";
 const P2 = "profileTwo000000000000";
 const P3 = "profileThree0000000000";
+const P4 = "profileFour00000000000";
 const body = (response: { body?: string }) => JSON.parse(response.body ?? "");
 const quiet = logger({ info: () => undefined, warn: () => undefined, error: () => undefined });
 const claimKey = (fingerprint: string) => `PROFILE#${profileKeyOf(fingerprint, SECRET)}`;
@@ -345,18 +346,25 @@ test("two swaps at once use two: the one that loses the race decides again, and 
 
 test("claimKind and releasedBySwap decide by the claims alone", () => {
   const claims = [
-    { key: "a", claimedAt: "2026-10-01T00:00:00Z", profile: P1, person: "pa", anchor: "n" },
+    { key: "a", claimedAt: "2026-10-01T00:00:00Z", profile: P1, person: "pa", anchor: "n", anchors: ["nb", "ns"] },
     { key: "b", claimedAt: "2026-10-02T00:00:00Z", profile: P2, partial: true as const, parts: ["ssn"] },
     { key: "c", claimedAt: "2026-09-01T00:00:00Z" },
+    { key: "d", claimedAt: "2026-10-03T00:00:00Z", profile: P3, draft: true as const },
   ];
-  const asked = (more: Partial<Parameters<typeof claimKind>[1]>) => ({ key: "x", profile: P1, partial: false, parts: partsOf({}), replaces: new Set<string>(), anchor: null, ...more });
+  const asked = (more: Partial<Parameters<typeof claimKind>[1]>) => ({ key: "x", profile: P1, partial: false, parts: partsOf({}), replaces: new Set<string>(), anchor: null, anchors: new Set<string>(), draft: false, ...more });
   assert.equal(claimKind({ profiles: claims }, asked({ key: "a" }), 2).kind, "same");
   assert.equal(claimKind({ profiles: claims }, asked({ anchor: "n" }), 2).kind, "corrected");
+  assert.equal(claimKind({ profiles: claims }, asked({ anchor: "m", anchors: new Set(["nb", "xs"]) }), 2).kind, "corrected", "its SSN corrected: the name and date of birth the same");
+  assert.equal(claimKind({ profiles: claims }, asked({ anchor: "m", anchors: new Set(["xb", "ns"]) }), 2).kind, "corrected", "its date of birth corrected");
+  assert.equal(claimKind({ profiles: claims }, asked({ anchor: "m", anchors: new Set(["xb", "xs"]) }), 2).kind, "new", "two of the three changed");
+  assert.equal(claimKind({ profiles: claims }, asked({ profile: P2, anchors: new Set(["nb"]) }), 2).kind, "new", "another profile's person");
   assert.equal(claimKind({ profiles: claims }, asked({ anchor: "n" }), 0).kind, "new", "no corrections left");
+  assert.deepEqual(draftsOf({ profiles: claims }, P3).map((claim) => claim.key), ["d"]);
+  assert.deepEqual(draftsOf({ profiles: claims }, P1), [], "a run's claim is no draft");
   assert.equal(claimKind({ profiles: claims }, asked({ profile: P2, replaces: new Set(["b"]) }), 2).kind, "completed");
   assert.equal(claimKind({ profiles: claims }, asked({ profile: P2, partial: true, parts: new Set(["dateOfBirth"]), replaces: new Set(["b"]) }), 2).kind, "new", "not more: another part");
   assert.equal(personOf(claims[2]!), "c");
   assert.equal(releasedBySwap({ profiles: claims }, P1, new Set([P2]))?.key, "a");
-  assert.equal(releasedBySwap({ profiles: claims }, P3, new Set([P1, P2]))?.key, "c", "one from before profiles were kept");
-  assert.equal(releasedBySwap({ profiles: claims.slice(0, 2) }, P3, new Set([P1, P2])), null);
+  assert.equal(releasedBySwap({ profiles: claims }, P4, new Set([P1, P2, P3]))?.key, "c", "one from before profiles were kept");
+  assert.equal(releasedBySwap({ profiles: claims.slice(0, 2) }, P4, new Set([P1, P2])), null);
 });

@@ -11,7 +11,7 @@ import { type Rewards, rewardsFromEnvironment } from "../lib/rewards.ts";
 import { startRun } from "../lib/runPayments.ts";
 import { CODE, monthEnd, RUN_ID, RUN_KINDS, type RunAsked, runCustomer, type RunItem, type RunKind, type Runs, runsFromEnvironment, runsIn } from "../lib/runs.ts";
 import { fingerprintSecret } from "../lib/computers.ts";
-import { claimOf, FINGERPRINT, notClaimed, personOf, profileKeyOf } from "../lib/profiles.ts";
+import { claimOf, FINGERPRINT, notClaimed, personOf, profileKeyOf, running } from "../lib/profiles.ts";
 import { stripeFromEnvironment } from "../lib/stripe.ts";
 
 /** What the run routes are given: the clock, the payment provider, the table's runs, the pages Stripe's come back to and the fingerprint secret. Tests give their own. */
@@ -32,7 +32,7 @@ export interface RunsOptions {
  * checks, from the device that holds the session: the app says a run is starting (runs.ts), for
  * the person whose fingerprint it sends, which must be one of the account's claimed people (409
  * profile_not_claimed otherwise, on any plan: a profile edited into a person past the plan's can't
- * run). On a OneProfile Run account the backend charges it before the app may start it: $50 for
+ * run), its claim a draft no more (profiles.ts, running). On a OneProfile Run account the backend charges it before the app may start it: $50 for
  * the run's one profile, less what the account's promo code and referral credits take off, never
  * less than $0.50 (promotions.ts, runPrice), on the account's saved card, off-session
  * (runPayments.ts, startRun). A run
@@ -71,6 +71,7 @@ export function runsHandler(accounts: () => Accounts, options: RunsOptions = {})
           log.info("run refused", { reason: "profile_not_claimed" });
           return notClaimed();
         }
+        await running(accounts(), caller.userId, claim);
         const asked: RunAsked = { kind: kind as RunKind, profile, person: personOf(claim), ...(kind === "site" ? { site: site as string } : {}) };
         const customerId = runCustomer(record, status);
         if (!customerId) return answer(runId, false, "not_charged", null);

@@ -3,6 +3,7 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { type CheckOptions, checkedAccount } from "./accountCheck.ts";
 import type { Accounts, TesterGrant } from "./accounts.ts";
 import { json, type Response } from "./http.ts";
+import type { LimitsView } from "./limits.ts";
 import { log as defaultLog, type Log } from "./log.ts";
 import { grantState, type GrantState } from "./roles.ts";
 import { temporaryPassword } from "./temporaryPassword.ts";
@@ -138,9 +139,11 @@ export interface TesterView {
   grantedAt: string;
   endsAt: string | null;
   cancelledAt: string | null;
+  /** Its limits on people and computers (docs/profile-limits.md), and what it has of them. */
+  limits: LimitsView;
 }
 
-export function testerView(grant: TesterGrant, user: { email: string | null; signedIn: boolean } | null, now: Date): TesterView {
+export function testerView(grant: TesterGrant, user: { email: string | null; signedIn: boolean } | null, now: Date, limits: LimitsView): TesterView {
   return {
     userId: grant.userId,
     email: user?.email ?? null,
@@ -149,6 +152,7 @@ export function testerView(grant: TesterGrant, user: { email: string | null; sig
     grantedAt: grant.grantedAt,
     endsAt: grant.endsAt ?? null,
     cancelledAt: grant.cancelledAt ?? null,
+    limits,
   };
 }
 

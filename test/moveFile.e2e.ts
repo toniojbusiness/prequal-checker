@@ -62,7 +62,7 @@ const NEW_ITEMS = `() => {
   return state;
 }`;
 const newItems = (page: Page) => page.js<string>(`(${NEW_ITEMS})()`);
-const TESTER_NOTE = "Your tester access covers 2 people. Remove one first.";
+const TESTER_NOTE = "Your tester access covers 2 people, and both are in use.";
 
 const MOVE_SHOWING = `!document.getElementById("profile-move").hidden`;
 const moveText = (page: Page) => page.js<string>(`document.getElementById("profile-move").innerText`);
@@ -298,7 +298,7 @@ void app.whenReady().then(async () => {
       const preview = await moveText(page);
       assert.match(preview, /This computer has a profile named Sam\./);
       assert.match(preview, /This computer has a profile named Alex\./);
-      assert.match(preview, /Your tester access covers 2 people\. Remove one first\. This would make 4 saved here: leave 2 out, or replace one of the same name\./);
+      assert.match(preview, /Your tester access covers 2 people\. This would make 4 saved here: leave 2 out, or replace one of the same name\./);
       assert.ok(await page.js<boolean>(`[...document.querySelectorAll("#profile-move button")].find((b) => b.textContent.startsWith("Import")).disabled`), "Import waits for choices that fit");
       await page.shot("7-import-limit");
       await page.js(`[...document.querySelectorAll("#profile-move .choice-option")].find((l) => l.textContent === "Replace Sam").querySelector("input").click()`);

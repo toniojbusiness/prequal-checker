@@ -23,7 +23,7 @@ const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "de
 /** The phone companion's functions: the computer's routes, the phone app's, and the relay's own. */
 const PHONE_FUNCTIONS = FUNCTIONS.slice(FUNCTIONS.indexOf("phonePairingStart"));
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "GET /billing/switch", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup", "POST /phone/pairing", "GET /phone/pairing", "DELETE /phone/pairing", "POST /phone/pairs", "GET /phone/pairs", "DELETE /phone/pairs/{pairId}", "POST /phone/relay/ticket", "POST /phone/relay/send", "GET /phone/app/pairing", "POST /phone/app/pairing", "DELETE /phone/app/pair", "POST /phone/app/ticket", "POST /phone/app/send"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /profiles/release", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/accounts/{userId}/limits", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "GET /billing/switch", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup", "POST /phone/pairing", "GET /phone/pairing", "DELETE /phone/pairing", "POST /phone/pairs", "GET /phone/pairs", "DELETE /phone/pairs/{pairId}", "POST /phone/relay/ticket", "POST /phone/relay/send", "GET /phone/app/pairing", "POST /phone/app/pairing", "DELETE /phone/app/pair", "POST /phone/app/ticket", "POST /phone/app/send"];
 /** The phone app's routes: its own client's tokens alone. */
 const PHONE_ROUTES = ROUTES.filter((key) => key.includes(" /phone/app/"));
 /** The relay's routes (the WebSocket API's). */
@@ -256,25 +256,26 @@ for (const name of ENVIRONMENTS) {
     // GSI1 for the list, alone of the index's uses.
     const index = { "Fn::Join": ["", [{ "Fn::GetAtt": ["Table", "Arn"] }, "/index/GSI1"]] };
     assert.deepEqual(calls("adminTestersCreate"), [
-      { actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table },
+      { actions: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
       { actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"], resource: pool },
     ]);
     // No function sends email, or asks SES anything: the user pool's own sender is the only one.
     assert.ok(!JSON.stringify(Object.values(allowed)).includes("ses:"), "no SES call");
-    assert.deepEqual(calls("adminTestersList"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["dynamodb:Query"], resource: index }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
-    assert.deepEqual(calls("adminTestersCancel"), [{ actions: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
+    assert.deepEqual(calls("adminTestersList"), [{ actions: ["dynamodb:GetItem", "dynamodb:Query"], resource: table }, { actions: ["dynamodb:Query"], resource: index }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
+    assert.deepEqual(calls("adminTestersCancel"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
+
     const businessKey = {
       actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"],
       resource: { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":secretsmanager:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, `:secret:prequal-checker/${name}/stripe-secret-key-??????`]] },
     };
     // The owner's Business accounts: the invite makes an account as the tester invite does, and a Stripe price; the list reads GSI1.
     assert.deepEqual(calls("adminBusinessCreate"), [
-      { actions: ["dynamodb:PutItem", "dynamodb:Query"], resource: table },
+      { actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
       { actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"], resource: pool },
       businessKey,
     ]);
-    assert.deepEqual(calls("adminBusinessList"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["dynamodb:Query"], resource: index }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
-    for (const fn of ["adminBusinessPrice", "adminBusinessEnd"]) assert.deepEqual(calls(fn), [{ actions: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }, businessKey], fn);
+    assert.deepEqual(calls("adminBusinessList"), [{ actions: ["dynamodb:GetItem", "dynamodb:Query"], resource: table }, { actions: ["dynamodb:Query"], resource: index }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
+    for (const fn of ["adminBusinessPrice", "adminBusinessEnd"]) assert.deepEqual(calls(fn), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, { actions: ["cognito-idp:AdminGetUser"], resource: pool }, businessKey], fn);
     // The owner's dashboard: the whole table read, alone of the functions, and the user pool listed; the overview reads Stripe's subscriptions. Neither writes.
     const listing = { actions: ["cognito-idp:ListUsers", "cognito-idp:ListUsersInGroup"], resource: pool };
     assert.deepEqual(calls("adminOverview"), [{ actions: ["dynamodb:Query", "dynamodb:Scan"], resource: table }, listing, businessKey]);

@@ -4,6 +4,7 @@ import { businessRuns, businessSubscription, businessView } from "../lib/busines
 import { businessDeps, type BusinessRouteOptions, noBusiness, retire } from "../lib/businessRoutes.ts";
 import { USER_ID } from "../lib/caller.ts";
 import { json, jsonBody, route, timestamp } from "../lib/http.ts";
+import { limitsOfAccount } from "../lib/limits.ts";
 import { stillOn } from "../lib/payments.ts";
 import { ownerRoute } from "../lib/testers.ts";
 
@@ -34,7 +35,7 @@ export function endHandler(accounts: () => Accounts, options: BusinessRouteOptio
         if (!record.business) return noBusiness();
         const view = async () => {
           const invite = record.business!;
-          return json(200, { business: businessView({ ...invite, userId: target }, record.subscription, await directory.describe(target), at) });
+          return json(200, { business: businessView({ ...invite, userId: target }, record.subscription, await directory.describe(target), at, await limitsOfAccount(table, record, at)) });
         };
         if (!businessRuns(record.business, at) || (record.business.endedAt && when === "period_end")) return view();
 

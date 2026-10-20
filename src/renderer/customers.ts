@@ -1,6 +1,7 @@
-import type { AdminFetched, Api, CustomerPlan, CustomerRow, PlanView } from "../shared/types";
+import type { AdminFetched, Api, CustomerPlan, CustomerRow, LimitSettings, PlanView } from "../shared/types";
 import type { AdminPanel } from "./admin";
 import { PLAN_NAMES, STATE_NAMES } from "./adminOverview";
+import { limitsEditor, limitsRow } from "./limits";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
@@ -25,12 +26,13 @@ export function seenOf(iso: string | null, now = new Date()): string {
 
 /**
  * Every account, the Admin view's Customers panel (docs/api-contract.md, GET /admin/customers): its
- * email, when it signed up, its plan and state, and its computers, newest first, with a search by
- * email and a plan to show. Its actions are the owner's other panels' (Testers, Business), started
- * with the account's email: nothing here changes an account itself. Asked each time the panel
- * opens, and only while the backend says the account is the owner's.
+ * email, when it signed up, its plan and state, its computers, and its profiles and computers
+ * against its limits, newest first, with a search by email and a plan to show. Limits changes how
+ * many people's profiles and computers it may have (docs/profile-limits.md), asked under its row;
+ * its other actions are the owner's other panels' (Testers, Business), started with the account's
+ * email. Asked each time the panel opens, and only while the backend says the account is the owner's.
  */
-export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "testers" | "business", email: string) => void): { show(plan: PlanView | null): void; panel: AdminPanel } {
+export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "testers" | "business", email: string) => void, cleanError: (err: unknown) => string): { show(plan: PlanView | null): void; panel: AdminPanel } {
   const summary = panel.querySelector<HTMLElement>("#customers-summary")!;
   const body = panel.querySelector<HTMLElement>("#customers-body")!;
   const search = h("input", { className: "filter", type: "search", name: "customers-search", placeholder: "Search by email", ariaLabel: "Search customers by email", autocomplete: "off", spellcheck: false });
@@ -44,6 +46,8 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
   let plan: CustomerPlan | "all" = "all";
   let ask = 0;
   let loading = false;
+  /** The account whose limits are being changed under its row, and what is chosen. */
+  let editing: { userId: string; draft: LimitSettings } | null = null;
 
   const plans: CustomerPlan[] = ["trial", "pro", "run", "business", "tester", "none", "owner"];
   function renderPlans(): void {
@@ -55,7 +59,17 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
     planFilter.value = plan;
   }
 
-  function load(): void {
+  /**
+   * A row's Limits opened: its editor shown at once, focused, and the accounts listed again so what
+   * it says of the account's people and computers is now's; the editor stays focused across that.
+   */
+  function limitsOpened(): void {
+    const focus = () => rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
+    load(focus);
+    focus();
+  }
+
+  function load(then: () => void = () => undefined): void {
     const mine = ++ask;
     loading = true;
     render();
@@ -65,6 +79,7 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
       view = next;
       if (next.data) rows = next.data;
       render();
+      then();
     });
   }
 
@@ -75,8 +90,17 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
     const signedUp = created ? `Joined ${created.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(created.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) })}` : "";
     const computers = customer.computers === 1 ? "1 computer" : `${customer.computers} computers`;
     const seen = customer.lastSeenAt ? `seen ${seenOf(customer.lastSeenAt)}` : "";
-    const detail = [signedUp, customer.state === "NEW" ? (customer.signedIn ? "terms not accepted" : "not signed in yet") : computers, seen].filter(Boolean).join(" · ");
+    // Its limits, any account's but the owner's (and one that started nothing): changed under its row.
+    const limits = customer.limits && customer.plan !== "owner" && customer.state !== "NEW" ? customer.limits : null;
+    const detail = [signedUp, customer.state === "NEW" ? (customer.signedIn ? "terms not accepted" : "not signed in yet") : limits ? "" : computers, seen].filter(Boolean).join(" · ");
     const actions: HTMLElement[] = [];
+    const limiting =
+      limits && editing?.userId !== customer.userId
+        ? () => {
+            editing = { userId: customer.userId, draft: { ...limits.set } };
+            limitsOpened();
+          }
+        : null;
     // A tester's or Business invite is the owner's other panels', started with this email.
     const link = (text: string, to: "testers" | "business") => {
       const b = h("button", { className: "link", type: "button", textContent: text });
@@ -91,6 +115,7 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
       h("span", { className: "customer-plan", textContent: PLAN_NAMES[customer.plan] }),
       h("span", { className: `pill ${tone}`, textContent: label }),
       h("span", { className: "tester-action" }, ...actions),
+      ...(limits ? [limitsRow(h, limits, limiting)] : []),
     );
   }
 
@@ -98,7 +123,7 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
     if (!rows) {
       if (!view || view.state === "unknown" || loading) return [h("p", { className: "admin-empty", role: "status", textContent: "Loading customers…" })];
       const retry = h("button", { className: "secondary", type: "button", textContent: "Try again" });
-      retry.addEventListener("click", load);
+      retry.addEventListener("click", () => load());
       return [h("div", { className: "admin-callout" }, h("p", { textContent: view.problem ?? "OneProfile's server couldn't be reached." }), retry)];
     }
     if (!rows.length) return [h("p", { className: "admin-empty", textContent: "No accounts yet." })];
@@ -114,7 +139,28 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
       return [h("div", { className: "admin-empty" }, h("p", { textContent: search.value.trim() ? `No customers match “${search.value.trim()}”.` : "No customers on this plan." }), clear)];
     }
     const more = found.length > SHOWN ? [h("p", { className: "field-hint customers-more", textContent: `Showing the newest ${SHOWN} of ${found.length.toLocaleString("en-US")}. Search by email to find others.` })] : [];
-    return [h("ul", { className: "testers" }, ...found.slice(0, SHOWN).map(row)), ...more];
+    const rowsShown = found.slice(0, SHOWN).flatMap((customer) => {
+      const item = row(customer);
+      if (editing?.userId !== customer.userId || !customer.limits) return [item];
+      return [
+        item,
+        limitsEditor(h, {
+          name: customer.email || "this account",
+          limits: customer.limits,
+          draft: editing.draft,
+          save: async (next) => {
+            await api.setLimits(customer.userId, next);
+            load();
+          },
+          close: () => {
+            editing = null;
+            render();
+          },
+          cleanError,
+        }),
+      ];
+    });
+    return [h("ul", { className: "testers" }, ...rowsShown), ...more];
   }
 
   function render(): void {
@@ -151,6 +197,7 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
       search.value = "";
       ask++;
       loading = false;
+      editing = null;
       // Asked when the panel opens: the backend reads the whole table for it.
       render();
     },
@@ -160,6 +207,7 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
       el: panel,
       badge: () => (rows ? rows.length.toLocaleString("en-US") : ""),
       opened() {
+        editing = null;
         if (owner) load();
         search.focus();
       },

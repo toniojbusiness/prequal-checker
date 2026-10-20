@@ -47,12 +47,18 @@ const NOTHING: Limits = { maxDevices: 0, maxProfiles: 0, swapsPer30Days: 0 };
  * a tester's its own (TESTER_ENTITLEMENTS, the overrides over them), a trial's its plan's; and nothing for an
  * account with no plan.
  */
-export async function limitsOf(status: Pick<AccountStatus, "role" | "plan" | "state">, planItem: (plan: PlanId) => Promise<Record<string, unknown>>, overrides: Record<string, unknown> | null): Promise<Limits> {
+export async function limitsOf(status: Pick<AccountStatus, "role" | "plan">, planItem: (plan: PlanId) => Promise<Record<string, unknown>>, overrides: Record<string, unknown> | null): Promise<Limits> {
+  const plan = status.role === "owner" || status.role === "tester" ? null : status.plan;
+  return limitsWith(status, plan ? await planItem(plan) : null, overrides);
+}
+
+/** limitsOf, with the plan's PLAN# item read already (`planItem`: null where none is needed, or the code's defaults are to be used). */
+export function limitsWith(status: Pick<AccountStatus, "role" | "plan">, planItem: Record<string, unknown> | null, overrides: Record<string, unknown> | null): Limits {
   if (status.role === "owner") return NO_LIMITS;
   const plan = status.plan;
   if (!plan) return NOTHING;
   if (status.role === "tester") return { ...TESTER_ENTITLEMENTS, ...entitlementsIn(overrides) };
-  return entitlementsOf(plan, await planItem(plan), overrides);
+  return entitlementsOf(plan, planItem, overrides);
 }
 
 export interface CheckOptions {

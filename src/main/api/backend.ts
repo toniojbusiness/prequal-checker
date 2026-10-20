@@ -11,6 +11,7 @@ import { BusinessService } from "./businessService";
 import { type BackendConfig, builtBackend } from "./config";
 import type { Me } from "./contract";
 import { DeviceService } from "./deviceService";
+import { LimitsService } from "./limitsService";
 import { machineKeyReader } from "./machineKey";
 import { PhoneService } from "./phoneService";
 import { ProfileService } from "./profileService";
@@ -84,6 +85,7 @@ export class Backend {
   readonly business: BusinessService;
   /** The owner's figures: accounts, revenue, the sites customers ask for. */
   readonly admin: AdminService;
+  readonly limits: LimitsService;
   /** Suggesting a site, for any signed-in account. */
   readonly siteRequests: SiteRequestService;
   /** Reporting a problem, signed in or not. */
@@ -144,6 +146,7 @@ export class Backend {
     this.testers = new TesterService(this.api, () => this.auth.signedIn());
     this.business = new BusinessService(this.api, () => this.auth.signedIn());
     this.admin = new AdminService(this.api, () => this.auth.signedIn());
+    this.limits = new LimitsService(this.api, () => this.auth.signedIn());
     this.siteRequests = new SiteRequestService(this.api);
     this.reports = new ReportService(this.api, open, { signedIn: () => this.auth.signedIn(), installationId: () => this.device.installationId() });
     this.rewards = new RewardsService(this.api, this.subscription, () => this.auth.signedIn());

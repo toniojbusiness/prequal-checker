@@ -1,7 +1,8 @@
 import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { randomUUID } from "node:crypto";
-import { PLAN_DEFAULTS, type PlanId } from "./plans.ts";
+import type { LimitSettings } from "./limits.ts";
+import { OWNER_LIMITS, PLAN_DEFAULTS, type PlanId } from "./plans.ts";
 
 /** An account's ACCOUNT item (docs/aws-architecture.md, "DynamoDB design"), as far as the backend reads it. */
 export interface AccountItem {
@@ -114,6 +115,18 @@ export interface ProfileClaimItem {
   person?: string;
   /** The backend's HMAC of the app's fingerprint of the person's date of birth and SSN, for a whole identity's claim: the same person with a corrected name has the same. */
   anchor?: string;
+  /**
+   * The backend's HMACs of the app's fingerprints of the name with the date of birth, and of the
+   * name with the SSN, for a whole identity's claim: the same person with a corrected SSN, or date
+   * of birth, has one of them (docs/profile-limits.md). None on a claim from before they were kept.
+   */
+  anchors?: string[];
+  /**
+   * Claimed by a save of the profile's details (docs/profile-limits.md), and not run since: the
+   * profile's removal gives it back (POST /profiles/release). Its person's first run, or a claim
+   * for one, clears it.
+   */
+  draft?: true;
 }
 
 /**
@@ -264,7 +277,7 @@ export interface BusinessItem {
 }
 
 /** What the record of an administrative action says was done (an AUDIT item). */
-export const AUDIT_ACTIONS = ["tester.invite", "tester.grant", "tester.cancel", "owner.add", "owner.remove", "business.invite", "business.price", "business.end"] as const;
+export const AUDIT_ACTIONS = ["tester.invite", "tester.grant", "tester.cancel", "owner.add", "owner.remove", "business.invite", "business.price", "business.end", "limits.set"] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 /**
@@ -287,6 +300,16 @@ export interface AuditEntry {
   priceCents?: number;
   /** When a Business invitation's access was ended: at once, or at the paid period's end. */
   ending?: "now" | "period_end";
+  /** The account's limits as the owner set them (limits.ts): a number, "none" for any number, or "plan" for its plan's. */
+  maxProfiles?: number | "none" | "plan";
+  maxDevices?: number | "none" | "plan";
+}
+
+/** The owner's limits for an account (limits.ts), set at `at` by the owner `by`: written to its ENTITLEMENTS item, "plan" removing an override. */
+export interface LimitsSet {
+  settings: LimitSettings;
+  at: string;
+  by: string;
 }
 
 /** Everything about an account the request is authorized with, from one query on its partition. */
@@ -470,6 +493,8 @@ export interface Accounts {
    * account, trial, subscription and entitlement overrides, each null where there is none.
    */
   record(userId: string): Promise<AccountRecord>;
+  /** The PLAN#<plan> item, as it is: null where it was never seeded (the code's defaults, plans.ts, are the plan's then). */
+  planItem(plan: PlanId): Promise<Record<string, unknown> | null>;
   /** The PLAN#<plan> item's entitlements, seeding it from the code's defaults (plans.ts) the first time it is asked for. */
   plan(plan: PlanId): Promise<Record<string, unknown>>;
   /**
@@ -508,8 +533,18 @@ export interface Accounts {
   claimProfile(userId: string, claim: ProfileClaimItem, maxProfiles: number | null): Promise<ClaimOutcome>;
   /** Moves a claim to another key (ProfileMove): a partial one completed, a person corrected, or one swapped for another. */
   moveProfile(userId: string, move: ProfileMove): Promise<Written>;
-  /** The claim `key` made the person of the profile `profile`, with its `anchor` where it had none: "conflict" where the claim is gone. */
-  rebindProfile(userId: string, key: string, set: { profile: string; anchor?: string }): Promise<Written>;
+  /**
+   * The claim `key` made the person of the profile `profile`, with its `anchor` and `anchors` where
+   * it had none, and (`ran`) no longer a draft: "conflict" where the claim is gone.
+   */
+  rebindProfile(userId: string, key: string, set: { profile: string; anchor?: string; anchors?: string[]; ran?: boolean }): Promise<Written>;
+  /** The claim `key` no longer a draft, as its person runs: "conflict" where it is gone, or isn't one. */
+  ranProfile(userId: string, key: string): Promise<Written>;
+  /**
+   * Gives back `drafts` (the profile's, as read: draftsOf), as its removal does, with as many of the
+   * plan's people: all or none, "conflict" where any is gone or ran since.
+   */
+  releaseProfiles(userId: string, drafts: readonly ProfileClaimItem[]): Promise<Written>;
   /** The account's profile salt: `salt` kept the first time, the one kept after. Null for an account with no ACCOUNT item. */
   profileSalt(userId: string, salt: string): Promise<string | null>;
   /** Ends every sign-in of the account from before `at` (a password reset): its signedOutAt, where it has an ACCOUNT item ("conflict" where it hasn't). */
@@ -527,7 +562,9 @@ export interface Accounts {
    * cancelled), replacing any grant it had (a new end, or one cancelled given again), and records
    * the action: both or neither.
    */
-  grantTester(userId: string, grant: TesterItem, audit: AuditEntry): Promise<void>;
+  grantTester(userId: string, grant: TesterItem, audit: AuditEntry, limits?: LimitsSet): Promise<void>;
+  /** Sets the account's limits (LimitsSet), and records it: both or neither. */
+  setLimits(userId: string, limits: LimitsSet, audit: AuditEntry): Promise<void>;
   /** Cancels the account's tester grant at `at`, and records it: "conflict" where there is none, or it is cancelled already. */
   cancelTester(userId: string, cancel: { at: string; by: string }, audit: AuditEntry): Promise<Written>;
   /** Every tester the owner made, running or ended, from GSI1 (TESTERS): eventually consistent, as an index is. */
@@ -539,7 +576,7 @@ export interface Accounts {
    * neither, on condition it has no invitation whose access still runs at `invite.invitedAt` (an
    * ended one is replaced). "conflict" where it has.
    */
-  inviteBusiness(userId: string, invite: BusinessItem, audit: AuditEntry): Promise<Written>;
+  inviteBusiness(userId: string, invite: BusinessItem, audit: AuditEntry, limits?: LimitsSet): Promise<Written>;
   /** Changes the invitation's price (BusinessPriceChange), and records it: "conflict" where it changed or was ended since it was read. */
   priceBusiness(userId: string, change: BusinessPriceChange, audit: AuditEntry): Promise<Written>;
   /**
@@ -576,6 +613,10 @@ export const deviceKey = (userId: string, installationId: string) => ({ PK: user
 export const profileKey = (userId: string, key: string) => ({ PK: userKey(userId), SK: `PROFILE#${key}` });
 export const leaseKey = (userId: string) => ({ PK: userKey(userId), SK: "LEASE" });
 export const testerKey = (userId: string) => ({ PK: userKey(userId), SK: "TESTER" });
+export const entitlementsKey = (userId: string) => ({ PK: userKey(userId), SK: "ENTITLEMENTS" });
+
+/** What an ENTITLEMENTS item the Admin panels wrote says of why: its owner's limits (docs/profile-limits.md). */
+export const LIMITS_REASON = "set from the Admin panel";
 /** A REFERRALCODE#<code> item: the account whose referral code it is (referrals.ts). */
 export const referralCodeKey = (code: string) => ({ PK: `REFERRALCODE#${code}`, SK: "CODE" });
 /** Every tester, in GSI1: the owner's list. */
@@ -647,6 +688,10 @@ function conditionFailed(err: unknown, index?: number): boolean {
 
 /** The accounts in DynamoDB table `tableName`. */
 export function tableAccounts(tableName: string, client: Sender = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } })): Accounts {
+  const planItem = async (plan: PlanId): Promise<Record<string, unknown> | null> => {
+    const { Item } = (await client.send(new GetCommand({ TableName: tableName, Key: planKey(plan) }))) as { Item?: Record<string, unknown> };
+    return Item ?? null;
+  };
   const account = async (userId: string): Promise<AccountItem | null> => {
     const { Item } = (await client.send(new GetCommand({ TableName: tableName, Key: accountKey(userId), ConsistentRead: true }))) as { Item?: AccountItem };
     return Item ?? null;
@@ -665,8 +710,9 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
       } while (start);
       return record;
     },
+    planItem,
     async plan(plan) {
-      const { Item } = (await client.send(new GetCommand({ TableName: tableName, Key: planKey(plan) }))) as { Item?: Record<string, unknown> };
+      const Item = await planItem(plan);
       if (Item) return Item;
       // The first time the plan is asked for: its item from the code's defaults, unless another
       // request (or an administrator) wrote one meanwhile, which is then left as it is.
@@ -947,16 +993,60 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         ),
       );
     },
-    async rebindProfile(userId, key, { profile, anchor }) {
+    async rebindProfile(userId, key, { profile, anchor, anchors, ran }) {
+      const anchored = !!anchors?.length;
       return written(
         client.send(
           new UpdateCommand({
             TableName: tableName,
             Key: profileKey(userId, key),
-            UpdateExpression: `SET #profile = :profile${anchor ? ", #anchor = if_not_exists(#anchor, :anchor)" : ""}`,
+            UpdateExpression: `SET #profile = :profile${anchor ? ", #anchor = if_not_exists(#anchor, :anchor)" : ""}${anchored ? ", #anchors = if_not_exists(#anchors, :anchors)" : ""}${ran ? " REMOVE #draft" : ""}`,
             ConditionExpression: "attribute_exists(PK)",
-            ExpressionAttributeNames: { "#profile": "profile", ...(anchor ? { "#anchor": "anchor" } : {}) },
-            ExpressionAttributeValues: { ":profile": profile, ...(anchor ? { ":anchor": anchor } : {}) },
+            ExpressionAttributeNames: { "#profile": "profile", ...(anchor ? { "#anchor": "anchor" } : {}), ...(anchored ? { "#anchors": "anchors" } : {}), ...(ran ? { "#draft": "draft" } : {}) },
+            ExpressionAttributeValues: { ":profile": profile, ...(anchor ? { ":anchor": anchor } : {}), ...(anchored ? { ":anchors": anchors } : {}) },
+          }),
+        ),
+      );
+    },
+    async ranProfile(userId, key) {
+      return written(
+        client.send(
+          new UpdateCommand({
+            TableName: tableName,
+            Key: profileKey(userId, key),
+            UpdateExpression: "REMOVE #draft",
+            ConditionExpression: "attribute_exists(PK) AND attribute_exists(#draft)",
+            ExpressionAttributeNames: { "#draft": "draft" },
+          }),
+        ),
+      );
+    },
+    async releaseProfiles(userId, drafts) {
+      if (!drafts.length) return "written";
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              // Each still the profile's draft: one that ran since, or was moved, stays.
+              ...drafts.map((draft) => ({
+                Delete: {
+                  TableName: tableName,
+                  Key: profileKey(userId, draft.key),
+                  ConditionExpression: "attribute_exists(PK) AND #draft = :true AND #profile = :profile",
+                  ExpressionAttributeNames: { "#draft": "draft", "#profile": "profile" },
+                  ExpressionAttributeValues: { ":true": true, ":profile": draft.profile },
+                },
+              })),
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: accountKey(userId),
+                  UpdateExpression: "SET activeProfiles = activeProfiles - :n",
+                  ConditionExpression: "attribute_exists(PK) AND activeProfiles >= :n",
+                  ExpressionAttributeValues: { ":n": drafts.length },
+                },
+              },
+            ],
           }),
         ),
       );
@@ -1017,16 +1107,20 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         ),
       );
     },
-    async grantTester(userId, grant, audit) {
+    async grantTester(userId, grant, audit, limits) {
       await client.send(
         new TransactWriteCommand({
           TransactItems: [
             // In GSI1 under TESTERS: the owner's list (access pattern 12).
             { Put: { TableName: tableName, Item: { ...testerKey(userId), GSI1PK: TESTERS_INDEX, GSI1SK: userKey(userId), ...grant } } },
+            ...(limits ? [limitsUpdate(userId, limits)] : []),
             auditPut(audit),
           ],
         }),
       );
+    },
+    async setLimits(userId, limits, audit) {
+      await client.send(new TransactWriteCommand({ TransactItems: [limitsUpdate(userId, limits), auditPut(audit)] }));
     },
     async cancelTester(userId, { at, by }, audit) {
       return written(
@@ -1057,7 +1151,7 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
       const { PK: _pk, SK: _sk, GSI1PK: _gpk, GSI1SK: _gsk, ...invite } = Item;
       return invite as unknown as BusinessItem;
     },
-    async inviteBusiness(userId, invite, audit) {
+    async inviteBusiness(userId, invite, audit, limits) {
       return written(
         client.send(
           new TransactWriteCommand({
@@ -1071,6 +1165,7 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
                   ExpressionAttributeValues: { ":at": invite.invitedAt },
                 },
               },
+              ...(limits ? [limitsUpdate(userId, limits)] : []),
               auditPut(audit),
             ],
           }),
@@ -1173,6 +1268,25 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
   /** A claim's PROFILE# item: its key the sort key's, never an attribute of its own. */
   function claimItem(userId: string, { key, ...claim }: ProfileClaimItem) {
     return { ...profileKey(userId, key), ...claim };
+  }
+
+  /**
+   * The Update of the account's ENTITLEMENTS item that sets the owner's `limits`: each number or
+   * null (any number) set, each "plan" removed, the swaps and anything else it holds left as they
+   * are, with who set them and when.
+   */
+  function limitsUpdate(userId: string, { settings, at, by }: LimitsSet) {
+    const removed = OWNER_LIMITS.filter((name) => settings[name] === "plan");
+    const set = setting({ ...Object.fromEntries(OWNER_LIMITS.filter((name) => settings[name] !== "plan").map((name) => [name, settings[name]])), grantedBy: by, grantedAt: at, reason: LIMITS_REASON });
+    return {
+      Update: {
+        TableName: tableName,
+        Key: entitlementsKey(userId),
+        UpdateExpression: `SET ${set.expression}${removed.length ? ` REMOVE ${removed.map((name) => `#${name}`).join(", ")}` : ""}`,
+        ExpressionAttributeNames: { ...set.names, ...Object.fromEntries(removed.map((name) => [`#${name}`, name])) },
+        ExpressionAttributeValues: set.values,
+      },
+    };
   }
 
   /** The Put of `audit`'s AUDIT item, made once: its key's id keeps it apart from any other. */

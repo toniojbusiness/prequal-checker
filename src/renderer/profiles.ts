@@ -1,4 +1,4 @@
-import { atProfileLimit, profileLimitNote } from "../shared/plan";
+import { atProfileLimit, profileLimitNote, profilesCount } from "../shared/plan";
 import type { Api, ProfileLimit, ProfileRef, ProfilesView } from "../shared/types";
 import { initBackup } from "./backup";
 import { initMoveFile } from "./moveFile";
@@ -21,6 +21,8 @@ interface Options {
   why(): string;
   /** How many profiles the plan covers: at it, New blank profile and New copy wait, saying so. */
   limit(): ProfileLimit;
+  /** Asks the backend again what the limit is (a limit the owner changed shows): the answer comes as a new limit. */
+  refreshLimit(): void;
   /** The profile in use changed: everything shown of the last one is dropped and this one's loaded. */
   switched(view: ProfilesView): Promise<void>;
   /** The profiles changed (one added, renamed or deleted, or another in use), after `switched`. */
@@ -33,9 +35,11 @@ interface Options {
 /**
  * The profile card's switcher: the profile in use, and a menu that lists every saved profile to
  * switch to, then New blank profile, New copy, Rename and Delete, then Export and Import of the
- * move file (moveFile.ts). Once the profiles with details saved take all the people the plan
- * covers (a blank one doesn't count), the two New items are disabled under a note saying so: a
- * profile past it couldn't run. Adding and renaming ask for a name in the card; deleting asks first,
+ * move file (moveFile.ts). Where the account has a limit on people, the switcher counts them
+ * ("Profiles: 2 of 3", the backend's count of the account's, or this computer's saved ones where more);
+ * once they take all it covers (a blank profile doesn't count), the two New items are disabled
+ * under a note saying so: a profile past it couldn't be saved. Opening the menu asks the backend
+ * again, so a limit the owner raised shows. Adding and renaming ask for a name in the card; deleting asks first,
  * naming the profile, and is never offered for the last one. Every change is made by the main
  * process, which also refuses to switch while a site runs.
  */
@@ -131,6 +135,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
   }
 
   function openMenu(): void {
+    opts.refreshLimit();
     renderMenu();
     menu.hidden = false;
     button.setAttribute("aria-expanded", "true");
@@ -291,7 +296,10 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     card.querySelector("#profile-switch-name")!.textContent = current.name;
     button.title = `${current.name}: the profile every run uses. Click to switch, add, rename or delete profiles.`;
     const count = card.querySelector<HTMLElement>("#profile-switch-count")!;
-    count.textContent = view.profiles.length > 1 ? `${view.profiles.length} profiles` : "";
+    const limit = opts.limit();
+    const counted = profilesCount(limit, view.saved.length);
+    count.textContent = counted ?? (view.profiles.length > 1 ? `${view.profiles.length} profiles` : "");
+    count.classList.toggle("full", !!counted && atProfileLimit(limit, view.saved.length));
     nameForm.hidden = editing || (asking?.kind !== "add" && asking?.kind !== "rename");
     confirm.hidden = editing || asking?.kind !== "delete";
     if (editing) error.hidden = true;

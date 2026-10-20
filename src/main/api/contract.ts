@@ -76,6 +76,8 @@ export type ErrorCode =
   | "tester_end_past"
   | "tester_email_invalid"
   | "tester_is_owner"
+  | "limits_owner"
+  | "account_not_found"
   | "business_not_found"
   | "business_email_invalid"
   | "business_is_owner"
@@ -462,8 +464,51 @@ export interface ProfileClaim {
   parts?: Array<"dateOfBirth" | "ssn">;
   replaces?: string[];
   anchor?: string;
+  /** A whole identity's name with its date of birth, and with its SSN (profileService.ts): one of them the same is a correction. */
+  anchors?: string[];
+  /** Asked by a save of the profile's details, not a run: a new person is a draft until it runs (docs/profile-limits.md). */
+  draft?: true;
   swap?: true;
   keep?: string[];
+}
+
+/** POST /profiles/release: the profile removed on this computer, by its code. */
+export interface ProfileRelease {
+  profile: string;
+}
+
+/** POST /profiles/release's answer: how many of its drafts (people saved, never run) were given back, and the account's people after. */
+export interface ProfileReleased {
+  released: number;
+  profiles: { used: number };
+}
+
+/** What the owner sets a limit to (POST /admin/accounts/{userId}/limits): a number from 1 to 999, null for any number, or "plan" for the plan's. */
+export type LimitSetting = number | null | "plan";
+
+/** An account's people's profiles and computers, as the owner sets them. */
+export interface LimitSettings {
+  maxProfiles: LimitSetting;
+  maxDevices: LimitSetting;
+}
+
+/** An account's limits, as the owner's routes answer them (docs/profile-limits.md). */
+export interface AccountLimits {
+  /** What applies now (null: any number): the owner's settings over its plan's, or a tester's own. */
+  maxProfiles: number | null;
+  maxDevices: number | null;
+  /** What the owner set. */
+  set: LimitSettings;
+  /** What applies with none set: its plan's, or a tester's own. */
+  defaults: { maxProfiles: number | null; maxDevices: number | null };
+  /** Its people, claimed on every computer, and its computers in use. */
+  profiles: number;
+  computers: number;
+}
+
+/** POST /admin/accounts/{userId}/limits's answer. */
+export interface LimitsChanged {
+  account: { userId: string; email: string | null; limits: AccountLimits };
 }
 
 /** How a claim went: a new person, the same, a partial claim completed, a name corrected, or a person swapped in. */
@@ -491,6 +536,8 @@ export interface Tester {
   grantedAt: string;
   endsAt: string | null;
   cancelledAt: string | null;
+  /** Absent from a backend before limits. */
+  limits?: AccountLimits;
 }
 
 /** POST /admin/testers: the owner's alone. */
@@ -498,6 +545,8 @@ export interface InviteTester {
   email: string;
   /** When its access ends; none for until cancelled. */
   endsAt?: string;
+  /** Its people and computers; none for as they are. */
+  limits?: LimitSettings;
 }
 
 /**
@@ -513,6 +562,8 @@ export interface TesterGranted {
 /** GET /admin/testers. */
 export interface TesterList {
   testers: Tester[];
+  /** A new tester's limits with none set: absent from a backend before limits. */
+  defaults?: { maxProfiles: number | null; maxDevices: number | null };
 }
 
 /** DELETE /admin/testers/{userId}. */
@@ -538,6 +589,8 @@ export interface BusinessAccount {
   /** When the owner ended its access, and when that access ends (then, or at the period's end); null while they haven't. */
   endedAt: string | null;
   endsAt: string | null;
+  /** Absent from a backend before limits. */
+  limits?: AccountLimits;
 }
 
 /** POST /admin/business: the owner's alone. */
@@ -546,6 +599,8 @@ export interface InviteBusiness {
   /** The monthly price, in US cents: 100 or more. */
   priceCents: number;
   note?: string;
+  /** Its people and computers; none for as they are. */
+  limits?: LimitSettings;
 }
 
 /** POST /admin/business's answer: `invited` when the account was made now, with `temporaryPassword`, answered this once. */
@@ -558,6 +613,8 @@ export interface BusinessInvited {
 /** GET /admin/business. */
 export interface BusinessList {
   business: BusinessAccount[];
+  /** A new Business account's limits with none set: absent from a backend before limits. */
+  defaults?: { maxProfiles: number | null; maxDevices: number | null };
 }
 
 /** POST /admin/business/{userId}/price, and POST /admin/business/{userId}/end's answer. */
@@ -602,6 +659,8 @@ export interface Customer {
   plan: CustomerPlan;
   computers: number;
   lastSeenAt: string | null;
+  /** Absent from a backend before limits. */
+  limits?: AccountLimits;
 }
 
 /** GET /admin/customers. */

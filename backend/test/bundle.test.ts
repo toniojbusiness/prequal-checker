@@ -213,6 +213,9 @@ test("the bundled GET /devices and POST /profiles/claim answer through the SDKs 
     assert.equal(claimed.statusCode, 200, claimed.body);
     assert.equal(sent.at(-1)?.target, "DynamoDB_20120810.TransactWriteItems");
     assert.ok(!JSON.stringify(sent).includes("S".repeat(43)), "the fingerprint itself is never written");
+    // The same function gives a removed profile's drafts back (none here): its own route, its own answer.
+    const released = await (await bundled("profilesClaim"))(fromDevice("POST /profiles/release", { body: JSON.stringify({ profile: "p".repeat(22) }) }));
+    assert.deepEqual([released.statusCode, JSON.parse(released.body ?? "")], [200, { released: 0, profiles: { used: 0 } }]);
   } finally {
     accepted = "2025-01";
     more = [];
@@ -333,7 +336,7 @@ test("the bundled GET /health answers, and each bundle logs its requests", async
   assert.equal((await (await bundled("health"))({ requestContext: { requestId: "r", routeKey: "GET /health" } })).statusCode, 200);
   assert.deepEqual(
     logged.flatMap((line) => (line as { route?: string }).route ?? []),
-    ["GET /me", "GET /me", "POST /reports", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "POST /trial/signups", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
+    ["GET /me", "GET /me", "POST /reports", "POST /terms", "POST /devices/register", "DELETE /devices/{installationId}", "GET /devices", "POST /profiles/claim", "POST /profiles/release", "POST /trial/signups", "GET /sites", "GET /sites", "POST /webhooks/stripe", "POST /webhooks/stripe", "POST /billing/checkout", "POST /billing/portal", "POST /sessions/lease", "POST /sessions/lease", "DELETE /sessions/lease", "GET /health"],
   );
 });
 
@@ -342,7 +345,9 @@ test("with a minimum app version, every bundled route the app calls refuses an o
   sent.length = 0;
   try {
     const routes = { me: "GET /me", terms: "POST /terms", devicesRegister: "POST /devices/register", devicesList: "GET /devices", devicesRemove: "DELETE /devices/{installationId}", sessionsLease: "POST /sessions/lease", sessionsRelease: "DELETE /sessions/lease", sites: "GET /sites", profilesClaim: "POST /profiles/claim", trialSignups: "POST /trial/signups", adminTestersCreate: "POST /admin/testers", adminTestersList: "GET /admin/testers", adminTestersCancel: "DELETE /admin/testers/{userId}", billingCheckout: "POST /billing/checkout", billingPortal: "POST /billing/portal", runsStart: "POST /runs", runsBegin: "POST /runs/{runId}/begin", runsRefund: "POST /runs/{runId}/refund" };
-    for (const [name, routeKey] of Object.entries(routes)) {
+    // The functions that serve a second route: the same refusal on it.
+    const second = [["profilesClaim", "POST /profiles/release"], ["adminTestersCancel", "POST /admin/accounts/{userId}/limits"]];
+    for (const [name, routeKey] of [...Object.entries(routes), ...second] as [string, string][]) {
       for (const version of [undefined, "1.2.2", "not-a-version"]) {
         const request = signedIn(routeKey, { sub: "user-123", token_use: "access" }, { headers: version ? { "x-app-version": version } : {} });
         const response = await (await bundled(name))(request);

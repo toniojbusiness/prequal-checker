@@ -5,7 +5,7 @@ import { trialSignups } from "../lib/accountState.ts";
 import { json, jsonBody, type Response, route, timestamp } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
 import { fingerprintSecret } from "../lib/computers.ts";
-import { claimOf, FINGERPRINT, notClaimed, personOf, profileKeyOf } from "../lib/profiles.ts";
+import { claimOf, FINGERPRINT, notClaimed, personOf, profileKeyOf, running } from "../lib/profiles.ts";
 import { CODE } from "../lib/runs.ts";
 
 export interface TrialSignupsOptions {
@@ -20,7 +20,7 @@ export interface TrialSignupsOptions {
  * checks, from the device that holds the session: a sign-up (or simple sign-up) site is starting,
  * on the free trial (plans.ts), and takes one of the trial's sign-ups before it does, for the
  * person whose fingerprint the app sends, which must be the account's claimed person (409
- * profile_not_claimed otherwise, on any plan). One a site, profile and person: the same again (a
+ * profile_not_claimed otherwise, on any plan), its claim a draft no more (profiles.ts, running). One a site, profile and person: the same again (a
  * retry, or the app asking twice) takes none, but the profile edited into another person takes a
  * sign-up of its own at each site, so editing never runs a site again free. The trial is for any
  * number of profiles (a `profile` a TRIAL item kept from when it was for one is never read); with its
@@ -50,6 +50,7 @@ export function trialSignupsHandler(accounts: () => Accounts, options: TrialSign
           log.info("trial sign-up refused", { reason: "profile_not_claimed" });
           return notClaimed();
         }
+        await running(accounts(), caller.userId, claim);
         const person = personOf(claim);
         if (status.state !== "TRIAL" || !record.trial) return json(200, { signup: { taken: false, reason: "not_trial" }, trial: null });
         const table = accounts();

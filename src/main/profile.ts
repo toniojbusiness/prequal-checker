@@ -103,6 +103,22 @@ export function saveProfile(input: ProfileInput): Promise<Profile> {
   return oneAtATime(file, () => saveTo(file, input));
 }
 
+/**
+ * The profile in use as saving `input` would make it, without writing anything: what its person is
+ * claimed by before its details are written (docs/profile-limits.md). Throws as saving would, for
+ * values that can't be saved.
+ */
+export async function profileToSave(input: ProfileInput): Promise<Profile> {
+  const file = profilePath();
+  let existing: Profile | null = null;
+  try {
+    existing = readStored(file);
+  } catch (err) {
+    if (!(err instanceof UnreadableProfile)) throw err;
+  }
+  return merged(existing, input);
+}
+
 function saveTo(file: string, input: ProfileInput): Profile {
   // One that can't be read is saved afresh from the editor, and kept beside it.
   let unreadable = false;
@@ -113,6 +129,14 @@ function saveTo(file: string, input: ProfileInput): Profile {
     if (!(err instanceof UnreadableProfile)) throw err;
     unreadable = true;
   }
+  const profile = merged(existing, input);
+  if (unreadable) renameSync(file, `${file}.unreadable-${Date.now()}`);
+  writeProfile(profile, file);
+  return profile;
+}
+
+/** `input` over the profile saved (`existing`): an empty secret keeps the saved one, and site questions are as stored. */
+function merged(existing: Profile | null, input: ProfileInput): Profile {
   const ssn = input.ssn.replace(/\D/g, "") || existing?.ssn || "";
   const accountPassword = input.accountPassword || existing?.accountPassword || "";
   const accountPasswordNoSpecial = input.accountPasswordNoSpecial || existing?.accountPasswordNoSpecial || "";
@@ -123,10 +147,7 @@ function saveTo(file: string, input: ProfileInput): Profile {
   // As stored, not as the editor opened them: a run can add some meanwhile.
   const siteQuestions = applySiteAnswers(existing?.siteQuestions ?? [], Array.isArray(input.siteAnswers) ? input.siteAnswers : []);
   const { siteAnswers: _, ...rest } = input;
-  const profile = validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, sitePasswords: existing?.sitePasswords ?? {}, securityAnswer, driversLicenseNumber, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
-  if (unreadable) renameSync(file, `${file}.unreadable-${Date.now()}`);
-  writeProfile(profile, file);
-  return profile;
+  return validateProfile({ ...rest, ssn, accountPassword, accountPasswordNoSpecial, accountPasswordLong, accountPasswordLongSpecial, sitePasswords: existing?.sitePasswords ?? {}, securityAnswer, driversLicenseNumber, siteQuestions, siteQuestionsListed: existing?.siteQuestionsListed ?? 0 });
 }
 
 /** Written whole or not at all. */
