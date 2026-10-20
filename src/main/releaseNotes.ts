@@ -16,6 +16,12 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "1.3.3",
+    notes: [
+      "See how many profiles your access covers, right on the profile card.",
+    ],
+  },
+  {
     version: "1.3.2",
     notes: [
       "Control OneProfile from your phone: pair with a QR code, start and stop runs, answer codes, and get notified when a YOLO run finishes.",
