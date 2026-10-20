@@ -130,7 +130,7 @@ void app.whenReady().then(async () => {
       // Alex added as a user does, from the menu: blank, so not counted, and one more may still be added and saved.
       await page.js(`[...document.querySelectorAll("#profile-menu .menu-item")].find((b) => b.textContent === "New blank profile").click()`);
       await fill(page, { profileName: "Alex" }, "Add profile");
-      await page.until(`document.getElementById("profile-switch-count").textContent === "2 profiles"`, "the switcher counting 2 profiles");
+      await page.until(`document.getElementById("profile-switch-name").textContent === "Alex" && document.getElementById("profile-switch-count").textContent === "Profiles: 1 of 2"`, "Alex in use, the card counting 1 of 2 people");
       assert.equal(await newItems(page), "enabled", "a blank profile doesn't count: 1 saved of the plan's 2 people");
       await page.js(`document.getElementById("profile-switch").click()`);
       await page.js(`window.api.saveProfile(${JSON.stringify(ALEX)})`);
