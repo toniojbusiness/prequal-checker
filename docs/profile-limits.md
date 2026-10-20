@@ -30,7 +30,11 @@ the only authority; the app shows what it answered and refuses nothing on its ow
   `POST /admin/accounts/{userId}/limits`. **Plan default** removes that override. The owner's
   account alone may (`ownerRoute`), and each change is an `AUDIT` record (`limits.set`).
 - **Lowering a limit below what the account has** keeps every person and computer it has usable,
-  but no new one until it is under the limit again. The panel says so beside the fields.
+  but no new one until it is under the limit again. The panel says so beside the fields ("It has 4
+  people now: they all keep working, but it can't add another until it has fewer than 3."), and the
+  row says "Profiles 4 of 3" in the warning colour.
+- Both routes run in existing functions (the claim's, the testers' `DELETE`'s): the stack is near
+  CloudFormation's 500 resources (aws-architecture.md, "Profile limits per account, as built").
 
 ## How the app shows it
 
@@ -39,9 +43,10 @@ the only authority; the app shows what it answered and refuses nothing on its ow
   profiles where they are more (saved offline).
 - **At the limit** New blank profile, New copy and the editor's Add profile are disabled with the
   reason: "Your tester access covers 3 people, and all 3 are in use." ("Your plan covers..." for
-  an account that isn't a tester's).
-- The app asks `GET /me` again when the profile menu opens (at most once a minute), so a limit the
-  owner raised shows without a restart.
+  an account that isn't a tester's; "and 4 are in use" over a limit lowered below them). The main
+  process refuses the same, whatever the window asks.
+- The app asks `GET /me` again when the profile menu, or a blank profile's editor, opens (at most
+  once a minute), so a limit the owner changed shows without a restart.
 
 ## How an edit is stopped from becoming a new person
 

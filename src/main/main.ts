@@ -4478,6 +4478,10 @@ async function snapshotOwner(
   testers({ testers: rows });
   // A tester's limits, asked under its row: raised to 5, as the owner raises one at its 3.
   await inTesters(`[...card.querySelectorAll(".tester .link")].find((b) => b.textContent === "Limits").click();`);
+  // Limits lists the testers again, which the signed-out snapshot answers with nothing: the list is pushed after it.
+  await settle();
+  testers({ testers: rows });
+  await settle();
   await inTesters(`const s = card.querySelector("[name=row-limits-max-profiles]"); s.value = "5"; s.dispatchEvent(new Event("change"));`);
   await both("admin-testers-limits");
   await inTesters(`[...card.querySelectorAll(".row-ask button")].find((b) => b.textContent === "Cancel").click();`);

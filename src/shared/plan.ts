@@ -71,10 +71,15 @@ export function coversNote(limit: ProfileLimit): string {
   return `${whoseLimit(limit)} covers ${people(limit.max ?? 0)}.`;
 }
 
-/** What Add profile says while it waits at the limit: "Your tester access covers 3 people, and all 3 are in use." */
+/**
+ * What Add profile says while it waits at the limit: "Your tester access covers 3 people, and all 3
+ * are in use.", or the account's people where a limit lowered below them leaves more ("and 4 are in use").
+ */
 export function profileLimitNote(limit: ProfileLimit): string {
   const max = limit.max ?? 0;
-  return `${whoseLimit(limit)} covers ${people(max)}, and ${max === 1 ? "it is" : max === 2 ? "both are" : `all ${max} are`} in use.`;
+  const has = limit.used ?? 0;
+  const inUse = has > max ? `${has} are` : max === 1 ? "it is" : max === 2 ? "both are" : `all ${max} are`;
+  return `${whoseLimit(limit)} covers ${people(max)}, and ${inUse} in use.`;
 }
 
 /** The profile card's count, where the account has a limit: "Profiles: 2 of 3"; null with none. */

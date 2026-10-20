@@ -63,7 +63,17 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
   const open = (row: BusinessRow) => !row.endedAt;
   const listed = () => view?.accounts.filter(open).length ?? 0;
 
-  function load(): void {
+  /**
+   * A row's Limits opened: its editor shown at once, focused, and the accounts listed again so what
+   * it says of the account's people and computers is now's; the editor stays focused across that.
+   */
+  function limitsOpened(): void {
+    const focus = () => rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
+    load(focus);
+    focus();
+  }
+
+  function load(then: () => void = () => undefined): void {
     const mine = ++ask;
     loading = true;
     render();
@@ -72,6 +82,7 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
       loading = false;
       view = next;
       render();
+      then();
     });
   }
 
@@ -326,8 +337,7 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
         };
         limiting = () => {
           asking = { userId: row.userId, kind: "limits", draft: { ...row.limits!.set } };
-          render();
-          rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
+          limitsOpened();
         };
         if (open(row)) actions.push(button("link", "Change price", ask("price")), button("link danger", "End access", ask("end")));
         else if (ahead(row.endsAt)) actions.push(button("link danger", "End now", ask("end")));
@@ -356,7 +366,7 @@ export function initBusiness(api: Api, h: H, panel: HTMLElement, cleanError: (er
   function list(): HTMLElement[] {
     if (!view || view.state === "unknown") return [h("p", { className: "admin-empty", role: "status", textContent: "Loading Business accounts…" })];
     if (view.state === "offline" && !view.accounts.length) {
-      const retry = button("secondary", loading ? "Trying again…" : "Try again", load);
+      const retry = button("secondary", loading ? "Trying again…" : "Try again", () => load());
       retry.disabled = loading;
       return [h("div", { className: "admin-callout" }, h("p", { textContent: view.problem ?? "OneProfile's server couldn't be reached." }), retry)];
     }

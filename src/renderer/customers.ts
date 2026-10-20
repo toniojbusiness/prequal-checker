@@ -59,7 +59,17 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
     planFilter.value = plan;
   }
 
-  function load(): void {
+  /**
+   * A row's Limits opened: its editor shown at once, focused, and the accounts listed again so what
+   * it says of the account's people and computers is now's; the editor stays focused across that.
+   */
+  function limitsOpened(): void {
+    const focus = () => rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
+    load(focus);
+    focus();
+  }
+
+  function load(then: () => void = () => undefined): void {
     const mine = ++ask;
     loading = true;
     render();
@@ -69,6 +79,7 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
       view = next;
       if (next.data) rows = next.data;
       render();
+      then();
     });
   }
 
@@ -87,8 +98,7 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
       limits && editing?.userId !== customer.userId
         ? () => {
             editing = { userId: customer.userId, draft: { ...limits.set } };
-            render();
-            rest.querySelector<HTMLSelectElement>(".row-ask select")?.focus();
+            limitsOpened();
           }
         : null;
     // A tester's or Business invite is the owner's other panels', started with this email.
@@ -113,7 +123,7 @@ export function initCustomers(api: Api, h: H, panel: HTMLElement, go: (panel: "t
     if (!rows) {
       if (!view || view.state === "unknown" || loading) return [h("p", { className: "admin-empty", role: "status", textContent: "Loading customers…" })];
       const retry = h("button", { className: "secondary", type: "button", textContent: "Try again" });
-      retry.addEventListener("click", load);
+      retry.addEventListener("click", () => load());
       return [h("div", { className: "admin-callout" }, h("p", { textContent: view.problem ?? "OneProfile's server couldn't be reached." }), retry)];
     }
     if (!rows.length) return [h("p", { className: "admin-empty", textContent: "No accounts yet." })];

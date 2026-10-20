@@ -128,6 +128,7 @@ test("the account's people are the backend's count, or this computer's saved pro
   assert.deepEqual([profilesCount(tester, 1), profilesCount({ ...tester, used: 3 }, 2), profilesCount({ max: null, tester: false, used: 7 }, 2)], ["Profiles: 2 of 3", "Profiles: 3 of 3", null]);
   assert.equal(profileLimitNote({ ...tester, used: 3 }), "Your tester access covers 3 people, and all 3 are in use.");
   assert.equal(profileLimitNote({ max: 5, tester: false }), "Your plan covers 5 people, and all 5 are in use.", "an owner's limit on a customer's plan");
+  assert.equal(profileLimitNote({ max: 3, tester: true, used: 4 }), "Your tester access covers 3 people, and 4 are in use.", "a limit lowered below its people");
   assert.equal(coversNote(tester), "Your tester access covers 3 people.");
   // A save of another person refused at the limit: nothing saved, and how to save.
   assert.equal(saveRefusal({ max: 3, tester: true }), "These details are a different person, and your tester access covers 3 people, all in use. They weren't saved: change the name, date of birth or SSN back.");
