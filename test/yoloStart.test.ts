@@ -9,6 +9,7 @@ import { EVERYTHING, type SiteSection, type YoloRun, type YoloScope, type YoloSt
 import { UNCHARGED, type StartedRun } from "../src/main/api/runService";
 import { MAX_PARALLEL, runQueue } from "../src/main/yoloQueue";
 import { checkYoloStart, EVERYTHING_ORDER, everythingOrder, isScope, planSections, startYolo, type StartDeps } from "../src/main/yoloStart";
+import { fitShares, splitShares } from "../src/shared/shares";
 import { sectionNow, sectionsOf } from "../src/shared/yoloProgress";
 
 interface Site {
@@ -37,16 +38,29 @@ function sitesOf(scope: YoloScope): Site[] {
   return SITES.filter((s) => s.section === scope || (scope === "signup" && s.section === "simple"));
 }
 
-/** Deps over SITES, recording what was said to the backend and what began. */
+/** Deps over SITES, recording what was said to the backend and what began, and the profile each call was made in. */
 function deps(over: Partial<StartDeps<Site>> = {}) {
   const said: Array<string | null> = [];
-  const begun: Array<{ run: YoloRun; charge: StartedRun }> = [];
+  const begun: Array<{ profile: string; run: YoloRun; charge: StartedRun; parallel: number }> = [];
   const order: string[] = [];
+  /** The profile the calls are made in now (StartDeps.inProfile). */
+  let inside = "";
   const made: StartDeps<Site> = {
     check: () => order.push("check"),
+    inUse: () => "sam",
+    nameOf: (profile) => (profile === "sam" ? "Sam" : "Sam Jr"),
+    inProfile: async (profile, work) => {
+      const was = inside;
+      inside = profile;
+      try {
+        return await work();
+      } finally {
+        inside = was;
+      }
+    },
     ready: async () => {
-      order.push("ready");
-      return "person";
+      order.push(`ready ${inside}`);
+      return `person of ${inside}`;
     },
     queue: async (scope, includeDone) => sitesOf(scope).filter((s) => includeDone || !s.done),
     total: (scope) => sitesOf(scope).length,
@@ -56,7 +70,7 @@ function deps(over: Partial<StartDeps<Site>> = {}) {
       return UNCHARGED;
     },
     test: false,
-    begin: (run, charge) => begun.push({ run, charge }),
+    begin: (parts) => begun.push(...parts),
     now: () => Date.parse("2026-10-17T12:00:00Z"),
     ...over,
   };
@@ -86,34 +100,37 @@ test("an Everything run's confirmation counts each section's sites to run and th
 
 test("an Everything run is one YOLO run of every section's sites, each under its section, said to the backend once", async () => {
   const { deps: d, said, begun } = deps();
-  const run = await startYolo(start({ scope: EVERYTHING, count: 6, parallel: 3 }), d);
+  const [run] = await startYolo(start({ scope: EVERYTHING, count: 6, parallel: 3 }), d);
   assert.equal(said.length, 1, "one OneProfile Run charge");
-  assert.deepEqual(said, ["person"], "as the person claimed");
+  assert.deepEqual(said, ["person of sam"], "as the person claimed, the profile in use");
   assert.equal(begun.length, 1);
   assert.equal(begun[0]!.run, run);
-  assert.equal(run.kind, EVERYTHING);
-  assert.equal(run.parallel, 3);
-  assert.equal(run.skipped, 1, "the done prequalification");
-  assert.equal(run.startedAt, "2026-10-17T12:00:00.000Z");
-  assert.deepEqual(run.sites.map((s) => [s.id, s.section, s.state]), [
+  assert.equal(begun[0]!.profile, "sam");
+  assert.equal(begun[0]!.parallel, 3);
+  assert.equal(run!.kind, EVERYTHING);
+  assert.equal(run!.parallel, 3);
+  assert.equal(run!.group, undefined, "a run of one profile");
+  assert.equal(run!.skipped, 1, "the done prequalification");
+  assert.equal(run!.startedAt, "2026-10-17T12:00:00.000Z");
+  assert.deepEqual(run!.sites.map((s) => [s.id, s.section, s.state]), [
     ["news", "simple", "queued"], ["blog", "simple", "queued"], ["shop", "signup", "queued"], ["club", "signup", "queued"], ["car", "quote", "queued"], ["bank", "prequal", "queued"],
   ]);
 });
 
 test("a section's run is as it was: its sites alone, untagged, said to the backend once", async () => {
   const { deps: d, said, begun } = deps();
-  const run = await startYolo(start(), d);
+  const [run] = await startYolo(start(), d);
   assert.equal(said.length, 1);
   assert.equal(begun.length, 1);
   assert.deepEqual(run, {
     kind: "signup", test: false, startedAt: "2026-10-17T12:00:00.000Z", stopping: false, skipped: 0,
     sites: ["shop", "news", "club", "blog"].map((id) => ({ id, name: SITES.find((s) => s.id === id)!.name, state: "queued", reason: "" })),
   });
-  const prequal = await startYolo(start({ scope: "prequal", count: 2, includeDone: true }), d);
+  const [prequal] = await startYolo(start({ scope: "prequal", count: 2, includeDone: true }), d);
   assert.equal(said.length, 2, "one each");
-  assert.deepEqual(prequal.sites.map((s) => s.id), ["bank", "card"], "the done one too");
-  assert.equal(prequal.skipped, 0);
-  assert.ok(prequal.sites.every((s) => s.section === undefined));
+  assert.deepEqual(prequal!.sites.map((s) => s.id), ["bank", "card"], "the done one too");
+  assert.equal(prequal!.skipped, 0);
+  assert.ok(prequal!.sites.every((s) => s.section === undefined));
 });
 
 test("a start whose count no longer matches the sites, or with none, or refused, says nothing to the backend and begins nothing", async () => {
@@ -137,7 +154,7 @@ test("a start whose count no longer matches the sites, or with none, or refused,
   // The checks first, then the profile, then the backend.
   const ordered = deps();
   await startYolo(start({ scope: EVERYTHING, count: 6 }), ordered.deps);
-  assert.deepEqual(ordered.order, ["check", "ready"]);
+  assert.deepEqual(ordered.order, ["check", "ready sam"]);
   const elsewhere = deps({ ready: async () => Promise.reject(new Error("Another computer has the session")) });
   await assert.rejects(startYolo(start({ scope: EVERYTHING, count: 6 }), elsewhere.deps), /Another computer/);
   assert.equal(elsewhere.said.length, 0);
@@ -155,6 +172,69 @@ test("a start a caller sends (the sidebar, the phone's relay) is checked: a sect
   assert.throws(() => checkYoloStart(start({ parallel: 0 })), /Bad YOLO request/);
   assert.throws(() => checkYoloStart(start({ parallel: 1.5 })), /Bad YOLO request/);
   assert.equal(checkYoloStart(start({ scope: EVERYTHING, parallel: 99 })).parallel, MAX_PARALLEL, "an Everything run takes this computer's most, as a section's does");
+});
+
+test("several profiles' start: each profile's part in its own profile, checked first, then each said to the backend as its own run", async () => {
+  const { deps: d, said, begun, order } = deps();
+  const runs = await startYolo(start({ count: 0, parallel: 1, profiles: [{ profile: "sam", count: 4, parallel: 4 }, { profile: "jr", count: 4, parallel: 4 }] }), d);
+  assert.deepEqual(order, ["check", "ready sam", "ready jr"], "the account's checks once, then each profile's");
+  assert.deepEqual(said, ["person of sam", "person of jr"], "two OneProfile Run charges: a two-profile run is two runs");
+  assert.deepEqual(begun.map((p) => [p.profile, p.parallel, p.run.parallel]), [["sam", 4, 4], ["jr", 4, 4]]);
+  assert.deepEqual(runs, begun.map((p) => p.run));
+  assert.ok(runs.every((run) => run.group === "2026-10-17T12:00:00.000Z"), "one start, so a Continue takes them up together");
+  assert.deepEqual(runs.map((run) => run.sites.map((s) => s.id)), [["shop", "news", "club", "blog"], ["shop", "news", "club", "blog"]]);
+});
+
+test("several profiles' start that one of them can't make says which, and charges and begins nothing; a refused charge refunds those made", async () => {
+  const changed = deps();
+  await assert.rejects(startYolo(start({ profiles: [{ profile: "sam", count: 4, parallel: 1 }, { profile: "jr", count: 3, parallel: 1 }] }), changed.deps), /^Error: Sam Jr: The list of sites changed\. Click YOLO again\.$/);
+  assert.equal(changed.said.length, 0);
+  assert.equal(changed.begun.length, 0);
+
+  let inside = "";
+  const claim = deps({
+    inProfile: async (profile, work) => {
+      inside = profile;
+      return work();
+    },
+    ready: async () => {
+      if (inside === "jr") throw new Error("Your plan covers 1 person, and 1 is in use.");
+      return "person";
+    },
+  });
+  await assert.rejects(startYolo(start({ profiles: [{ profile: "sam", count: 4, parallel: 1 }, { profile: "jr", count: 4, parallel: 1 }] }), claim.deps), /^Error: Sam Jr: Your plan covers 1 person/);
+  assert.equal(claim.said.length, 0, "nothing said before every profile is ready");
+
+  const refunded: unknown[] = [];
+  let charges = 0;
+  const refused = deps({
+    charge: async () => {
+      if (charges++ === 1) throw new Error("Your card was declined.");
+      return { answer: null, begin: async () => undefined, failed: async (why) => void refunded.push(why) };
+    },
+  });
+  await assert.rejects(startYolo(start({ profiles: [{ profile: "sam", count: 4, parallel: 1 }, { profile: "jr", count: 4, parallel: 1 }] }), refused.deps), /^Error: Sam Jr: Your card was declined\.$/);
+  assert.equal(refunded.length, 1, "the first profile's run, said already, is told it failed (a charged one refunded)");
+  assert.equal(refused.begun.length, 0);
+});
+
+test("the computer's Sites at once is split evenly between the profiles, and a start's shares are fitted to it", () => {
+  assert.deepEqual(splitShares(8, 2), [4, 4]);
+  assert.deepEqual(splitShares(7, 2), [4, 3]);
+  assert.deepEqual(splitShares(8, 3), [3, 3, 2]);
+  assert.deepEqual(splitShares(2, 3), [1, 1, 1], "each profile at least 1");
+  assert.deepEqual(splitShares(6, 1), [6]);
+  assert.deepEqual(fitShares([6, 6], 8), [4, 4], "the largest lowered first");
+  assert.deepEqual(fitShares([7, 1], 8), [7, 1]);
+  assert.deepEqual(fitShares([9, 1], 8), [7, 1]);
+  assert.deepEqual(fitShares([2, 2, 2], 8), [2, 2, 2]);
+  const shares = (parallel: number[]) => parallel.map((n, i) => ({ profile: `p${i}`, count: 3, parallel: n }));
+  assert.deepEqual(checkYoloStart(start({ profiles: shares([6, 6]) }), 8).profiles, shares([4, 4]));
+  assert.throws(() => checkYoloStart(start({ profiles: shares([1, 1, 1]) }), 2), /at most 2 profiles/);
+  assert.throws(() => checkYoloStart(start({ profiles: [{ profile: "a", count: 1, parallel: 1 }, { profile: "a", count: 1, parallel: 1 }] }), 8), /Bad YOLO request/, "a profile twice");
+  assert.throws(() => checkYoloStart(start({ profiles: [] }), 8), /Bad YOLO request/);
+  assert.throws(() => checkYoloStart(start({ profiles: [{ profile: "a", count: 1, parallel: 0 }] }), 8), /Bad YOLO request/);
+  assert.throws(() => checkYoloStart({ ...start(), profiles: "everyone" }, 8), /Bad YOLO request/);
 });
 
 /** An Everything run's sites, as startYolo leaves them, with states. */

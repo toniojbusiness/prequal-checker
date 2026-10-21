@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -29,6 +29,7 @@ import { registerBackupIpc } from "./backupIpc";
 import { BackupSync } from "./backupSync";
 import { BUILD, HEALTH_EMAIL } from "./buildMode";
 import { enterCode, followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
+import { accountExistsSaid } from "./adapters/accountExists";
 import { antiSpamSkip, cleantalkListedBy } from "./adapters/antiSpam";
 import { beforeContinue, fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
@@ -49,7 +50,7 @@ import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./in
 import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
-import { ONE_PER_PERSON_PLATFORMS, type OtherProfile, personSkip } from "./onePerPerson";
+import { ONE_PER_PERSON_PLATFORMS, type OtherProfile, personAccount } from "./onePerPerson";
 import { answersFromOthers } from "./sharedAnswers";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
@@ -64,14 +65,14 @@ import { sealMoveFile } from "./moveFile";
 import { answerMoveDialogs, forgetMoveFile, registerMoveFileIpc } from "./moveFileIpc";
 import { logFiles, osName, type ReportBody } from "./report";
 import { registerReportIpc } from "./reportIpc";
-import { accountProfileStores, addProfile, copyProfiles, deleteProfile, forgetAccountProfiles, onProfilesWritten, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, savedValuesHere, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, type Vault } from "./profiles";
+import { accountProfileStores, activeProfileId, addProfile, copyProfiles, deleteProfile, forgetAccountProfiles, onProfilesWritten, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, savedValuesHere, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, withProfileId, type Vault } from "./profiles";
 import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
 import { announceRunner, liveRunner, runnerView } from "./runnerPresence";
 import { plainOf, readResult, writeSealed } from "./sealed";
 import { sealUserData, YOLO_RUN } from "./sealing";
 import { checkSchedule, dueAt, GRACE_MS, nextDue, parallelHere, RETRY_AFTER_MS, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduleRecord } from "./schedule";
 import { siteFrom } from "./siteBundles";
-import type { RunningView, YoloPlanView } from "../shared/phoneProtocol";
+import type { PhoneShare, RunningView, YoloPlanView } from "../shared/phoneProtocol";
 import { type HostSnapshot, type PromptHandle, RemoteControl } from "./phone/remote";
 import { finishedSummary, lastEnded, lastRunOf, questionsOf, resultsOf, scheduleWhat, scopeTitle, siteRunning, yoloRunning } from "./phone/snapshot";
 import { PhoneStore } from "./phone/store";
@@ -86,7 +87,7 @@ import { APP_REQUIREMENT } from "./macSigning";
 import { askKeychain, helperOf, keychainVault, stopAsking } from "./keychain";
 import { focusKeychainScreen, keychainScreen } from "./keychainScreen";
 import { keepOnPage, onPage, rememberBounds, savedBounds } from "./window";
-import { MAX_PARALLEL, PLATFORM_SPACING_MS, runQueue, sendersOf, START_SPACING_MS, WALL_SKIP_REASON, type Settled } from "./yoloQueue";
+import { MAX_PARALLEL, PLATFORM_SPACING_MS, QueueGroup, runQueue, sendersOf, START_SPACING_MS, WALL_SKIP_REASON, type Settled } from "./yoloQueue";
 import { checkYoloStart, everythingOrder, isScope, planSections, startYolo } from "./yoloStart";
 
 /** The value given after `flag` on the command line, if the flag is there. */
@@ -715,14 +716,24 @@ const sideRuns = new Set<ActiveRun>();
 let health: { check: HealthCheck; stop: AbortController; done: Promise<void> } | null = null;
 /** The saved health checks, global to the profiles: they are about the sites. */
 const healthStore = new HealthStore(() => healthFile(app.getPath("userData")), vault, warnUser);
-/** The YOLO run going on, if any. */
-let yolo: YoloRun | null = null;
-/** Ends once that YOLO run has. */
+/**
+ * One profile's part of the YOLO run going on, or of the last one this session: its run, in its
+ * own profile (docs/multi-profile-runs.md). A run of one profile has one.
+ */
+interface YoloPart {
+  profile: string;
+  /** Its name as it was at the start, for the progress of a run of several. */
+  name: string;
+  run: YoloRun;
+  /** Ends its queue's wait before its next site, while it waits (see runQueue). */
+  endWait: (() => void) | null;
+  /** Why it stopped as its first site started: the backend refused it (beforeFirstSite). */
+  refused: string | null;
+}
+/** The YOLO run going on, or the last one this session: each of its profiles' parts. */
+let yolos: YoloPart[] = [];
+/** Ends once every part of that YOLO run has. */
 let yoloDone: Promise<void> | null = null;
-/** Ends that YOLO run's wait before its next site, while it waits (see runQueue). */
-let endYoloWait: (() => void) | null = null;
-/** Why that YOLO run stopped as its first site started: the backend refused it (beforeFirstSite). */
-let yoloRefused: string | null = null;
 /** The notification that a run needs the user, kept so its click still works (one collected loses it). */
 let notice: Notification | null = null;
 /** The site panel: the site whose page it holds, and whether it shows (see PanelStatus). */
@@ -859,10 +870,21 @@ function showPanel(): void {
 }
 
 function sendStatus(siteId: string, state: RunState, message: string, run = activeRun, test = false): void {
-  const status: RunStatus = { siteId, state, message, ...(test ? { test } : {}) };
+  const other = runsElsewhere();
+  const status: RunStatus = { siteId, state, message, ...(test ? { test } : {}), ...(other ? { profile: other } : {}) };
   // Kept for a sidebar that loads again mid-run (run:current).
   if (run) run.status = status;
   toSidebar("run:status", status);
+}
+
+/** The profile a call is in, where it isn't the one the sidebar shows (another profile's part of a YOLO run of several): its id; else undefined. */
+function runsElsewhere(): string | undefined {
+  try {
+    const id = profileId();
+    return id !== activeProfileId() ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The site panel, as a run's lane. */
@@ -907,7 +929,7 @@ const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
   "results-page": "Your results are showing in the panel. Nothing on that page was clicked.",
   "unrecognized-page": "Stopped on a page with no questions I recognise. Take a look in the panel.",
   submitted: "Sign-up sent. If the site asks for a verification code or shows an error, finish it in the panel.",
-  "existing-account": "This email already has an account here, so there is nothing to create. Sign in in the panel if you want to.",
+  "existing-account": "Account already exists: this email has one here, so there is nothing to create. Sign in in the panel if you want to.",
   "review-before-submit": "Form filled up to the final step but not submitted. Review it in the panel, and submit it yourself if it looks right.",
 };
 
@@ -923,7 +945,7 @@ const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step" | "review-before-su
   "results-page": "Your results were shown in the panel. Run it again to see them.",
   "unrecognized-page": "Stopped on a page with no questions I recognise. Run it again to look at it in the panel.",
   submitted: "Sign-up sent.",
-  "existing-account": "This email already has an account here, so there is nothing to create.",
+  "existing-account": "Account already exists: this email has one here, so there is nothing to create.",
 };
 
 /**
@@ -1118,7 +1140,17 @@ async function profileForRun(): Promise<Profile> {
 }
 
 function yoloGoing(): boolean {
-  return !!yolo && !yolo.endedAt;
+  return yolos.some((part) => !part.run.endedAt);
+}
+
+/** The part of the YOLO run going on, or the last, that is profile `profile`'s (the one a call is in, by default): null for none. */
+function yoloOf(profile = profileId()): YoloPart | null {
+  return yolos.find((part) => part.profile === profile) ?? null;
+}
+
+/** Why the YOLO run that just ended stopped as its first site started, in any part: the backend refused it. */
+function yoloRefused(): string | null {
+  return yolos.map((part) => part.refused).find(Boolean) ?? null;
 }
 
 /** Whether a run is starting: its checks, and the backend's word on it (chargedForRun), awaited before it shows as running. */
@@ -1306,6 +1338,8 @@ interface RunResult {
   prequal?: SubmitReport;
   /** A real run clicked the sign-up's create button (AdapterContext.createClicked), made or not. */
   createClicked?: boolean;
+  /** An existing account the site's own words showed, where an adapter handed them off: its sentence (accountExists.ts). */
+  accountSaid?: string;
 }
 
 /** A parked run's hand-off: the run ends there rather than waiting for the user. */
@@ -1772,19 +1806,32 @@ function redactReason(profile: Profile, message: string): string {
 }
 
 /**
+ * Shows the sidebar a site's record a run saved: in its list, where the run is of the profile it
+ * shows; otherwise (one of several profiles' runs at once) in that profile's marks on the rows.
+ */
+function sidebarLedger(siteId: string, record: SiteRecord): void {
+  if (profileId() === activeProfileId()) toSidebar("ledger:update", siteId, record);
+  else toSidebar("ledger:others");
+}
+
+/**
  * Saves how a run left its site to the ledger, and shows it in the sidebar. A run the user
  * watched also updates the site's entry in its section's last YOLO run, so a site run from
  * Needs you leaves it there once it's finished.
  */
-function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mode: RunMode, startedAt: string, defer = false): Settled {
+function recordOutcome(adapter: Adapter, profile: Profile, ran: RunResult, mode: RunMode, startedAt: string, defer = false): Settled {
   const park = mode === "park";
   const attended = !park && !testRun;
-  const [state, message] = yoloOutcome(adapter, result, attended);
-  const reason = redactReason(profile, message);
-  const at = new Date().toISOString();
   // A sign-up sent but maybe not finished (its emailed code or link unread) isn't counted yet.
   // A quote counts as an account only where asking for it makes one (QuoteAdapter.account).
   const makesAccounts = adapter.kind === "signup" || (adapter.kind === "quote" && !!adapter.account);
+  // A run an adapter handed off, or that failed, with the site's words that this email has an
+  // account there (a site family's own create step): the account exists, as the step filler's.
+  const exists = makesAccounts && ["failed", "needs-user", "parked"].includes(ran.state) && ran.outcome !== "existing-account" ? accountExistsSaid(ran.message) : null;
+  const result: RunResult = exists?.who === "email" ? { ...ran, state: "stopped", outcome: "existing-account", accountSaid: exists.said } : ran;
+  const [state, message] = yoloOutcome(adapter, result, attended);
+  const reason = redactReason(profile, message);
+  const at = new Date().toISOString();
   const account = !makesAccounts ? undefined : result.outcome === "existing-account" ? "existing" : result.outcome === "submitted" && state === "done" ? "created" : undefined;
   // Whatever the page's wording quoted in it says, a prequalification left unsubmitted is to review.
   const need = state === "needs-user" ? (result.outcome === "review-before-submit" ? "review" : needOf(reason)) : undefined;
@@ -1809,16 +1856,27 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
       return { state: "queued", reason: waits, deferred: { until: new Date(quota.until).toISOString(), reason: waits } };
     }
   }
-  // A site that keeps one account per person, which this person has under another profile here:
-  // left out for this profile (SiteRecord.skipped), not failed nor under Needs you (onePerPerson.ts).
-  // So is a CleanTalk site, once CleanTalk listed this profile's address (antiSpam.ts).
-  const person = !trial && makesAccounts && result.state !== "cancelled" && (state === "failed" || state === "needs-user")
-    ? antiSpamSkip(reason, adapter.name) ?? personSkip({ id: adapter.id, platform }, { state, reason }, () => otherProfiles(), ONE_PER_PERSON_PLATFORMS.has(platform.id) ? adapters.filter((a) => sitePlatform(a).id === platform.id).map((a) => a.id) : [])
+  // A CleanTalk site, once CleanTalk listed this profile's address, is left out for this profile
+  // (SiteRecord.skipped), not failed nor under Needs you (antiSpam.ts).
+  const unrun = !trial && makesAccounts && result.state !== "cancelled" && (state === "failed" || state === "needs-user");
+  const spam = unrun ? antiSpamSkip(reason, adapter.name) : null;
+  if (spam) {
+    const kept = ledger.record(profile.email, adapter.id, { state: result.state, done: false, reason: spam, at, skipped: spam });
+    sidebarLedger(adapter.id, kept);
+    const settled: Settled = { state: "skipped", reason: spam };
+    if (attended) settleYoloEntry(adapter, { ...settled, startedAt, endedAt: at });
+    return settled;
+  }
+  // A site that keeps one account per person, which this person has (the site says so, or another
+  // profile here has it): the account exists, done for this profile, not failed nor under Needs
+  // you (onePerPerson.ts).
+  const person = unrun
+    ? personAccount({ id: adapter.id, platform }, { state, reason }, () => otherProfiles(), ONE_PER_PERSON_PLATFORMS.has(platform.id) ? adapters.filter((a) => sitePlatform(a).id === platform.id).map((a) => a.id) : [])
     : null;
   if (person) {
-    const kept = ledger.record(profile.email, adapter.id, { state: result.state, done: false, reason: person, at, skipped: person });
-    toSidebar("ledger:update", adapter.id, kept);
-    const settled: Settled = { state: "skipped", reason: person };
+    const kept = ledger.record(profile.email, adapter.id, { state: "stopped", done: true, reason: person, at, account: "existing" });
+    sidebarLedger(adapter.id, kept);
+    const settled: Settled = { state: "done", reason: person, account: "existing" };
     if (attended) settleYoloEntry(adapter, { ...settled, startedAt, endedAt: at });
     return settled;
   }
@@ -1829,8 +1887,8 @@ function recordOutcome(adapter: Adapter, profile: Profile, result: RunResult, mo
   // A run stopped part way leaves a site under Needs you there, with what for.
   const before = ledger.records(profile.email)[adapter.id];
   const kept = result.state === "cancelled" && needsYou(before) ? before! : ledger.record(profile.email, adapter.id, record);
-  toSidebar("ledger:update", adapter.id, kept);
-  const settled: Settled = { state, reason, ...(need ? { need } : {}) };
+  sidebarLedger(adapter.id, kept);
+  const settled: Settled = { state, reason, ...(need ? { need } : {}), ...(account === "existing" ? { account } : {}) };
   // A run stopped part way leaves the site as it was.
   if (attended && result.state !== "cancelled") settleYoloEntry(adapter, { ...settled, startedAt, endedAt: at });
   return settled;
@@ -1905,11 +1963,6 @@ function trialKind(scope: YoloScope): SiteInfo["kind"] {
   return scope === EVERYTHING ? "signup" : sectionKind(scope);
 }
 
-/** How many sites a YOLO run takes at once: 1 to MAX_PARALLEL. */
-function isParallel(n: unknown): n is number {
-  return Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_PARALLEL;
-}
-
 /** A Needs you group, or null for all of them. */
 function isNeedOrAll(need: unknown): need is Need | null {
   return need === null || NEEDS.includes(need as Need);
@@ -1938,8 +1991,10 @@ function yoloFile(run: YoloRun): string {
 }
 
 /**
- * Saves the run, sealed, so its summary survives closing the app, and shows it in the sidebar. A
- * pass over Needs you isn't saved: the ledger has how it left each site.
+ * Saves the run, sealed, in the profile it is of (the one a call is in), so its summary survives
+ * closing the app, and shows it in the sidebar: as its own, where it is of the profile the sidebar
+ * shows, and with the other profiles' parts of a run of several at once (yolo:group). A pass over
+ * Needs you isn't saved: the ledger has how it left each site.
  */
 function publishYolo(run: YoloRun): void {
   if (!run.attended) {
@@ -1953,12 +2008,63 @@ function publishYolo(run: YoloRun): void {
       warnUser(`The YOLO run's summary couldn't be saved: ${whyNotSaved(err)}. Each site's outcome is still saved in the site list.`);
     }
   }
-  toSidebar("yolo:status", run);
+  if (profileId() === activeProfileId()) toSidebar("yolo:status", run);
+  if (yolos.length > 1 && yolos.some((part) => part.run === run)) toSidebar("yolo:group", yoloGroupView());
 }
 
-/** A section's last YOLO run, or the last Everything run, not a pass over Needs you: the one going on, or the last saved. */
+/** Publishes `part`'s run (publishYolo) in its own profile, from a call that may be in another's (Stop, from the sidebar). */
+function publishPart(part: YoloPart): void {
+  withProfileId(part.profile, () => publishYolo(part.run));
+}
+
+/**
+ * The YOLO run of several profiles at once going on, or the last, as the sidebar shows it; null
+ * for none. Before one this session (or of another kind than `kind`, where asked), the profile in
+ * use's latest saved run of several (of `kind`), with each other profile's saved run of the same
+ * start (YoloRun.group).
+ */
+function yoloGroupView(kind?: YoloScope): YoloGroupView | null {
+  if (yolos.length > 1 && (!kind || yolos[0]!.run.kind === kind)) return { parts: yolos.map(({ profile, name, run }) => ({ profile, name, run })) };
+  if (yolos.length && !kind) return null;
+  const { active, profiles } = profilesView();
+  const saved = savedYoloRuns();
+  const own = kind ? (saved[kind]?.group ? saved[kind] : undefined) : Object.values(saved).filter((run) => run.group).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  if (!own) return null;
+  const parts = profiles.flatMap(({ id, name }) => {
+    let run: YoloRun | undefined;
+    try {
+      run = id === active ? own : withProfileId(id, () => savedYoloRuns()[own.kind]);
+    } catch (err) {
+      console.error("Could not read another profile's YOLO runs", err);
+    }
+    return run?.group === own.group ? [{ profile: id, name, run: run! }] : [];
+  });
+  return parts.length > 1 ? { parts } : null;
+}
+
+/** `group` with each ended part's sites under Needs you that still need its profile (YoloGroupView's `needing`), read from its ledger. */
+async function withNeeding(group: YoloGroupView | null): Promise<YoloGroupView | null> {
+  if (!group) return null;
+  const parts = await Promise.all(group.parts.map(async (part) => {
+    if (!part.run.endedAt && !part.run.interrupted) return part;
+    try {
+      const records = await withProfileId(part.profile, async () => {
+        const stored = await loadProfile();
+        return stored ? ledger.records(testEmail ?? stored.email) : {};
+      });
+      return { ...part, needing: part.run.sites.filter((s) => s.state === "needs-user" && needsYou(records[s.id])).map((s) => s.id) };
+    } catch (err) {
+      console.error("Could not read another profile's site outcomes", err);
+      return part;
+    }
+  }));
+  return { parts };
+}
+
+/** A section's last YOLO run, or the last Everything run, not a pass over Needs you: the one going on, or the last saved, of the profile a call is in. */
 function lastYoloRun(scope: YoloScope): YoloRun | undefined {
-  return yolo?.kind === scope && !yolo.attended ? yolo : savedYoloRuns()[scope];
+  const own = yoloOf()?.run;
+  return own?.kind === scope && !own.attended ? own : savedYoloRuns()[scope];
 }
 
 /** The latest saved YOLO run of each section, and of every section. */
@@ -1997,7 +2103,7 @@ function savedYoloRuns(): Partial<Record<YoloScope, YoloRun>> {
  * has moved on to the next site. `attended`: a run the user watched, not one parked in a YOLO
  * run, so a prequalification's final step is in front of them in the panel.
  */
-function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequal }: RunResult, attended = false): [YoloState, string] {
+function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequal, accountSaid }: RunResult, attended = false): [YoloState, string] {
   switch (state) {
     case "submitted":
       if (prequal?.sent) return ["done", message];
@@ -2017,7 +2123,7 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
         ? ["done", message]
         : ["needs-user", "Filled up to its final step, which you submit yourself. Run it again to review it in the panel."];
     case "stopped":
-      return outcome === "existing-account" ? ["done", YOLO_MESSAGE["existing-account"]]
+      return outcome === "existing-account" ? ["done", accountSaid ? `Account already exists: the site says "${accountSaid}"` : YOLO_MESSAGE["existing-account"]]
         : outcome === "unrecognized-page" ? ["needs-user", YOLO_MESSAGE["unrecognized-page"]]
         : ["needs-user", message];
     case "parked":
@@ -2050,21 +2156,26 @@ async function planYolo(scope: YoloScope): Promise<YoloPlan> {
 }
 
 /**
- * Starts a YOLO run for the profile in use (yoloStart.ts): of a section's sites, or of every
- * section's. Validates up front, like startRun; the queue then runs on, reported as yolo:status
- * events, with `parallel` of its sites at once, and yoloDone ends with it. The one way a YOLO run
- * starts, whoever asks: the sidebar's YOLO, a scheduled run's passes (startScheduled), and the
- * phone's relay, whose request is checked first (yoloStart.ts checkYoloStart). Resolves with the
- * run once it has started; another start asked meanwhile is refused (oneStart).
+ * Starts a YOLO run (yoloStart.ts): of a section's sites, or of every section's, for the profile in
+ * use or for several profiles at once (YoloStart.profiles), each in its own profile. Validates up
+ * front, like startRun; each part's queue then runs on, reported as yolo:status events (the profile
+ * in use's) and yolo:group ones (a run of several), with its share of the sites at once, and
+ * yoloDone ends with them all. The one way a YOLO run starts, whoever asks: the sidebar's YOLO, a
+ * scheduled run's passes (startScheduled), and the phone's relay, whose request is checked first
+ * (yoloStart.ts checkYoloStart). Resolves with the runs once they have started; another start
+ * asked meanwhile is refused (oneStart).
  */
-async function startYoloRun(start: YoloStart): Promise<YoloRun> {
-  let started: YoloRun | null = null;
+async function startYoloRun(start: YoloStart): Promise<YoloRun[]> {
+  let started: YoloRun[] = [];
   await oneStart(async () => {
     started = await startYolo<Adapter>(start, {
       check: (scope) => {
         canRun();
         trialAllows(trialKind(scope));
       },
+      inUse: activeProfileId,
+      nameOf: nameOfProfile,
+      inProfile: (profile, work) => withProfileId(profile, work),
       ready: async () => {
         await sessionForRun();
         return (await claimedForRun()).fingerprint;
@@ -2074,66 +2185,134 @@ async function startYoloRun(start: YoloStart): Promise<YoloRun> {
       sectionOf: everythingSection,
       charge: (fingerprint) => chargedForRun(fingerprint),
       test: trial,
-      begin: (run, charge) => {
-        yolo = run;
-        publishYolo(run);
-        yoloDone = runYolo(run, charge);
-      },
+      begin: beginYolos,
       now: Date.now,
     });
   });
-  return started!;
+  return started;
+}
+
+/** Profile `profile`'s name, as the profile menu has it. */
+function nameOfProfile(profile: string): string {
+  return profilesView().profiles.find((p) => p.id === profile)?.name ?? "A profile";
 }
 
 /**
- * Continues the last YOLO run of the section, or of every section, stopped or cut short, with the
- * `count` sites it didn't get to, `parallel` of them at once.
+ * Each profile's run of `runs` said to the backend (chargedForRun), in its own profile, as the
+ * person claimed for it; should one fail, those already said are told so (StartedRun.failed, which
+ * refunds a charged run), and it throws why, naming the profile where there are several.
  */
-async function resumeYolo(scope: YoloScope, count: number, parallel = 1): Promise<void> {
+async function chargedForEach(runs: ReadonlyArray<{ profile: string; fingerprint: string | null }>): Promise<StartedRun[]> {
+  const charges: StartedRun[] = [];
+  try {
+    for (const { profile, fingerprint } of runs) charges.push(await withProfileId(profile, () => chargedForRun(fingerprint)));
+  } catch (err) {
+    for (const charge of charges) void charge.failed(err);
+    const failed = runs[charges.length];
+    throw runs.length > 1 && failed ? new Error(`${nameOfProfile(failed.profile)}: ${err instanceof Error ? err.message : String(err)}`) : err;
+  }
+  return charges;
+}
+
+/**
+ * Shows each profile's run of a YOLO start and runs its queue (runYolo), in its own profile, all
+ * at once, sharing the computer's Sites at once (yoloQueue.ts QueueGroup); yoloDone ends once they
+ * all have, and the phones that asked are told it finished.
+ */
+function beginYolos(parts: ReadonlyArray<{ profile: string; run: YoloRun; charge: StartedRun; parallel: number }>): void {
+  yolos = parts.map(({ profile, run }) => ({ profile, name: nameOfProfile(profile), run, endWait: null, refused: null }));
+  const group = new QueueGroup();
+  const begun = yolos.map((part, i) => withProfileId(part.profile, () => {
+    publishYolo(part.run);
+    return runYolo(part, parts[i]!.charge, group);
+  }));
+  yoloDone = Promise.allSettled(begun).then((ended) => {
+    // The phones that asked are told it finished, once a site of it ran.
+    notifyFinished(yolos.filter((part, i) => ended[i]?.status === "fulfilled" && ended[i].value && part.run.endedAt));
+    const failed = ended.find((result) => result.status === "rejected");
+    if (failed) throw failed.reason;
+  });
+}
+
+/**
+ * Continues the last YOLO run of the section, or of every section, stopped or cut short, of each
+ * profile `shares` names (the profile in use's alone, or several at once), with the sites it
+ * didn't get to (as many as each share's count), each share's at once.
+ */
+async function resumeYolo(scope: YoloScope, shares: readonly YoloShare[]): Promise<void> {
   canRun();
-  const run = lastYoloRun(scope);
-  const left = run ? yoloLeft(run) : [];
-  if (!run || !left.length) throw new Error("That YOLO run has no sites left to run");
   trialAllows(trialKind(scope));
-  if (run.test !== trial) throw new Error(run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
-  if (left.length !== count) throw new Error("That YOLO run changed. Click Continue again.");
-  await sessionForRun();
-  const { fingerprint } = await claimedForRun();
+  const several = shares.length > 1;
+  const said = (profile: string, message: string) => new Error(several ? `${nameOfProfile(profile)}: ${message}` : message);
+  const ready: Array<{ share: YoloShare; run: YoloRun; left: YoloSite[]; fingerprint: string | null }> = [];
+  for (const share of shares) {
+    ready.push(await withProfileId(share.profile, async () => {
+      const run = lastYoloRun(scope);
+      const left = run ? yoloLeft(run) : [];
+      if (!run || !left.length) throw said(share.profile, "That YOLO run has no sites left to run");
+      if (run.test !== trial) throw said(share.profile, run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
+      if (left.length !== share.count) throw said(share.profile, "That YOLO run changed. Click Continue again.");
+      await sessionForRun();
+      const { fingerprint } = await claimedForRun();
+      return { share, run, left, fingerprint };
+    }));
+  }
   // Within a day of its pass, part of it (while the profile is the same person); after, a pass of its own.
-  const charge = await chargedForRun(fingerprint);
-  run.resumedAt = new Date().toISOString();
-  requeue(run, left, parallel, charge);
+  const charges = await chargedForEach(ready.map(({ share, fingerprint }) => ({ profile: share.profile, fingerprint })));
+  const at = new Date().toISOString();
+  // Continued together: one group, the first's where they were one, so a later Continue takes them up together again.
+  const group = several ? (ready.every(({ run }) => run.group && run.group === ready[0]!.run.group) ? ready[0]!.run.group! : at) : undefined;
+  beginYolos(ready.map(({ share, run, left }, i) => {
+    run.resumedAt = at;
+    if (group) run.group = group;
+    requeue(run, left, share.parallel);
+    return { profile: share.profile, run, charge: charges[i]!, parallel: share.parallel };
+  }));
 }
 
 /**
- * Runs the sites `ids` of the section's last YOLO run, the one started at `startedAt`, again, those
- * of them still failed, `parallel` at once: a scheduled run's one retry of them (schedule.ts). Each
- * is marked as retried. Null where none is still failed (run by hand since, say).
+ * Runs the sites `ids` of the section's last YOLO run of each profile `items` names, the one
+ * started at its `startedAt`, again, those of them still failed, its `parallel` at once, all at
+ * once: a scheduled run's one retry of them (schedule.ts). Each is marked as retried. Answers each
+ * profile's run, or null where none is still failed (run by hand since, say).
  */
-async function retryYolo(section: SiteSection, startedAt: string, ids: readonly string[], parallel: number): Promise<YoloRun | null> {
+async function retryYolo(section: SiteSection, items: ReadonlyArray<{ profile: string; startedAt: string; ids: readonly string[]; parallel: number }>): Promise<Array<YoloRun | null>> {
   canRun();
-  const run = lastYoloRun(section);
-  if (!run || run.startedAt !== startedAt || run.test !== trial) throw new Error("Another YOLO run of its section has run since.");
-  const again = run.sites.filter((s) => ids.includes(s.id) && s.state === "failed");
-  if (!again.length) return null;
   trialAllows(trialKind(section));
-  await sessionForRun();
-  const { fingerprint } = await claimedForRun();
+  const ready: Array<{ profile: string; run: YoloRun; again: YoloSite[]; parallel: number; fingerprint: string | null } | null> = [];
+  for (const { profile, startedAt, ids, parallel } of items) {
+    ready.push(await withProfileId(profile, async () => {
+      const run = lastYoloRun(section);
+      if (!run || run.startedAt !== startedAt || run.test !== trial) throw new Error(`${items.length > 1 ? `${nameOfProfile(profile)}: ` : ""}Another YOLO run of its section has run since.`);
+      const again = run.sites.filter((s) => ids.includes(s.id) && s.state === "failed");
+      if (!again.length) return null;
+      await sessionForRun();
+      const { fingerprint } = await claimedForRun();
+      return { profile, run, again, parallel: Math.min(parallel, again.length), fingerprint };
+    }));
+  }
+  const going = ready.filter((r) => r !== null);
+  if (!going.length) return ready.map(() => null);
   // Within a day of its pass, part of it, as a Continue is.
-  const charge = await chargedForRun(fingerprint);
-  for (const entry of again) entry.retried = true;
-  run.retriedAt = new Date().toISOString();
-  requeue(run, again, Math.min(parallel, again.length), charge);
-  return run;
+  const charges = await chargedForEach(going.map(({ profile, fingerprint }) => ({ profile, fingerprint })));
+  const at = new Date().toISOString();
+  beginYolos(going.map(({ profile, run, again, parallel }, i) => {
+    for (const entry of again) entry.retried = true;
+    run.retriedAt = at;
+    requeue(run, again, parallel);
+    return { profile, run, charge: charges[i]!, parallel };
+  }));
+  return ready.map((r) => r?.run ?? null);
 }
 
-/** Puts `entries` of the ended `run` back in its queue, and runs it on (runYolo), `parallel` of them at once. */
-function requeue(run: YoloRun, entries: readonly YoloSite[], parallel: number, charge: StartedRun): void {
+/** Puts `entries` of the ended `run` back in its queue, `parallel` of them at once, for beginYolos to run it on. */
+function requeue(run: YoloRun, entries: readonly YoloSite[], parallel: number): void {
   for (const entry of entries) {
     Object.assign(entry, { state: "queued", reason: "" });
     delete entry.startedAt;
     delete entry.endedAt;
     delete entry.deferred;
+    delete entry.account;
   }
   delete run.endedAt;
   delete run.interrupted;
@@ -2142,9 +2321,6 @@ function requeue(run: YoloRun, entries: readonly YoloSite[], parallel: number, c
   else delete run.parallel;
   run.stopping = false;
   delete run.stoppedFor;
-  yolo = run;
-  publishYolo(run);
-  yoloDone = runYolo(run, charge);
 }
 
 /**
@@ -2167,7 +2343,7 @@ async function planPass(section: SiteSection, need: Need | null): Promise<YoloPl
   return { kind: section, count, done: 0, test: trial };
 }
 
-/** Validates up front, like startYolo; the pass then runs on as a YOLO run that waits for the user. */
+/** Validates up front, like startYolo; the pass then runs on as a YOLO run that waits for the user, of the profile in use. */
 async function startPass(section: SiteSection, need: Need | null, count: number): Promise<void> {
   canRun();
   trialAllows(trialKind(section));
@@ -2185,9 +2361,7 @@ async function startPass(section: SiteSection, need: Need | null, count: number)
     stopping: false,
     sites: queue.map(({ id, name }) => ({ id, name, state: "queued", reason: "" })),
   };
-  yolo = run;
-  publishYolo(run);
-  yoloDone = runYolo(run, charge);
+  beginYolos([{ profile: activeProfileId(), run, charge, parallel: 1 }]);
 }
 
 /** The address a run fills in: the saved profile's, or --test-email's in a test run that has one. */
@@ -2196,24 +2370,29 @@ async function runEmail(): Promise<string> {
 }
 
 /**
- * Runs the run's queued sites in order (runQueue), as many at once as it takes (YoloRun.parallel):
- * the first in the site panel, the others each in a hidden window beside it, in the profile's
- * browser storage. A pass over Needs you takes one at a time, in the panel, as it waits for the user.
- * Its first site waits on the backend (beforeFirstSite); a run that fails before its first site
- * says so (`charge.failed`), which refunds a charged one.
+ * Runs a profile's part of a YOLO run (`part`, in its profile): its queued sites in order
+ * (runQueue), as many at once as it takes (YoloRun.parallel). The profile the sidebar shows has
+ * its first site in the site panel and the others each in a hidden window beside it; another
+ * profile's are each in a hidden window, in its own browser storage. A run of several profiles at
+ * once shares `group` with the others. A pass over Needs you takes one at a time, in the panel, as
+ * it waits for the user. Its first site waits on the backend (beforeFirstSite); a run that fails
+ * before its first site says so (`charge.failed`), which refunds a charged one. Resolves with
+ * whether any of its sites started.
  */
-async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<void> {
-  yoloRefused = null;
+async function runYolo(part: YoloPart, charge: StartedRun, group: QueueGroup): Promise<boolean> {
+  const { run } = part;
+  part.refused = null;
   const first = beforeFirstSite(charge, (err) => {
     run.stopping = true;
-    yoloRefused = err instanceof Error ? err.message : String(err);
+    part.refused = err instanceof Error ? err.message : String(err);
   });
   let started = false;
   let hidden: Array<Lane & { close(): void }> = [];
   try {
     const parallel = run.attended ? 1 : Math.min(Math.max(1, run.parallel ?? 1), MAX_PARALLEL);
+    const panel = part.profile === activeProfileId();
     const [width, height] = site.getBounds().width > 0 ? [site.getBounds().width, site.getBounds().height] : [1280, 900];
-    hidden = Array.from({ length: parallel - 1 }, () => hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl, opened: (contents, adapter) => requests.open(contents, adapter) }));
+    hidden = Array.from({ length: parallel - (panel ? 1 : 0) }, () => hiddenLane({ partition: profilePartition(), parent: sidebar, width, height, allowed: isAllowedUrl, opened: (contents, adapter) => requests.open(contents, adapter) }));
     await runQueue<Lane>(run, {
       adapter: findAdapter,
       platformOf: sitePlatform,
@@ -2226,15 +2405,17 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
         // A site its platform refused once in this run goes under Needs you the second time.
         return runSite(adapter, await profileForRun(), run.attended ? "pass" : "park", undefined, lane, undefined, false, { defer: !entry.platformRefused, ...(lateLink ? { lateLink } : {}) });
       },
-      lanes: [panelLane(), ...hidden],
+      lanes: [...(panel ? [panelLane()] : []), ...hidden],
+      group,
+      address: await runEmail(),
       // A command-line run loads its sites no faster than one every --gap seconds.
       gapMs: cliYoloIds ? cliGapMs : 0,
-      spacingMs: parallel > 1 ? Math.max(START_SPACING_MS, cliYoloIds ? cliGapMs : 0) : 0,
-      platformSpacingMs: parallel > 1 ? PLATFORM_SPACING_MS : 0,
+      spacingMs: parallel > 1 || yolos.length > 1 ? Math.max(START_SPACING_MS, cliYoloIds ? cliGapMs : 0) : 0,
+      platformSpacingMs: parallel > 1 || yolos.length > 1 ? PLATFORM_SPACING_MS : 0,
       publish: publishYolo,
       ...(cliYoloIds ? { log: (line: string) => console.log(line) } : {}),
       onWait: (end) => {
-        endYoloWait = end;
+        part.endWait = end;
       },
       // A run the user started runs its failed sites once more at its end; a scheduled run does that
       // itself (schedule.ts), a pass over Needs you waits for the user, and a command-line run ends.
@@ -2250,9 +2431,8 @@ async function runYolo(run: YoloRun, charge: StartedRun = UNCHARGED): Promise<vo
   } finally {
     for (const lane of hidden) lane.close();
     afterTrialRun();
-    // The phones that asked are told it finished, once a site of it ran.
-    if (started && run.endedAt) notifyFinished(run);
   }
+  return started;
 }
 
 /** Whether `adapter`'s emailed code or link has reached Gmail since `since` (ms): one look, for the sweep at a YOLO run's end. */
@@ -2261,11 +2441,19 @@ async function lateEmailCame(adapter: Adapter, _kind: "code" | "link", since: nu
   return !!reader && "found" in (await reader.read());
 }
 
+/** Stops the YOLO run going on after the sites running: every profile's part of it. */
 function stopYolo(): void {
-  if (!yolo || !yoloGoing() || yolo.stopping) return;
-  yolo.stopping = true;
-  publishYolo(yolo);
-  endYoloWait?.();
+  for (const part of yolos) {
+    if (part.run.endedAt || part.run.stopping) continue;
+    part.run.stopping = true;
+    publishPart(part);
+    part.endWait?.();
+  }
+}
+
+/** Ends the YOLO run's waits before its next site now: every profile's part's. */
+function endYoloWaits(): void {
+  for (const part of yolos) part.endWait?.();
 }
 
 /** Of these sites, those whose platform won't send `email` another code yet, by platform: for a YOLO run's confirmation. */
@@ -2343,7 +2531,7 @@ function registerInboxCleanupIpc(): void {
 
 const scheduleStore = new ScheduleStore(() => scheduleFile(app.getPath("userData")), vault, warnUser);
 /** The scheduled run going on, if any: its account's, what stops it, and the YOLO run it has going. */
-let scheduled: { run: ScheduledRun; account: string; stop: AbortController; current: YoloRun | null } | null = null;
+let scheduled: { run: ScheduledRun; account: string; stop: AbortController; current: YoloRun[] | null } | null = null;
 /** A scheduled run due now that waits to start, while a run of the user's goes on: when it was due, and why it waits. */
 let scheduleWaits: { at: string; why: string } | null = null;
 /** Whether the profile editor is open: a scheduled run changes the profile in use only once it closes. */
@@ -2420,16 +2608,16 @@ async function whenFree(switching: boolean, signal: AbortSignal): Promise<void> 
   signal.throwIfAborted();
 }
 
-/** The YOLO run just started by a scheduled run, once it ends. */
-async function scheduledEnd(): Promise<YoloRun> {
-  const run = yolo!;
-  if (scheduled) scheduled.current = run;
+/** The YOLO run just started by a scheduled run (each profile's part of it), once it ends. */
+async function scheduledEnd(): Promise<YoloRun[]> {
+  const runs = yolos.map((part) => part.run);
+  if (scheduled) scheduled.current = runs;
   try {
     await yoloDone;
   } finally {
     if (scheduled) scheduled.current = null;
   }
-  return run;
+  return runs;
 }
 
 /**
@@ -2457,21 +2645,30 @@ async function startScheduled(account: string, schedule: Schedule, at: string): 
         profileChanged();
         toSidebar("profiles:switched", profilesView());
       },
-      yolo: async (section, parallel) => {
+      yolo: async (section, shares) => {
         await whenFree(false, stop.signal);
-        const queue = await yoloQueue(section, false);
-        if (!queue.length) return null;
-        await startYoloRun({ scope: section, count: queue.length, includeDone: false, parallel: Math.min(parallel, queue.length) });
-        return scheduledEnd();
+        // Each profile's sites to run, in its own profile: one with none has no run.
+        const counted: YoloShare[] = [];
+        for (const { profile, parallel } of shares) {
+          const count = (await withProfileId(profile, () => yoloQueue(section, false))).length;
+          counted.push({ profile, count, parallel: Math.min(parallel, Math.max(1, count)) });
+        }
+        const going = counted.filter((share) => share.count);
+        if (!going.length) return shares.map(() => null);
+        await startYoloRun({ scope: section, count: going[0]!.count, includeDone: false, parallel: going[0]!.parallel, profiles: going });
+        const runs = await scheduledEnd();
+        return shares.map((share) => runs[going.findIndex((g) => g.profile === share.profile)] ?? null);
       },
-      retry: async (section, startedAt, ids, parallel) => {
+      retry: async (section, items) => {
         await whenFree(false, stop.signal);
-        let started: YoloRun | null = null;
+        let started: Array<YoloRun | null> = items.map(() => null);
         await oneStart(async () => {
-          started = await retryYolo(section, startedAt, ids, parallel);
+          started = await retryYolo(section, items);
         });
-        return started && scheduledEnd();
+        if (started.some(Boolean)) await scheduledEnd();
+        return started;
       },
+      hasAfter: (id) => withProfileId(id, () => inboxCleanup.withSchedule()),
       afterProfile: async (_id, signal) => {
         if (!inboxCleanup.withSchedule()) return;
         const stop = () => inboxCleanup.stop("The scheduled run was stopped.");
@@ -2485,7 +2682,7 @@ async function startScheduled(account: string, schedule: Schedule, at: string): 
           signal.removeEventListener("abort", stop);
         }
       },
-      stopped: () => yoloRefused ?? sessionEnded ?? (backendApi?.updates.current() ? "OneProfile needs an update, so it stopped." : "You stopped it."),
+      stopped: () => yoloRefused() ?? sessionEnded ?? (backendApi?.updates.current() ? "OneProfile needs an update, so it stopped." : "You stopped it."),
       sleep: (until, signal) =>
         new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, Math.max(0, until - Date.now()));
@@ -2519,7 +2716,7 @@ function stopScheduled(): void {
   if (!scheduled || scheduled.run.stopping) return;
   scheduled.run.stopping = true;
   scheduled.stop.abort(new Error("You stopped it."));
-  if (scheduled.current && yolo === scheduled.current) stopYolo();
+  if (scheduled.current && yolos.some((part) => scheduled!.current!.includes(part.run))) stopYolo();
   changeSchedule(scheduled.account, (record) => (record.last = scheduled!.run));
 }
 
@@ -2632,7 +2829,7 @@ let savedLastRun: { dir: string; run: YoloRun | null } | null = null;
 function lastEndedYolo(): YoloRun | null {
   const dir = yoloDir();
   if (savedLastRun?.dir !== dir) savedLastRun = { dir, run: lastEnded(Object.values(savedYoloRuns())) };
-  return lastEnded([savedLastRun.run, yolo]);
+  return lastEnded([savedLastRun.run, yoloOf()?.run]);
 }
 
 async function phoneSnapshot(): Promise<HostSnapshot> {
@@ -2641,15 +2838,27 @@ async function phoneSnapshot(): Promise<HostSnapshot> {
   const redact = stored ? (message: string) => redactReason(stored, message) : (message: string) => message;
   // A step waiting on the user, without its clause to click the sidebar's Continue: the phone has its own buttons.
   const told = (status: RunStatus): RunStatus => (status.state === "needs-user" ? { ...status, message: beforeContinue(status.message) || status.message } : status);
+  // Each status with the values of its own run's profile taken out: a run of several profiles at
+  // once has another's beside the profile in use's. One whose profile can't be read says nothing.
+  const redacts = new Map<string, (message: string) => string>([[active, redact]]);
+  for (const part of yolos) {
+    if (redacts.has(part.profile)) continue;
+    const values = await withProfileId(part.profile, () => loadProfile()).catch(() => null);
+    redacts.set(part.profile, values ? (message: string) => redactReason(values, message) : () => "Running");
+  }
   const statuses = new Map<string, RunStatus>();
-  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) if (run.status) statuses.set(run.status.siteId, told(run.status));
+  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) {
+    if (run.status) statuses.set(run.status.siteId, told({ ...run.status, message: (redacts.get(run.status.profile ?? active) ?? redact)(run.status.message) }));
+  }
   const name = profiles.find((p) => p.id === active)?.name;
   const several = profiles.length > 1 ? name : undefined;
   let running: RunningView | null = null;
   if (yoloGoing()) {
     const pass = scheduled?.run.passes.findIndex((p) => p.state === "running") ?? -1;
     const place = scheduled && pass !== -1 ? `Scheduled · ${pass + 1} of ${scheduled.run.passes.length}` : scheduled ? "Scheduled" : undefined;
-    running = yoloRunning(yolo!, statuses, redact, Date.now(), several, place);
+    // A run of several profiles: one, its sites each named with its profile's.
+    const together = yolos.length > 1 ? togetherRun(yolos) : yolos[0]!.run;
+    running = yoloRunning(together, statuses, (message) => message, Date.now(), yolos.length > 1 ? listedNames(yolos.map((part) => part.name)) : several, place);
   } else if (activeRun?.status) {
     running = siteRunning(adapters.find((a) => a.id === activeRun!.status!.siteId)?.name ?? "A site", told(activeRun.status), redact);
   } else if (scheduled) {
@@ -2683,11 +2892,32 @@ async function phoneSnapshot(): Promise<HostSnapshot> {
     profile: active,
     choices: [...(sections.length > 1 ? [EVERYTHING as YoloScope] : []), ...sections].map((scope) => ({ scope, title: scopeTitle(scope) })),
     maxParallel: MAX_PARALLEL,
+    together: true,
     running,
     schedule: schedule ? { what: scheduleWhat(schedule, profiles), next: scheduleView().next } : null,
     lastRun: lastRunOf(lastEndedYolo(), several),
     results: stored ? resultsOf(ledger.records(testEmail ?? stored.email), sites) : [],
     questions: stored ? questionsOf(profileView(stored).siteQuestions, adapters) : [],
+  };
+}
+
+/** "Sam", "Sam and Sam Jr", "Sam, Alex and Sam Jr". */
+function listedNames(names: readonly string[]): string {
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "";
+}
+
+/**
+ * The parts of a YOLO run of several profiles at once as one run, for the phone: every part's
+ * sites, each named with its profile's, its Sites at once theirs added up, stopping once each is.
+ */
+function togetherRun(parts: readonly YoloPart[]): YoloRun {
+  const [first] = parts;
+  const parallel = parts.reduce((n, part) => n + (part.run.parallel ?? 1), 0);
+  return {
+    ...first!.run,
+    parallel,
+    stopping: parts.every((part) => part.run.stopping || !!part.run.endedAt),
+    sites: parts.flatMap((part) => part.run.sites.map((entry) => ({ ...entry, name: `${part.name} · ${entry.name}` }))),
   };
 }
 
@@ -2712,9 +2942,16 @@ async function phonePlan(profileId: string, scope: YoloScope): Promise<YoloPlanV
 /**
  * A YOLO run started from the phone: the profile `profileId` made the one in use first, as a
  * scheduled run changes profiles (not while anything runs, the editor is open or Gmail signs in),
- * then started as the sidebar's YOLO starts one (startYoloRun): every rule a start here meets.
+ * then started as the sidebar's YOLO starts one (startYoloRun): every rule a start here meets. One
+ * of several profiles at once (`profiles`) is started as the sidebar's, the profile in use staying.
  */
-async function phoneStart(start: { profileId: string; scope: YoloScope; count: number; parallel: number }): Promise<void> {
+async function phoneStart(start: { profileId: string; scope: YoloScope; count: number; parallel: number; profiles?: PhoneShare[] }): Promise<void> {
+  if (start.profiles && start.profiles.length > 1) {
+    // Sites at once as the sidebar takes them: shared, up to this computer's most, each no more than its sites.
+    const shares = start.profiles.map(({ profileId: profile, count, parallel }) => ({ profile, count, parallel: Math.max(1, Math.min(parallel, count)) }));
+    await startYoloRun(checkYoloStart({ scope: start.scope, count: 0, includeDone: false, parallel: 1, profiles: shares }));
+    return;
+  }
   if (start.profileId !== profileId()) {
     const why = scheduleBusy(true);
     if (why) throw new Error(`Not now: ${why}.`);
@@ -2834,12 +3071,16 @@ async function handOffPrompt(adapter: Adapter, reason: string, redacted: string)
   return remote.prompt({ site: adapter.name, kind: "step", reason: `${said} That needs you at the computer: do it in the site panel there, or skip this site from here.`, canSkip: true });
 }
 
-/** A YOLO run's end, told to each phone that asked: the run's summary (not a pass over Needs you's, nor each of a scheduled run's YOLO runs, whose own end is told). */
-function notifyFinished(run: YoloRun): void {
-  if (!remote || run.attended || run.test || scheduled) return;
-  const { active, profiles } = profilesView();
-  const { title, body } = finishedSummary(run, profiles.length > 1 ? profiles.find((p) => p.id === active)?.name : undefined);
-  void remote.notify(title, body);
+/**
+ * A YOLO run's end, told to each phone that asked: the summary of each profile's part of it that
+ * ran (not a pass over Needs you's, nor each of a scheduled run's YOLO runs, whose own end is told).
+ */
+function notifyFinished(parts: readonly YoloPart[]): void {
+  const told = parts.filter((part) => !part.run.attended && !part.run.test);
+  if (!remote || !told.length || scheduled) return;
+  const several = profilesView().profiles.length > 1;
+  const summaries = told.map((part) => finishedSummary(part.run, several ? part.name : undefined));
+  void remote.notify(summaries[0]!.title, summaries.map((summary) => summary.body).join(" "));
 }
 
 // Health checks: every site once in test mode, a few at a time (healthRunner.ts)
@@ -2974,7 +3215,7 @@ function canChangeProfile(): void {
  * site's page, is made again in this profile's browser storage, empty and closed.
  */
 function profileChanged(): void {
-  yolo = null;
+  yolos = [];
   yoloDone = null;
   currentAdapter = null;
   const old = site;
@@ -3312,19 +3553,28 @@ function registerIpc(): void {
     fromSidebar(event);
     return MAX_PARALLEL;
   });
-  ipcMain.handle("yolo:plan", async (event, scope: unknown) => {
+  ipcMain.handle("yolo:plan", async (event, scope: unknown, profile: unknown = null) => {
     fromApp(event);
     if (!isScope(scope)) throw new Error(`Unknown section of sites "${scope}"`);
-    return planYolo(scope);
+    if (profile !== null && typeof profile !== "string") throw new Error("Bad YOLO request");
+    // Another profile's, for a run of several at once: read in its own profile, the one in use staying.
+    return profile === null ? planYolo(scope) : withProfileId(profile, () => planYolo(scope));
   });
   ipcMain.handle("yolo:start", async (event, start: unknown) => {
     fromApp(event);
     await startYoloRun(checkYoloStart(start));
   });
-  ipcMain.handle("yolo:resume", async (event, scope: unknown, count: unknown, parallel: unknown = 1) => {
+  ipcMain.handle("yolo:resume", async (event, scope: unknown, shares: unknown) => {
     fromApp(event);
-    if (!isScope(scope) || typeof count !== "number" || !isParallel(parallel)) throw new Error("Bad YOLO request");
-    await oneStart(() => resumeYolo(scope, count, parallel));
+    if (!isScope(scope)) throw new Error("Bad YOLO request");
+    // Checked as a start's: the profiles, each one's count, and their sites at once fitted to this computer's.
+    const checked = checkYoloStart({ scope, count: 0, includeDone: false, parallel: 1, profiles: shares });
+    await oneStart(() => resumeYolo(scope, checked.profiles!));
+  });
+  ipcMain.handle("yolo:resume-plan", async (event, scope: unknown): Promise<ResumePlan[]> => {
+    fromApp(event);
+    if (!isScope(scope)) throw new Error("Bad YOLO request");
+    return resumePlans(scope);
   });
   ipcMain.handle("yolo:plan-pass", async (event, section: unknown, need: unknown) => {
     fromApp(event);
@@ -3342,13 +3592,19 @@ function registerIpc(): void {
   });
   ipcMain.on("yolo:end-wait", (event) => {
     if (!appEvent(event)) return;
-    endYoloWait?.();
+    endYoloWaits();
   });
   ipcMain.handle("yolo:last", (event): YoloRun[] => {
     fromApp(event);
     const runs = savedYoloRuns();
-    if (yolo && !yolo.attended) runs[yolo.kind] = yolo;
-    return [...Object.values(runs), ...(yolo?.attended ? [yolo] : [])];
+    const own = yoloOf(activeProfileId())?.run;
+    if (own && !own.attended) runs[own.kind] = own;
+    return [...Object.values(runs), ...(own?.attended ? [own] : [])];
+  });
+  ipcMain.handle("yolo:group", async (event, kind: unknown = null): Promise<YoloGroupView | null> => {
+    fromApp(event);
+    if (kind !== null && !isScope(kind)) throw new Error("Bad YOLO request");
+    return withNeeding(yoloGroupView(kind ?? undefined));
   });
   ipcMain.handle("phone:get", (event): PhoneView => {
     fromApp(event);
@@ -3377,6 +3633,11 @@ function registerIpc(): void {
   ipcMain.handle("ledger:get", async (event) => {
     fromApp(event);
     return activeRecords();
+  });
+  ipcMain.handle("ledger:mark-done", async (event, profile: unknown, ids: unknown, done: unknown): Promise<string[]> => {
+    fromApp(event);
+    if ((profile !== null && typeof profile !== "string") || !Array.isArray(ids) || !ids.every((id) => typeof id === "string") || typeof done !== "boolean") throw new Error("Bad Needs you request");
+    return markDone(profile ?? activeProfileId(), ids, done);
   });
   ipcMain.handle("ledger:profiles", async (event): Promise<ProfileProgress[]> => {
     fromApp(event);
@@ -3529,6 +3790,40 @@ async function dumpSite(siteId: string): Promise<void> {
 }
 
 /** The profile in use's ledger, as the sidebar shows it: a --test-email run's outcomes are kept for that address. */
+/**
+ * Marks the sites `ids` that need profile `profile` (Needs you) as done by the user, or with
+ * `done` false takes that back from those marked (SiteLedger.markDone), in its own profile, and
+ * shows it. Answers the sites changed. A fixture or snapshot's made-up outcomes change in memory.
+ */
+async function markDone(profile: string, ids: readonly string[], done: boolean): Promise<string[]> {
+  return withProfileId(profile, async () => {
+    const stored = await loadProfile();
+    if (!stored) throw new Error("Save your profile first.");
+    const changed = ledger.markDone(testEmail ?? stored.email, ids, done ? new Date().toISOString() : null);
+    for (const [id, record] of Object.entries(changed)) sidebarLedger(id, record);
+    console.log(`NEEDS ${done ? "marked done" : "taken back"}: ${Object.keys(changed).length} of ${ids.length}`);
+    return Object.keys(changed);
+  });
+}
+
+/**
+ * Each saved profile's last YOLO run of `scope` with sites it didn't get to, for a Continue's
+ * confirmation: how many, whether it was a test, its sites at once and the start it was one profile
+ * of (YoloRun.group), so the profiles of one start are continued together. The profile in use first.
+ */
+async function resumePlans(scope: YoloScope): Promise<ResumePlan[]> {
+  const { active, profiles, saved } = profilesView();
+  const plans: ResumePlan[] = [];
+  for (const { id, name } of [...profiles.filter((p) => p.id === active), ...profiles.filter((p) => p.id !== active)]) {
+    if (!saved.includes(id)) continue;
+    const run = withProfileId(id, () => lastYoloRun(scope));
+    const left = run ? yoloLeft(run).length : 0;
+    if (!run || !left) continue;
+    plans.push({ profile: id, name, left, test: run.test, parallel: run.parallel ?? 1, ...(run.group ? { group: run.group } : {}) });
+  }
+  return plans;
+}
+
 async function activeRecords(): Promise<Record<string, SiteRecord>> {
   const made = fixture();
   if (made) return made.records;
@@ -5797,9 +6092,9 @@ async function yoloUi(ids: string[]): Promise<void> {
   let shotRunning = false;
   while (yoloGoing()) {
     // Where several run at once, any of them; none while the queue waits after a bot wall.
-    const running = (n: number) => yolo!.sites[n - 1]?.state === "running";
+    const running = (n: number) => yoloOf()!.run.sites[n - 1]?.state === "running";
     // Not without --stop-after (0).
-    if (stopAfter > 0 && running(stopAfter) && !yolo!.stopping) {
+    if (stopAfter > 0 && running(stopAfter) && !yoloOf()!.run.stopping) {
       await click("#yolo-stop");
       await shot("3-stopping", "#yolo-card");
     }
@@ -5811,7 +6106,7 @@ async function yoloUi(ids: string[]): Promise<void> {
   }
   await yoloDone;
   await shot("4-summary", "#yolo-card");
-  console.log(`YOLO SUMMARY ${yoloFile(yolo!)}`);
+  console.log(`YOLO SUMMARY ${yoloFile(yoloOf()!.run)}`);
 }
 
 /**

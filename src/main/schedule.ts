@@ -6,6 +6,7 @@ import type { Vault } from "./profiles";
 import { type Kind, readResult, vaultUnavailable, writeSealed } from "./sealed";
 import { PACE } from "./spool";
 import { MAX_PARALLEL, retryTime as queueRetryTime, toRetry } from "./yoloQueue";
+import { splitShares } from "../shared/shares";
 
 export { toRetry };
 
@@ -58,7 +59,19 @@ export function checkSchedule(input: unknown, profiles: readonly ProfileRef[]): 
   const chosen = profiles.filter((p) => s.profiles!.includes(p.id)).map((p) => p.id);
   if (!sections.length) throw new Error("Pick at least one section of sites to run");
   if (!chosen.length) throw new Error("Pick at least one profile to run");
-  return { sections, profiles: chosen, time: s.time, repeat: s.repeat, parallel: parallelHere(s.parallel!) };
+  if (s.together !== undefined && typeof s.together !== "boolean") throw new Error("Bad schedule request");
+  const together = !!s.together && chosen.length > 1;
+  if (together && chosen.length > MAX_PARALLEL) throw new Error(`This computer runs at most ${MAX_PARALLEL} sites at once, so at most ${MAX_PARALLEL} profiles at the same time.`);
+  return { sections, profiles: chosen, time: s.time, repeat: s.repeat, parallel: parallelHere(together ? Math.max(s.parallel!, chosen.length) : s.parallel!), ...(together ? { together } : {}) };
+}
+
+/**
+ * Each profile's sites at once in a scheduled run's YOLO runs of `profiles` (each at once, as a
+ * section's runs of a `together` schedule are; one alone otherwise): the schedule's Sites at once
+ * on this computer (parallelHere), split evenly between them (splitShares).
+ */
+export function sharesOf(schedule: Schedule, profiles: number): number[] {
+  return profiles > 1 ? splitShares(parallelHere(schedule.parallel), profiles) : [parallelHere(schedule.parallel)];
 }
 
 /** The first time after `after` (ms) that the clock reads `time` ("HH:MM"), in the computer's time zone. */
@@ -110,10 +123,19 @@ export interface ScheduledDeps {
   inUse(): string;
   /** Makes profile `id` the one in use, once nothing runs (with `wait`, waiting for that; without, only if nothing does). Throws why it couldn't. */
   use(id: string, wait: boolean): Promise<void>;
-  /** Starts a YOLO run of `section`'s sites not done for the profile in use, and resolves once it ends: null where there was none to run. Throws why it couldn't start. */
-  yolo(section: SiteSection, parallel: number): Promise<YoloRun | null>;
-  /** Runs the sites `ids` of `section`'s last YOLO run (the one started at `startedAt`) again, and resolves once it ends: null where none of them is still failed. */
-  retry(section: SiteSection, startedAt: string, ids: string[], parallel: number): Promise<YoloRun | null>;
+  /**
+   * Starts a YOLO run of `section`'s sites not done for each profile `shares` names, at once (one,
+   * the profile in use, for a schedule that isn't `together`), each its share of the sites at
+   * once, and resolves once it ends: each profile's run, in order, null where it had none to run.
+   * Throws why it couldn't start.
+   */
+  yolo(section: SiteSection, shares: ReadonlyArray<{ profile: string; parallel: number }>): Promise<Array<YoloRun | null>>;
+  /**
+   * Runs the sites `ids` of `section`'s last YOLO run of each profile `items` names (the one started
+   * at its `startedAt`) again, at once, and resolves once they end: each profile's run, in order,
+   * null where none of them is still failed.
+   */
+  retry(section: SiteSection, items: ReadonlyArray<{ profile: string; startedAt: string; ids: string[]; parallel: number }>): Promise<Array<YoloRun | null>>;
   /** Why the YOLO run that just ended stopped before its last site, as it was stopped (Stop, the session going to another computer). */
   stopped(): string;
   /** Waits until `until` (ms), or `signal` aborts. */
@@ -123,6 +145,8 @@ export interface ScheduledDeps {
    * to follow scheduled runs (inboxCleanup.ts), resolving once it ends. Ended by `signal`.
    */
   afterProfile?(id: string, signal: AbortSignal): Promise<void>;
+  /** Whether profile `id` has anything to do after its passes (afterProfile), so a `together` run makes it the one in use for it. */
+  hasAfter?(id: string): boolean;
   /** Saves and shows the run, after every change. */
   publish(run: ScheduledRun): void;
   now(): number;
@@ -136,23 +160,29 @@ function noteOf(err: unknown): string {
 /**
  * Runs a scheduled run: a YOLO run of each section for each profile, one after another, the
  * profile in use changed between them as needed, each profile's inbox cleanup after its passes
- * where it is set to follow them (afterProfile); then, once RETRY_AFTER_MS has passed, their
- * failed sites again, once. A pass that can't start says why, and the next goes on. A YOLO run
- * stopped part way (Stop, the session going to another computer), or `signal` (the card's Stop),
- * ends it there. The profile in use at its start is in use again at its end, where nothing runs.
+ * where it is set to follow them (afterProfile); or, `together`, each section's YOLO runs for all
+ * its profiles at once, then each profile's inbox cleanup. Then, once RETRY_AFTER_MS has passed,
+ * their failed sites again, once (a `together` schedule's, of each section, at once). A pass that
+ * can't start says why, and the next goes on. A YOLO run stopped part way (Stop, the session going
+ * to another computer), or `signal` (the card's Stop), ends it there. The profile in use at its
+ * start is in use again at its end, where nothing runs.
  */
 export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: ScheduledDeps, signal: AbortSignal): Promise<void> {
   const before = deps.inUse();
   const profiles = deps.profiles().filter((p) => schedule.profiles.includes(p.id));
+  const together = !!schedule.together && profiles.length > 1;
   run.passes = profiles.flatMap((p) => schedule.sections.map((section): ScheduledPass => ({ profile: p.id, name: p.name, section, state: "queued" })));
   if (!run.passes.length) run.note = "None of its profiles is saved any more.";
   deps.publish(run);
-  /** The passes whose run ended, with it. */
-  const ran: Array<{ pass: ScheduledPass; yolo: YoloRun }> = [];
-  /** The profile of the last pass that started, in use still, whose inbox cleanup follows its passes. */
+  // What runs at once: each pass alone, profile by profile; or each section's passes together.
+  const steps: ScheduledPass[][] = together
+    ? schedule.sections.map((section) => run.passes.filter((p) => p.section === section))
+    : run.passes.map((pass) => [pass]);
+  /** The passes whose run ended, with it, by the step they ran in. */
+  const ran: Array<Array<{ pass: ScheduledPass; yolo: YoloRun }>> = [];
+  /** The profile of the last pass that started alone, in use still, whose inbox cleanup follows its passes. */
   let last: string | null = null;
-  const afterProfile = async () => {
-    const profile = last;
+  const afterProfile = async (profile = last) => {
     last = null;
     if (!profile || !deps.afterProfile || signal.aborted || run.note || deps.inUse() !== profile) return;
     await deps.afterProfile(profile, signal).catch(() => undefined);
@@ -164,62 +194,77 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
     deps.publish(run);
   };
   try {
-    for (const pass of run.passes) {
+    for (const step of steps) {
       if (signal.aborted) break;
-      if (last !== null && last !== pass.profile) await afterProfile();
-      pass.state = "running";
+      if (!together && last !== null && last !== step[0]!.profile) await afterProfile();
+      for (const pass of step) pass.state = "running";
       deps.publish(run);
-      let yolo: YoloRun | null;
+      let yolos: Array<YoloRun | null>;
       try {
-        await deps.use(pass.profile, true);
-        last = pass.profile;
-        yolo = await deps.yolo(pass.section, parallelHere(schedule.parallel));
+        if (!together) {
+          await deps.use(step[0]!.profile, true);
+          last = step[0]!.profile;
+        }
+        const shares = sharesOf(schedule, step.length);
+        yolos = await deps.yolo(step[0]!.section, step.map((pass, i) => ({ profile: pass.profile, parallel: shares[i]! })));
       } catch (err) {
-        end(pass, noteOf(err));
+        for (const pass of step) end(pass, noteOf(err));
         continue;
       }
-      if (!yolo) {
-        end(pass, "Every site is done.");
-        continue;
-      }
-      Object.assign(pass, tallyOf(yolo));
-      ran.push({ pass, yolo });
-      // Stopped by itself (the free trial's sign-ups used): the next pass may still run.
-      if (yolo.stoppedFor) {
+      const ended: Array<{ pass: ScheduledPass; yolo: YoloRun }> = [];
+      for (const [i, pass] of step.entries()) {
+        const yolo = yolos[i];
+        if (!yolo) {
+          end(pass, "Every site is done.");
+          continue;
+        }
+        Object.assign(pass, tallyOf(yolo));
+        ended.push({ pass, yolo });
+        // Stopped by itself (the free trial's sign-ups used): the next pass may still run.
         end(pass, yolo.stoppedFor);
-        continue;
       }
-      end(pass);
-      if (yolo.stopping) {
+      ran.push(ended);
+      if (ended.some(({ yolo }) => yolo.stopping && !yolo.stoppedFor)) {
         run.note = deps.stopped();
         break;
       }
     }
-    await afterProfile();
+    if (together) {
+      // Each profile's inbox cleanup, in use for it, once its passes are over.
+      for (const profile of profiles) {
+        if (signal.aborted || run.note) break;
+        if (!deps.afterProfile || deps.hasAfter?.(profile.id) === false) continue;
+        await deps.use(profile.id, true).then(() => afterProfile(profile.id), () => undefined);
+      }
+    } else await afterProfile();
     for (const pass of run.passes) if (pass.state === "queued") end(pass, "Not run: the scheduled run was stopped.");
-    const failed = ran.filter(({ yolo }) => toRetry(yolo).length);
+    const failed = ran.map((step) => step.filter(({ yolo }) => toRetry(yolo).length)).filter((step) => step.length);
     if (run.note || signal.aborted || !failed.length) return;
-    run.retryAt = new Date(retryTime(failed.map(({ yolo }) => yolo), deps.now())).toISOString();
+    run.retryAt = new Date(retryTime(failed.flat().map(({ yolo }) => yolo), deps.now())).toISOString();
     deps.publish(run);
     await deps.sleep(Date.parse(run.retryAt), signal);
     delete run.retryAt;
     deps.publish(run);
-    for (const { pass, yolo } of failed) {
+    for (const step of failed) {
       if (signal.aborted) break;
-      const ids = toRetry(yolo).map((s) => s.id);
-      pass.state = "running";
+      const ids = step.map(({ yolo }) => toRetry(yolo).map((s) => s.id));
+      for (const { pass } of step) pass.state = "running";
       deps.publish(run);
       try {
-        await deps.use(pass.profile, true);
-        const again = await deps.retry(pass.section, yolo.startedAt, ids, parallelHere(schedule.parallel));
-        if (again) Object.assign(pass, tallyOf(again), { retried: again.sites.filter((s) => s.retried && ids.includes(s.id)).length });
-        end(pass);
-        if (again?.stopping && !again.stoppedFor) {
+        if (!together) await deps.use(step[0]!.pass.profile, true);
+        const shares = sharesOf(schedule, step.length);
+        const again = await deps.retry(step[0]!.pass.section, step.map(({ pass, yolo }, i) => ({ profile: pass.profile, startedAt: yolo.startedAt, ids: ids[i]!, parallel: shares[i]! })));
+        for (const [i, { pass }] of step.entries()) {
+          const yolo = again[i];
+          if (yolo) Object.assign(pass, tallyOf(yolo), { retried: yolo.sites.filter((s) => s.retried && ids[i]!.includes(s.id)).length });
+          end(pass);
+        }
+        if (again.some((yolo) => yolo?.stopping && !yolo.stoppedFor)) {
           run.note = deps.stopped();
           break;
         }
       } catch (err) {
-        end(pass, `Its failed sites weren't run again. ${noteOf(err)}`);
+        for (const { pass } of step) end(pass, `Its failed sites weren't run again. ${noteOf(err)}`);
       }
     }
   } finally {

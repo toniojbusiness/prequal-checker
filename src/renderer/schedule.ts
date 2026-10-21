@@ -72,12 +72,13 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
     return names.length > 2 ? `${names.length} profiles` : names.join(" and ");
   }
 
-  /** What it runs: "Prequalification and Sign-ups for Sam, 2 at once". */
+  /** What it runs: "Prequalification and Sign-ups for Sam, 2 at once", "Sign-ups for Sam and Alex at the same time, 8 at once". */
   function whatOf(schedule: Schedule): string {
     const sections = schedule.sections.map((s) => options.title(s));
     const listed = sections.length > 1 ? `${sections.slice(0, -1).join(", ")} and ${sections.at(-1)}` : sections[0] ?? "";
     const many = options.profiles().profiles.length > 1;
-    return `${listed}${many ? ` for ${profileNames(schedule) || "no saved profile"}` : ""}${schedule.parallel > 1 ? `, ${schedule.parallel} at once` : ""}`;
+    const together = schedule.together && schedule.profiles.length > 1 ? " at the same time" : "";
+    return `${listed}${many ? ` for ${profileNames(schedule) || "no saved profile"}${together}` : ""}${schedule.parallel > 1 ? `, ${schedule.parallel} at once` : ""}`;
   }
 
   /** A pass by its section, and profile where there are several. */
@@ -125,12 +126,18 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
 
     const next = $("schedule-next");
     if (isGoing && last) {
-      const at = last.passes.findIndex((p) => p.state === "running");
-      const pass = last.passes[at];
+      // Its passes running now: one, or a section's for several profiles at the same time.
+      const running = last.passes.filter((p) => p.state === "running");
+      const pass = running[0];
       const many = options.profiles().profiles.length > 1;
+      const names = running.map((p) => p.name);
+      const who = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : pass?.name;
+      // Counted by section where its profiles run at the same time, by pass otherwise.
+      const steps = running.length > 1 ? [...new Set(last.passes.map((p) => p.section))] : last.passes;
+      const at = running.length > 1 ? (steps as SiteSection[]).indexOf(pass!.section) : last.passes.indexOf(pass!);
       next.textContent = last.retryAt
         ? `Started ${timeOf(last.dueAt)}. Its failed sites run again at ${timeOf(last.retryAt)}.`
-        : pass ? `Started ${timeOf(last.dueAt)}: ${options.title(pass.section)}${many ? ` for ${pass.name}` : ""}, ${at + 1} of ${last.passes.length}.` : `Started ${timeOf(last.dueAt)}.`;
+        : pass ? `Started ${timeOf(last.dueAt)}: ${options.title(pass.section)}${many ? ` for ${who}` : ""}, ${at + 1} of ${steps.length}.` : `Started ${timeOf(last.dueAt)}.`;
     } else if (schedule) {
       next.textContent = view.next
         ? `Next run ${whenOf(view.next)}: ${whatOf(schedule)}.`
@@ -184,6 +191,29 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
     const parallel = h("select", { className: "theme", name: "scheduleParallel", title: "How many sites each YOLO run takes at the same time: the first shows in the panel, the others run beside it, unseen." },
       ...Array.from({ length: options.maxParallel() }, (_, i) => h("option", { value: String(i + 1), textContent: String(i + 1) })));
     parallel.value = String(schedule?.parallel ?? 1);
+    // With several profiles picked: theirs at the same time, sharing Sites at once, or one after another.
+    const together = profilePicks
+      ? h("label", { className: "include-done wide" }, h("input", { type: "checkbox", name: "scheduleTogether", checked: !!schedule?.together }), h("span", { textContent: "Run the profiles at the same time, sharing Sites at once" }))
+      : null;
+    const parallelNoteEl = h("span", { className: "parallel-note" });
+    const togetherBox = together?.querySelector("input");
+    /** Shows the pick that applies: the profiles at the same time with several picked, and what Sites at once is then. */
+    const showTogether = () => {
+      const several = !!profilePicks && profilePicks.querySelectorAll("input:checked").length > 1;
+      if (together) together.hidden = !several;
+      const shared = several && !!togetherBox?.checked;
+      parallelNoteEl.textContent = shared ? `${parallelNote(options.maxParallel())}, split evenly between the profiles` : parallelNote(options.maxParallel());
+      // Each profile takes at least one at once.
+      const picked = profilePicks?.querySelectorAll("input:checked").length ?? 1;
+      if (shared && Number(parallel.value) < picked) parallel.value = String(Math.min(picked, options.maxParallel()));
+    };
+    profilePicks?.addEventListener("change", showTogether);
+    togetherBox?.addEventListener("change", () => {
+      // At the same time, the computer's most to start with: 8 split as 4 and 4.
+      if (togetherBox.checked && !schedule?.together) parallel.value = String(options.maxParallel());
+      showTogether();
+    });
+    showTogether();
     const login = view.loginItems
       ? h("label", { className: "include-done wide" }, h("input", { type: "checkbox", name: "scheduleLogin", checked: view.openAtLogin }), h("span", { textContent: "Open OneProfile at login" }))
       : null;
@@ -196,11 +226,12 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
       ...(profilePicks ? [profilePicks] : []),
       h("label", { className: "field" }, h("span", { textContent: "Time" }), time),
       h("label", { className: "field" }, h("span", { textContent: "Repeat" }), repeat),
-      h("label", { className: "parallel wide" }, h("span", { textContent: "Sites at once" }), parallel, h("span", { className: "parallel-note", textContent: parallelNote(options.maxParallel()) })),
+      ...(together ? [together] : []),
+      h("label", { className: "parallel wide" }, h("span", { textContent: "Sites at once" }), parallel, parallelNoteEl),
       h(
         "ul",
         { className: "confirm-list schedule-rules" },
-        h("li", { textContent: "Each section runs as a YOLO run you start would, of its sites not done yet, one profile after another. Your plan's rules apply: on OneProfile Run, each profile's run is charged as it starts." }),
+        h("li", { textContent: "Each section runs as a YOLO run you start would, of its sites not done yet, one profile after another, or with several profiles at the same time, all of theirs at once. Your plan's rules apply: on OneProfile Run, each profile's run is charged as it starts." }),
         h("li", { textContent: "Sites that failed are run once more, 15 minutes after. A bot check, or a site that needs you, stays as it is." }),
         h("li", { textContent: "OneProfile must be open at that time; it keeps the computer awake while it runs." }),
       ),
@@ -236,6 +267,7 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
         time: time.value,
         repeat: repeat.value as Schedule["repeat"],
         parallel: Number(parallel.value),
+        together: !!togetherBox?.checked && !together?.hidden,
       };
       void (async () => {
         try {

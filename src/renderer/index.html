@@ -131,6 +131,12 @@
               <span id="yolo-scope-everything-label">Everything</span>
             </label>
           </div>
+          <!-- With several saved profiles: those it runs at once, each with its sites and its share of Sites at once (renderProfilePicks). -->
+          <fieldset class="yolo-profiles" id="yolo-profiles" hidden>
+            <legend>Profiles</legend>
+            <div class="yolo-profile-list" id="yolo-profile-list"></div>
+            <p class="parallel-note" id="yolo-profiles-note"></p>
+          </fieldset>
           <p id="yolo-confirm-message"></p>
           <label class="include-done" id="yolo-include" hidden>
             <input type="checkbox" id="yolo-include-done" />
@@ -158,8 +164,11 @@
       <section class="card" id="needs-card" hidden>
         <div class="card-head">
           <h2 id="needs-title">Needs you</h2>
+          <button class="link" id="needs-mark-all" type="button">Mark all done</button>
           <button class="link" id="needs-all" type="button">Go through all</button>
         </div>
+        <!-- Mark all done's confirm, then its Undo (renderMark). -->
+        <div class="banner confirm" id="needs-mark" hidden></div>
         <div class="banner confirm" id="pass-confirm" hidden>
           <p id="pass-confirm-message"></p>
           <div class="banner-actions">
@@ -168,6 +177,12 @@
           </div>
         </div>
         <div id="needs-groups" class="needs-groups"></div>
+        <!-- The sites marked done from here, each to take back alone (renderMarked). -->
+        <details class="needs-marked" id="needs-marked" hidden>
+          <summary id="needs-marked-summary">Marked done by you</summary>
+          <ol class="needs-list" id="needs-marked-list"></ol>
+          <div id="needs-marked-more"></div>
+        </details>
       </section>
 
       <section class="card" id="yolo-card" hidden>
@@ -178,7 +193,11 @@
         </div>
         <!-- While the run goes on: how far it is, its pace and time left, and what each running site is doing (renderYoloProgress). -->
         <div class="yolo-progress" id="yolo-progress" hidden></div>
+        <!-- A run of several profiles at once: each one's part, how far it is, or how it ended (renderParts). -->
+        <ul class="yolo-parts" id="yolo-parts" aria-label="Profiles" hidden></ul>
         <p class="yolo-summary" id="yolo-summary"></p>
+        <!-- Mark all done's confirm, then its Undo, for a run's sites that need you (renderMark). -->
+        <div class="banner confirm" id="yolo-mark" hidden></div>
         <div class="banner yolo-wait" id="yolo-wait" hidden>
           <p><strong id="yolo-wait-time"></strong> <span id="yolo-wait-reason"></span></p>
           <div class="banner-actions">

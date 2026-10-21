@@ -1,5 +1,6 @@
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
-import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type GmailStatus, type Need, type OfferedAnswer, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, EVERYTHING, type YoloPlan, type YoloRun, type YoloScope, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type GmailStatus, type Need, type OfferedAnswer, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, EVERYTHING, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
+import { fitShares, splitShares } from "../shared/shares";
 import { atProfileLimit, NO_PROFILE_LIMIT, profileLimitNote } from "../shared/plan";
 import { initAccount } from "./account";
 import { type AdminView, initAdmin } from "./admin";
@@ -750,6 +751,8 @@ function siteState(site: SiteInfo): { state: RunState; className: string; label:
   }
   // Left out for this profile: so the row says, whatever its last run did.
   if (record.skipped !== undefined && !record.account) return { state: record.state, className: "skipped", label: "Skipped", title: `Skipped for this profile: ${record.skipped}`, at: record.at };
+  // Marked done by the user from Needs you: so it says, with what its last run left it needing.
+  if (record.markedDone) return { state: record.state, className: "submitted", label: "Marked done", title: `Marked done by you ${timeOf(record.markedDone)}. Its last run, ${timeOf(record.at)}: ${record.reason}`, at: record.at };
   const hasAccount = record.account === "existing" && record.state === "stopped";
   // A form filled this session may still be in the panel; one from before is just done.
   const filled = record.state === "ready-to-submit" && record.done && live !== "ready-to-submit";
@@ -758,7 +761,7 @@ function siteState(site: SiteInfo): { state: RunState; className: string; label:
   return {
     state: record.state,
     className: hasAccount || filled ? "submitted" : needed ? "parked" : record.state,
-    label: hasAccount ? "Has account" : filled ? "Done" : needed ? STATE_LABELS.parked
+    label: hasAccount ? "Account exists" : filled ? "Done" : needed ? STATE_LABELS.parked
       : record.account === "created" ? "Account made" : record.prequal ? PREQUAL_RESULTS[record.prequal.result] : STATE_LABELS[record.state],
     title: `Last run ${timeOf(record.at)}: ${record.reason}`,
     at: record.at,
@@ -1463,15 +1466,25 @@ let passPlan: (YoloPlan & { section: SiteSection; need: Need | null }) | null = 
 function renderNeeds(): void {
   const groups = needsGroups();
   const total = groups.reduce((n, [, list]) => n + list.length, 0);
+  const marked = sites.filter((s) => inSection(s, section) && records.get(s.id)?.markedDone);
   const card = $("needs-card");
-  card.hidden = !total && !passPlan;
+  card.hidden = !total && !passPlan && !marked.length && marking?.card !== "needs";
   if (card.hidden) return;
   const why = whyNotRun(isBusy());
   $("needs-title").textContent = `Needs you · ${total}`;
   const all = $("needs-all") as HTMLButtonElement;
+  // With none left but those marked done, nothing to go through or mark.
+  all.hidden = !total;
   all.disabled = !!why || !total;
   all.title = why || `Runs the ${total} again one at a time, each waiting for you where it needs you`;
   all.onclick = () => void confirmPass(null);
+  const markAll = $("needs-mark-all") as HTMLButtonElement;
+  markAll.hidden = !total;
+  markAll.disabled = !!why || !total;
+  markAll.title = why || `Marks the ${total} as done, so YOLO runs leave them out; each can be taken back later`;
+  markAll.onclick = () => askMark("needs", profileList.active, groups.flatMap(([, list]) => list.map((site) => site.id)));
+  renderMark("needs");
+  renderMarked(marked);
   $("needs-groups").replaceChildren(
     ...groups.flatMap(([need, list]) => {
       const head = h("h3", { className: "needs-group" }, h("span", { textContent: NEED_LABELS[need] }), h("span", { className: "tab-count", textContent: String(list.length) }));
@@ -1513,6 +1526,45 @@ function renderNeeds(): void {
   );
 }
 
+/** Whether Marked done by you shows all its sites, past its first few. */
+let markedOpen = false;
+
+/**
+ * The section's sites marked done by the user (SiteRecord.markedDone), folded under Needs you:
+ * each with when, what it needed, and Undo, which puts it under Needs you again.
+ */
+function renderMarked(marked: SiteInfo[]): void {
+  const details = $("needs-marked") as HTMLDetailsElement;
+  details.hidden = !marked.length;
+  $("needs-marked-summary").replaceChildren("Marked done by you", h("span", { className: "tab-count", textContent: String(marked.length) }));
+  if (!marked.length || !details.open) {
+    $("needs-marked-list").replaceChildren();
+    return void $("needs-marked-more").replaceChildren();
+  }
+  const open = markedOpen || marked.length <= NEEDS_SHOWN + 1;
+  const rows = (open ? marked : marked.slice(0, NEEDS_SHOWN)).map((site) => {
+    const record = records.get(site.id)!;
+    const undo = h("button", { className: "secondary", type: "button", textContent: "Undo", title: "Puts it under Needs you again, as its last run left it" });
+    undo.dataset.focus = `needs-undo:${site.id}`;
+    undo.addEventListener("click", () => {
+      void api.markDone(null, [site.id], false).then((changed) => {
+        if (changed.length) addLog(`${site.name} is under Needs you again.`);
+      }, (err) => addLog(cleanIpcError(err), true));
+    });
+    const reason = `Marked done ${timeOf(record.markedDone!)} · ${record.reason}`;
+    return h("li", { className: "needs-site" },
+      h("span", { className: "site-name", textContent: site.name, title: site.name }),
+      undo,
+      h("p", { className: "needs-reason", textContent: reason, title: reason }));
+  });
+  const more = marked.length > NEEDS_SHOWN + 1 ? [moreButton(open, marked.length, "needs-marked-more", () => {
+    markedOpen = !markedOpen;
+    renderNeeds();
+  })] : [];
+  $("needs-marked-list").replaceChildren(...rows);
+  $("needs-marked-more").replaceChildren(...more);
+}
+
 /** A group's Show all and Show fewer, under its first few rows. */
 function moreButton(open: boolean, total: number, focus: string, toggle: () => void): HTMLButtonElement {
   const button = h("button", { className: "link more", type: "button", textContent: open ? "Show fewer" : `Show all ${total}` });
@@ -1532,7 +1584,7 @@ async function confirmPass(need: Need | null): Promise<void> {
   const { count, test } = passPlan;
   const what = `${count} ${count === 1 ? KIND_NAMES[section].slice(0, -1) : KIND_NAMES[section]}`;
   const parts = [
-    need ? `Go through the ${what} under ${NEED_LABELS[need]}, one at a time?` : `Go through the ${what} that need you, one at a time?`,
+    need ? `Go through the ${what} under ${NEED_LABELS[need]}, one at a time?` : `Go through the ${what} that ${count === 1 ? "needs" : "need"} you, one at a time?`,
     "Each runs again and waits for you where it needs you: do what it asks in the panel and click Continue, or Skip to set it aside again.",
     sectionKind(section) === "signup"
       ? test ? "Each stops on its create button once it is past that." : "Each creates a real account once it is past that."
@@ -1567,6 +1619,90 @@ async function startPass(): Promise<void> {
   }
 }
 
+// Mark all done: the sites under Needs you a profile doesn't want to deal with, recorded done by the user
+
+/**
+ * Mark all done's confirm, then its Undo, in the card it was asked from (Needs you, or a run's
+ * summary): its profile and sites, and once marked, those it marked.
+ */
+let marking: { card: "needs" | "yolo"; profile: string; ids: string[]; marked: string[] | null } | null = null;
+/** Hides the Undo after a while. */
+let markTimer: ReturnType<typeof setTimeout> | undefined;
+/** How long the Undo stays: a minute, to look over what was marked first. */
+const UNDO_MS = 60_000;
+
+/** Asks, in `card`, to mark the sites `ids` that need `profile` as done. */
+function askMark(card: "needs" | "yolo", profile: string, ids: string[]): void {
+  clearTimeout(markTimer);
+  marking = { card, profile, ids, marked: null };
+  renderSites();
+  $(`${card}-mark`).scrollIntoView({ block: "nearest" });
+}
+
+function closeMark(): void {
+  clearTimeout(markTimer);
+  marking = null;
+  renderSites();
+}
+
+/** Marks them, or with `done` false takes the marked ones back; the Undo shows a while after marking. */
+async function applyMark(done: boolean): Promise<void> {
+  if (!marking) return;
+  const { card, profile, ids, marked } = marking;
+  try {
+    const changed = await api.markDone(profile === profileList.active ? null : profile, done ? ids : marked ?? [], done);
+    if (!done) {
+      addLog(`${changed.length} ${changed.length === 1 ? "site is" : "sites are"} under Needs you again.`);
+      if (profile !== profileList.active) void refreshOthers();
+      return closeMark();
+    }
+    addLog(`${changed.length} ${changed.length === 1 ? "site" : "sites"}${profile === profileList.active ? "" : ` of ${profileName(profile)}`} marked done by you.`);
+    marking = { card, profile, ids, marked: changed };
+    clearTimeout(markTimer);
+    markTimer = setTimeout(closeMark, UNDO_MS);
+    // Another profile's marks on the rows, and what its part of a run still has to mark, follow.
+    if (profile !== profileList.active) void refreshOthers();
+    renderSites();
+  } catch (err) {
+    addLog(cleanIpcError(err), true);
+    closeMark();
+  }
+}
+
+/** Another profile's outcomes changed here (Mark all done for it): its marks on the rows and its part of the run of several read again. */
+async function refreshOthers(): Promise<void> {
+  pastGroups.clear();
+  await Promise.all([loadProgress(), api.yoloGroup().then((next) => (group = next))]).catch(() => undefined);
+  renderSites();
+}
+
+/** Mark all done's confirm, or its Undo, in `card`, where it was asked from. */
+function renderMark(card: "needs" | "yolo"): void {
+  const banner = $(`${card}-mark`);
+  banner.hidden = marking?.card !== card;
+  if (!marking || banner.hidden) return void banner.replaceChildren();
+  const { profile, ids, marked } = marking;
+  const other = profile === profileList.active ? null : profileName(profile);
+  if (marked) {
+    const n = marked.length;
+    const undo = h("button", { className: "secondary", type: "button", textContent: "Undo", title: `Puts ${n === 1 ? "it" : "them"} under Needs you again` });
+    undo.dataset.focus = `${card}-mark-undo`;
+    undo.addEventListener("click", () => void applyMark(false));
+    banner.replaceChildren(h("p", { textContent: `${other ? `${other}'s ` : ""}${n} ${n === 1 ? "site" : "sites"} marked done by you. YOLO runs leave ${n === 1 ? "it" : "them"} out.` }), h("div", { className: "banner-actions" }, undo));
+    return;
+  }
+  const n = ids.length;
+  const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
+  cancel.addEventListener("click", closeMark);
+  const go = h("button", { className: "primary", type: "button", textContent: `Mark ${n} done` });
+  go.dataset.focus = `${card}-mark-go`;
+  go.addEventListener("click", () => void applyMark(true));
+  banner.replaceChildren(
+    h("p", { textContent: `Mark ${other ? `${other}'s ${n}` : `the ${n}`} ${n === 1 ? "site" : "sites"} under Needs you as done? YOLO runs leave ${n === 1 ? "it" : "them"} out from now on, and what each needed is kept: Undo takes ${n === 1 ? "it" : "them"} back now, or one at a time later from Marked done by you, under Needs you${other ? ` with ${other} in use` : ""}.` }),
+    h("div", { className: "banner-actions" }, cancel, go),
+  );
+}
+
 // YOLO runs: every site in a section, one after another
 
 const KIND_NAMES: Record<SiteSection, string> = { prequal: "prequalifications", signup: "sign-ups", simple: "simple sign-ups", quote: "quotes" };
@@ -1599,11 +1735,19 @@ let pass: YoloRun | null = null;
 /**
  * What the confirmation shows, until it's started or cancelled: a new YOLO run's plan, of the
  * section shown or of every section, as its pick has it (`picks`), or with `resume` the sites a
- * run didn't get to.
+ * run didn't get to. Its lead profile's: the first of those it runs (`ticked`).
  */
 let plan: (YoloPlan & { resume: boolean }) | null = null;
 /** A new YOLO run's two plans, the section's and Everything's, which the confirmation picks between; null for a Continue. */
 let picks: { section: YoloPlan; everything: YoloPlan } | null = null;
+/** A new run's plans of each saved profile, by id, the lead's too (docs/multi-profile-runs.md). */
+let newPlans = new Map<string, { section: YoloPlan; everything: YoloPlan }>();
+/** A Continue's: each saved profile's last run of its section with sites it didn't get to. */
+let leftPlans = new Map<string, ResumePlan>();
+/** The profiles the confirmation runs, in the profile menu's order: the one in use to start with. */
+let ticked: string[] = [];
+/** Each of them's Sites at once, where several run at once: the computer's most split evenly to start with. */
+const shares = new Map<string, number>();
 
 /** The most sites a YOLO run takes at once on this computer (yoloQueue.ts parallelLimit), as the main process says. */
 let maxParallel = 1;
@@ -1616,22 +1760,33 @@ function renderParallelChoices(): void {
 }
 
 function goingYolo(): YoloRun | undefined {
-  return [...Object.values(yoloRuns), ...(pass ? [pass] : [])].find((run) => !run.endedAt && !run.interrupted);
+  return [...Object.values(yoloRuns), ...(pass ? [pass] : []), ...(group?.parts.map((part) => part.run) ?? [])].find((run) => !run.endedAt && !run.interrupted);
+}
+
+/** Profile `id`'s name, as the profile menu has it. */
+function profileName(id: string): string {
+  return profileList.profiles.find((p) => p.id === id)?.name ?? "A profile";
 }
 
 async function confirmYolo(): Promise<void> {
+  const active = profileList.active;
   try {
     const [ofSection, everything] = await Promise.all([api.planYolo(section), api.planYolo(EVERYTHING)]);
-    picks = { section: ofSection, everything };
-    plan = { ...ofSection, resume: false };
+    newPlans = new Map([[active, { section: ofSection, everything }]]);
+    // The other saved profiles', each read in its own profile: one that can't be is left out.
+    const others = profileList.saved.filter((id) => id !== active);
+    const theirs = await Promise.all(others.map((id) => Promise.all([api.planYolo(section, id), api.planYolo(EVERYTHING, id)]).then(([s, e]) => [id, { section: s, everything: e }] as const, () => null)));
+    for (const entry of theirs) if (entry) newPlans.set(entry[0], entry[1]);
   } catch (err) {
     addLog(cleanIpcError(err), true);
     return;
   }
+  leftPlans = new Map();
   ($("yolo-include-done") as HTMLInputElement).checked = false;
-  // The section shown, one at a time, unless picked otherwise, each time.
+  // The section shown, one at a time, for the profile in use, unless picked otherwise, each time.
   ($("yolo-scope-section") as HTMLInputElement).checked = true;
   ($("yolo-parallel") as HTMLSelectElement).value = "1";
+  tick([active]);
   closePass();
   renderConfirm();
 }
@@ -1644,25 +1799,110 @@ function pickScope(): void {
   renderConfirm();
 }
 
-function confirmResume(run: YoloRun): void {
+/**
+ * The profiles the confirmation runs (`ids`, put in the profile menu's order), its lead plan the
+ * first's, and where there are several, the computer's Sites at once split evenly between them.
+ */
+function tick(ids: readonly string[]): void {
+  ticked = profileList.profiles.map((p) => p.id).filter((id) => ids.includes(id));
+  const lead = ticked[0];
+  if (lead === undefined) return;
+  shares.clear();
+  if (ticked.length > 1) splitShares(maxParallel, ticked.length).forEach((n, i) => shares.set(ticked[i]!, n));
+  if (plan?.resume) return;
+  picks = newPlans.get(lead) ?? null;
+  if (!picks) return;
+  const everything = ($("yolo-scope-everything") as HTMLInputElement).checked;
+  plan = { ...(everything ? picks.everything : picks.section), resume: false };
+}
+
+async function confirmResume(run: YoloRun): Promise<void> {
   closePass();
   picks = null;
+  newPlans = new Map();
   const left = yoloLeft(run);
+  const active = profileList.active;
+  // The other profiles of the same start, whose runs it continues with this one's.
+  const others = run.group ? await api.resumePlans(run.kind).catch(() => []) : [];
+  leftPlans = new Map([[active, { profile: active, name: profileName(active), left: left.length, test: run.test, parallel: run.parallel ?? 1 }], ...others.filter((p) => p.profile !== active && p.test === run.test).map((p) => [p.profile, p] as const)]);
   plan = { kind: run.kind, count: left.length, done: 0, test: run.test, resume: true, ...(run.kind === EVERYTHING ? { sections: sectionsOf(left) } : {}) };
-  // A run started with more than this computer takes (on a bigger one) goes on with as many as it does.
+  tick([active, ...others.filter((p) => p.profile !== active && p.test === run.test && p.group === run.group).map((p) => p.profile)]);
+  // Each with its Sites at once as it ran, as many as this computer takes (a run started on a bigger one goes on with fewer).
+  if (ticked.length > 1) fitShares(ticked.map((id) => leftPlans.get(id)!.parallel), maxParallel).forEach((n, i) => shares.set(ticked[i]!, n));
   ($("yolo-parallel") as HTMLSelectElement).value = String(Math.min(run.parallel ?? 1, maxParallel));
   renderConfirm();
 }
 
-/** How many sites at once the confirmation has picked. */
+/** How many sites at once the confirmation has picked, of one profile alone. */
 function pickedParallel(): number {
   return Number(($("yolo-parallel") as HTMLSelectElement).value) || 1;
 }
 
-/** The sites the confirmed run would take: the plan's, and its done ones if they're included. */
-function plannedCount(): number {
+/** The sites the confirmed run would take of profile `id`: its plan's, and its done ones if they're included; a Continue's, those left. */
+function countFor(id: string): number {
   if (!plan) return 0;
-  return plan.count + (($("yolo-include-done") as HTMLInputElement).checked ? plan.done : 0);
+  if (plan.resume) return leftPlans.get(id)?.left ?? 0;
+  const of = newPlans.get(id);
+  if (!of) return 0;
+  const picked = ($("yolo-scope-everything") as HTMLInputElement).checked ? of.everything : of.section;
+  return picked.count + (($("yolo-include-done") as HTMLInputElement).checked ? picked.done : 0);
+}
+
+/** The sites the confirmed run would take: each of its profiles'. */
+function plannedCount(): number {
+  return ticked.reduce((n, id) => n + countFor(id), 0);
+}
+
+/** Each of its profiles' part, as the run is started or continued: its sites and how many at once. */
+function pickedShares(): YoloShare[] {
+  return ticked.filter((id) => countFor(id)).map((id) => {
+    const count = countFor(id);
+    return { profile: id, count, parallel: Math.max(1, Math.min(ticked.length > 1 ? shares.get(id) ?? 1 : pickedParallel(), count)) };
+  });
+}
+
+/**
+ * The confirmation's Profiles, with several saved: each a line, ticked to run it, its sites
+ * counted, and where several are ticked, its share of the computer's Sites at once, which the
+ * others' choices leave room for.
+ */
+function renderProfilePicks(): void {
+  const listed = profileList.profiles.map((p) => p.id).filter((id) => (plan?.resume ? leftPlans : newPlans).has(id));
+  const fieldset = $("yolo-profiles");
+  fieldset.hidden = listed.length < 2;
+  if (fieldset.hidden) return;
+  const several = ticked.length > 1;
+  const taken = (except: string) => ticked.filter((id) => id !== except).reduce((n, id) => n + (shares.get(id) ?? 1), 0);
+  $("yolo-profile-list").replaceChildren(...listed.map((id) => {
+    const count = countFor(id);
+    const on = ticked.includes(id);
+    const box = h("input", { type: "checkbox", checked: on, disabled: (!count && !on) || (on && ticked.length === 1) });
+    box.dataset.focus = `yolo-profile:${id}`;
+    box.addEventListener("change", () => {
+      tick(box.checked ? [...ticked, id] : ticked.filter((t) => t !== id));
+      renderConfirm();
+    });
+    const name = profileName(id);
+    const row = h("div", { className: "yolo-profile" },
+      h("label", { className: "include-done", title: on && ticked.length === 1 ? "The run takes at least one profile" : count ? `Runs ${name}'s ${count} ${count === 1 ? "site" : "sites"}` : `${name} has no sites to run here` },
+        box, h("span", { className: "profile-pick-name", textContent: `${name}${id === profileList.active ? " (in use)" : ""}` }), h("span", { className: "tab-count", textContent: String(count) })));
+    if (several && on) {
+      const most = Math.max(1, maxParallel - taken(id));
+      const select = h("select", { className: "theme", title: `How many of ${name}'s sites run at the same time` },
+        ...Array.from({ length: most }, (_, i) => h("option", { value: String(i + 1), textContent: String(i + 1) })));
+      select.value = String(Math.min(shares.get(id) ?? 1, most));
+      select.dataset.focus = `yolo-share:${id}`;
+      select.addEventListener("change", () => {
+        shares.set(id, Number(select.value));
+        renderConfirm();
+      });
+      row.append(h("label", { className: "yolo-share" }, h("span", { textContent: "At once" }), select));
+    }
+    return row;
+  }));
+  const used = ticked.reduce((n, id) => n + (shares.get(id) ?? 1), 0);
+  $("yolo-profiles-note").hidden = !several;
+  $("yolo-profiles-note").textContent = `${used} of ${maxParallel} at once on this computer, from its memory and processor, shared by the profiles`;
 }
 
 /** "a, b and c". */
@@ -1686,9 +1926,18 @@ function whatEach(kind: SiteInfo["kind"], test: boolean, noun = ""): string {
 
 function renderConfirm(): void {
   if (!plan) return;
-  const { kind: planned, done, test, resume } = plan;
+  const { kind: planned, test, resume } = plan;
   const count = plannedCount();
-  const total = plan.count + done;
+  const several = ticked.length > 1;
+  const active = profileList.active;
+  const lead = ticked[0] ?? active;
+  // Each profile's plan of the section shown or of every section, a new run's: what it runs, and those done it leaves out.
+  const planOf = (id: string) => {
+    const of = newPlans.get(id);
+    return resume || !of ? null : ($("yolo-scope-everything") as HTMLInputElement).checked ? of.everything : of.section;
+  };
+  const done = ticked.reduce((n, id) => n + (planOf(id)?.done ?? 0), 0);
+  const total = ticked.reduce((n, id) => n + (resume ? countFor(id) : (planOf(id)?.count ?? 0) + (planOf(id)?.done ?? 0)), 0);
   const parallel = Math.min(pickedParallel(), Math.max(count, 1));
   const order = parallel > 1 ? `up to ${parallel} at a time` : "one after another";
   const everything = planned === EVERYTHING;
@@ -1696,17 +1945,24 @@ function renderConfirm(): void {
   const sites = (n: number) => (everything ? `${n} site${n === 1 ? "" : "s"}` : names(n, planned));
   const doneWhat = everything || sectionKind(planned) === "signup" ? "done or already have an account" : "already done";
   const where = everything ? " in every section" : "";
+  // A run of one profile that isn't the one in use names it; several are each named with their sites.
+  const whose = !several && lead !== active ? ` for ${profileName(lead)}` : "";
+  const included = ($("yolo-include-done") as HTMLInputElement).checked;
+  const leftOut = included ? 0 : done;
   const parts = [
-    resume ? `Continue this YOLO run with the ${sites(count)} it didn't get to?`
-    : !count ? `All ${sites(total)}${where} are ${doneWhat}. Include them to run them again.`
-    : count < total ? `Run ${count} of the ${sites(total)}${where} ${order}? ${done === 1 ? `1 that is ${doneWhat.replace("have", "has")} is` : `${done} that are ${doneWhat} are`} left out.`
-    : `Run all ${sites(count)}${where} ${order}?`,
+    several
+      ? resume ? `Continue ${listed(ticked.map((id) => `${profileName(id)}'s`))} YOLO runs at the same time, with the ${listed(ticked.map((id) => String(countFor(id))))} sites they didn't get to?`
+      : !count ? `Every site${where} is ${everything || sectionKind(planned) === "signup" ? "done or has an account" : "done"} for these profiles. Include them to run them again.`
+      : `Run ${listed(ticked.map((id, i) => `${i === 0 ? sites(countFor(id)) : countFor(id)} for ${profileName(id)}`))}${where}, at the same time?${leftOut ? ` ${leftOut === 1 ? `1 that is ${doneWhat.replace("have", "has")} is` : `${leftOut} that are ${doneWhat} are`} left out.` : ""}`
+    : resume ? `Continue this YOLO run${whose} with the ${sites(count)} it didn't get to?`
+    : !count ? `All ${sites(total)}${where}${whose} are ${doneWhat}. Include them to run them again.`
+    : count < total ? `Run ${count} of the ${sites(total)}${where}${whose} ${order}? ${done === 1 ? `1 that is ${doneWhat.replace("have", "has")} is` : `${done} that are ${doneWhat} are`} left out.`
+    : `Run all ${sites(count)}${where}${whose} ${order}?`,
   ];
   // An Everything run: its sections in the order it runs them, and what it does to each kind of site.
-  const included = count > plan.count;
   const sections = (plan.sections ?? []).map((s) => ({ ...s, n: s.count + (included ? s.done : 0) })).filter((s) => s.n);
   const other = sections.some((s) => s.section === "simple");
-  if (sections.length > 1) {
+  if (sections.length > 1 && !several) {
     parts.push(`In this order: ${listed(sections.map(({ section, n }) => (section === "signup" && other ? `${n} other ${n === 1 ? "sign-up" : "sign-ups"}` : names(n, section))))}.`);
   }
   if (plan.trialOnly) parts.push("Your free trial covers sign-ups and simple sign-ups, so it runs only those. Prequalifications and quotes need a plan.");
@@ -1718,11 +1974,15 @@ function renderConfirm(): void {
       const rest = sections.filter((s) => sectionKind(s.section) !== "signup");
       if (rest.length) parts.push(whatEach(sectionKind(rest[0]!.section), test, listed(rest.map((s) => KIND_NAMES[s.section].slice(0, -1)))));
     }
-    if (kinds.includes("signup") && !profile?.hasAccountPassword) parts.push("You have no account password saved, so most will need you.");
+    if (kinds.includes("signup") && ticked.includes(active) && !profile?.hasAccountPassword) parts.push("You have no account password saved, so most will need you.");
     parts.push("A site that needs you is set aside under Needs you, with why, and the next one starts.");
-    if (parallel > 1) parts.push("The first shows in the panel; the others run beside it, unseen, and never the same site twice at once.");
+    if (several) {
+      parts.push("Each profile's run is its own, with its own email's codes and, on OneProfile Run, its own charge; never the same site twice at once.");
+      parts.push(ticked.includes(active) ? `${profileName(active)}'s first site shows in the panel, the others unseen beside it.` : "They run unseen, beside the panel.");
+    } else if (lead !== active) parts.push("Its sites run beside the panel, unseen, in its own browser storage.");
+    else if (parallel > 1) parts.push("The first shows in the panel; the others run beside it, unseen, and never the same site twice at once.");
     // Sites whose platform won't send your address another code yet go last, once it does.
-    const waiting = resume ? [] : plan.waiting ?? [];
+    const waiting = resume || several ? [] : plan.waiting ?? [];
     const allWait = waiting.reduce((n, w) => n + w.count, 0) === count;
     for (const { platform, count: n, until } of waiting) {
       parts.push(`${n === 1 ? `1 ${platform} site waits` : `${n} ${platform} sites wait`} for ${platform} to send your address codes again (about ${timeOf(until)})${allWait ? "." : ", and the others run first."}`);
@@ -1742,10 +2002,11 @@ function renderConfirm(): void {
   message.replaceChildren(parts.join(" "));
   if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is submitted or created." }));
   $("yolo-include").hidden = resume || !done;
-  $("yolo-parallel-row").hidden = count < 2;
+  $("yolo-parallel-row").hidden = count < 2 || several;
   $("yolo-include-label").textContent = `Include the ${done} ${planned === "signup" || everything ? "done or with an account" : "already done"}`;
+  renderProfilePicks();
   const go = $("yolo-go") as HTMLButtonElement;
-  go.textContent = resume ? `Continue ${count}` : count === total ? `Run all ${count}` : `Run ${count}`;
+  go.textContent = resume ? `Continue ${count}` : count === total && !several ? `Run all ${count}` : `Run ${count}`;
   go.disabled = !count;
   const confirm = $("yolo-confirm");
   confirm.hidden = false;
@@ -1755,6 +2016,10 @@ function renderConfirm(): void {
 function closeConfirm(): void {
   plan = null;
   picks = null;
+  newPlans = new Map();
+  leftPlans = new Map();
+  ticked = [];
+  shares.clear();
   $("yolo-confirm").hidden = true;
 }
 
@@ -1762,22 +2027,58 @@ async function startYolo(): Promise<void> {
   if (!plan) return;
   const { kind: planned, resume } = plan;
   const count = plannedCount();
-  const includeDone = count > plan.count;
+  const includeDone = ($("yolo-include-done") as HTMLInputElement).checked && !resume;
+  const parts = pickedShares();
+  const alone = parts.length === 1 && parts[0]!.profile === profileList.active;
   closeConfirm();
   try {
-    const parallel = Math.min(pickedParallel(), count);
-    if (resume) await api.resumeYolo(planned, count, parallel);
-    else await api.startYolo(planned, count, includeDone, parallel);
+    if (resume) await api.resumeYolo(planned, parts);
+    // The profile in use alone, as ever; another, or several at once, by their parts.
+    else if (alone) await api.startYolo(planned, count, includeDone, parts[0]!.parallel);
+    else await api.startYolo(planned, parts[0]?.count ?? 0, includeDone, parts[0]?.parallel ?? 1, parts);
   } catch (err) {
     addLog(cleanIpcError(err), true);
   }
 }
 
 /** A YOLO run's Stop after button's words and title: for its site, or the sites it runs at once. */
-function stopWords(run: YoloRun | undefined): [string, string] {
-  const several = (run?.parallel ?? 1) > 1;
+function stopWords(run: YoloRun | undefined, profiles = 1): [string, string] {
+  const several = (run?.parallel ?? 1) > 1 || profiles > 1;
   if (run?.stopping) return [`Stopping after ${several ? "these sites" : "this site"}`, `The YOLO run ends once ${several ? "these sites' runs do" : "this site's run does"}`];
   return [`Stop after ${several ? "these sites" : "this site"}`, `Lets ${several ? "the sites running" : "this site's run"} finish, then ends the YOLO run`];
+}
+
+/** The YOLO run of several profiles at once going on, or the last this session, as main last sent it. */
+let group: YoloGroupView | null = null;
+/** What the other profiles' sites running now are doing, by site (the same site never runs at once in two): their rows here aren't theirs. */
+const elsewhere = new Map<string, { state: RunState; message: string }>();
+
+/** A run going on: not ended, nor cut short by the app closing. */
+function isGoing(run: YoloRun): boolean {
+  return !run.endedAt && !run.interrupted;
+}
+
+/** Runs of several profiles that `group` isn't, by their start (YoloRun.group): each read from main once the card shows one of their parts. */
+const pastGroups = new Map<string, YoloGroupView | null>();
+
+/**
+ * The YOLO run of several profiles the card shows: the one going on, or the one `own` (the profile
+ * in use's run shown) is a part of; null otherwise. One before the latest is asked of main, and
+ * shown once it has answered.
+ */
+function shownGroup(own: YoloRun | undefined): YoloGroupView | null {
+  if (group && group.parts.length > 1 && group.parts.some((part) => isGoing(part.run))) return group;
+  if (!own?.group) return null;
+  if (group?.parts.some((part) => part.run.group === own.group)) return group;
+  const past = pastGroups.get(own.group);
+  if (past === undefined && own.endedAt) {
+    pastGroups.set(own.group, null);
+    void api.yoloGroup(own.kind).then((found) => {
+      pastGroups.set(own.group!, found?.parts.some((part) => part.run.group === own.group) ? found : null);
+      renderSites();
+    }, () => undefined);
+  }
+  return past ?? null;
 }
 
 /** The profile's latest YOLO runs, from main, in place of any shown. */
@@ -1825,7 +2126,8 @@ function clockOf(ms: number): string {
 
 /** The wait before a YOLO run's next site, counting down; one for a platform's codes ends only with Stop. */
 function renderWait(): void {
-  const waiting = goingYolo()?.waiting;
+  // A run of several profiles: the first of its parts waiting, as Go on now ends each one's wait.
+  const waiting = [...Object.values(yoloRuns), ...(pass ? [pass] : []), ...(group?.parts.map((part) => part.run) ?? [])].find((run) => isGoing(run) && run.waiting)?.waiting;
   $("yolo-wait").hidden = !waiting;
   if (!waiting) return;
   const left = Date.parse(waiting.until) - Date.now();
@@ -1845,25 +2147,28 @@ function deferredOf(entry: YoloSite): YoloSite["deferred"] {
  * the time left at it (yoloProgress.ts), how many need the user or failed, and what each running
  * site is doing, by its latest status. Worked out from the run, so it is the same in every tab.
  */
-function renderYoloProgress(run: YoloRun | null): void {
+function renderYoloProgress(run: YoloRun | null, owners?: ReadonlyMap<YoloSite, string>): void {
   const el = $("yolo-progress");
   el.hidden = !run?.sites.length;
   if (!run || el.hidden) return;
   const p = yoloProgress(run, Date.now());
   const pace = p.perMinute ? rateText(p.perMinute) : p.ended ? "Working out the pace…" : "Starting…";
   const left = p.leftMs !== null ? leftText(p.leftMs) : "";
-  // An Everything run says which of its sections it is in.
-  const where = p.section ? `${KIND_TITLES[p.section.section]}, section ${p.section.at} of ${p.section.of}` : "";
+  // An Everything run says which of its sections it is in; several profiles' parts, each in its own, don't.
+  const where = p.section && !owners ? `${KIND_TITLES[p.section.section]}, section ${p.section.at} of ${p.section.of}` : "";
   const counts = [
     ...(p.needs ? [h("span", { className: "yp-needs", textContent: `${p.needs} ${p.needs === 1 ? "needs" : "need"} you` })] : []),
     ...(p.failed ? [h("span", { className: "yp-failed", textContent: `${p.failed} failed` })] : []),
   ];
   const now = p.running.map((entry) => {
-    const live = states.get(entry.id);
-    const said = messages.get(entry.id);
+    // Another profile's site, in a run of several: what its own statuses say.
+    const theirs = owners && owners.get(entry) !== profileList.active ? elsewhere.get(entry.id) : undefined;
+    const live = owners && owners.get(entry) !== profileList.active ? theirs?.state : states.get(entry.id);
+    const said = owners && owners.get(entry) !== profileList.active ? theirs?.message : messages.get(entry.id);
     const step = live === "needs-user" ? `Needs you: ${said ?? ""}` : said ?? "Starting";
+    const name = owners ? `${profileName(owners.get(entry)!)} · ${entry.name}` : entry.name;
     return h("li", { className: "yp-site" },
-      h("span", { className: "site-name", textContent: entry.name, title: entry.name }),
+      h("span", { className: "site-name", textContent: name, title: name }),
       h("span", { className: live === "needs-user" ? "yp-step asks" : "yp-step", textContent: step, title: step }));
   });
   const signature = JSON.stringify([p.ended, p.total, where, pace, left, p.needs, p.failed, now.map((li) => li.textContent)]);
@@ -1887,29 +2192,14 @@ function renderYoloProgress(run: YoloRun | null): void {
 function shownYolo(): YoloRun | undefined {
   const [own, everything] = [yoloRuns[section], yoloRuns[EVERYTHING]];
   const latest = own && everything ? (everything.startedAt > own.startedAt ? everything : own) : own ?? everything;
-  return goingYolo() ?? latest ?? (pass?.kind === section ? pass : undefined);
+  const going = [...Object.values(yoloRuns), ...(pass ? [pass] : [])].find(isGoing);
+  return going ?? latest ?? (pass?.kind === section ? pass : undefined);
 }
 
-function renderYolo(): void {
-  const run = shownYolo();
-  $("yolo-card").hidden = !run;
-  if (!run) return renderYoloProgress(null);
-  const going = !run.endedAt && !run.interrupted;
+/** A YOLO run's summary: when it started or ended, and how it left its sites (while it goes on, what the progress over it doesn't count). */
+function summaryOf(run: YoloRun): string {
+  const going = isGoing(run);
   const count = (state: YoloState) => run.sites.filter((s) => s.state === state).length;
-  $("yolo-title").textContent = `${run.attended ? "Needs you pass" : "YOLO"} · ${scopeTitle(run.kind)}${run.test ? " · test" : ""}`;
-  renderWait();
-  const stop = $("yolo-stop") as HTMLButtonElement;
-  stop.hidden = !going;
-  stop.disabled = run.stopping;
-  [stop.textContent, stop.title] = stopWords(run);
-  const why = whyNotRun(isBusy());
-  const left = yoloLeft(run).length;
-  const resume = $("yolo-resume") as HTMLButtonElement;
-  // A pass's sites are still under Needs you, to go through again.
-  resume.hidden = going || !left || !!run.attended;
-  resume.disabled = !!why;
-  resume.title = why || `Runs the ${left} sites this YOLO run didn't get to`;
-  resume.textContent = `Continue the ${left} left`;
   const began = run.retriedAt ? `Failed sites retried ${timeOf(run.retriedAt)}` : run.resumedAt ? `Continued ${timeOf(run.resumedAt)}` : `Started ${timeOf(run.startedAt)}`;
   const ended = going ? began
     : run.interrupted ? `${began}; the app closed before it ended`
@@ -1917,39 +2207,149 @@ function renderYolo(): void {
   // Queued sites waiting for their platform's codes are counted as such, not as queued.
   const deferred = run.sites.filter((s) => deferredOf(s)).length;
   const counted = (state: YoloState) => count(state) - (state === "queued" ? deferred : 0);
-  renderYoloProgress(going ? run : null);
   // While it goes on, the progress over it counts the running, done, needing and failed sites, and those left.
   const inProgress: readonly YoloState[] = going ? ["running", "done", "needs-user", "failed", "queued"] : [];
   const tally = (["running", "done", "needs-user", "failed", "skipped", "stopped", "queued"] as const)
     .filter((state) => counted(state) && !inProgress.includes(state))
     .map((state) => `${counted(state)} ${state === "needs-user" && counted(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
+  // Counted with the done ones too: the site has the account.
+  const existed = run.sites.filter((s) => s.state === "done" && s.account === "existing").length;
+  if (existed && !going) tally.push(`${existed} ${existed === 1 ? "account already existed" : "accounts already existed"}`);
   if (deferred) tally.push(`${deferred} waiting for codes`);
   if (run.skipped) tally.push(`${run.skipped} skipped as done`);
   // Stopped by itself (the free trial's sign-ups used): why, after the tally.
   const summary = joinTally([ended, ...tally]);
-  $("yolo-summary").textContent = !going && run.stoppedFor ? `${summary}. ${run.stoppedFor}` : summary;
+  return !going && run.stoppedFor ? `${summary}. ${run.stoppedFor}` : summary;
+}
 
+/** The sites `run` left under Needs you that still need the profile in use, by its ledger: Mark them done's. */
+function stillNeeding(run: YoloRun): string[] {
+  return run.sites.filter((s) => s.state === "needs-user" && needsYou(records.get(s.id))).map((s) => s.id);
+}
+
+/** A run's Mark them done, after its summary: asks to mark `ids` of `profile` done (renderMark), from the YOLO card. */
+function markLink(profile: string, ids: string[], why: string): HTMLButtonElement {
+  const n = ids.length;
+  const link = h("button", { className: "link", type: "button", textContent: n === 1 ? "Mark it done" : "Mark them done", disabled: !!why, title: why || `Marks the ${n} ${n === 1 ? "site" : "sites"} it left under Needs you as done, so YOLO runs leave ${n === 1 ? "it" : "them"} out` });
+  link.dataset.focus = `yolo-mark:${profile}`;
+  link.addEventListener("click", () => askMark("yolo", profile, ids));
+  return link;
+}
+
+function renderYolo(): void {
+  const own = shownYolo();
+  const together = shownGroup(own);
+  $("yolo-card").hidden = !own && !together;
+  if (!own && !together) {
+    renderYoloProgress(null);
+    renderParts(null);
+    return renderMark("yolo");
+  }
+  // A run of several profiles: its title, Stop, wait and progress are all of theirs; its summary
+  // and site list the profile in use's part, where it is one.
+  const runs = together ? together.parts.map((part) => part.run) : [own!];
+  const going = runs.some(isGoing);
+  const mine = together ? together.parts.find((part) => part.profile === profileList.active)?.run : own;
+  const lead = mine ?? runs[0]!;
+  // Its profiles are its rows (renderParts): the title stays one line beside Stop.
+  $("yolo-title").textContent = `${lead.attended ? "Needs you pass" : "YOLO"} · ${scopeTitle(lead.kind)}${lead.test ? " · test" : ""}`;
+  renderWait();
+  const stop = $("yolo-stop") as HTMLButtonElement;
+  stop.hidden = !going;
+  stop.disabled = runs.every((run) => run.stopping || !isGoing(run));
+  [stop.textContent, stop.title] = stopWords(runs.find((run) => isGoing(run)) ?? lead, runs.length);
+  const why = whyNotRun(isBusy());
+  const left = runs.reduce((n, run) => n + yoloLeft(run).length, 0);
+  const resume = $("yolo-resume") as HTMLButtonElement;
+  // A pass's sites are still under Needs you, to go through again.
+  resume.hidden = going || !left || !!lead.attended || !mine;
+  resume.disabled = !!why;
+  resume.title = why || `Runs the ${left} sites this YOLO run didn't get to`;
+  resume.textContent = `Continue the ${left} left`;
+  renderLiveProgress();
+  renderParts(together, why);
+  // The profile in use's part, named where there are several; Mark them done once it has ended.
+  const summary = $("yolo-summary");
+  summary.hidden = !mine || (!!together && !going);
+  const needing = mine && !isGoing(mine) && !mine.attended ? stillNeeding(mine) : [];
+  summary.replaceChildren(...(mine ? [`${together ? `${profileName(profileList.active)}: ` : ""}${summaryOf(mine)}`] : []), ...(needing.length && !together ? [" · ", markLink(profileList.active, needing, why)] : []));
+  renderMark("yolo");
+
+  const run = mine;
   const row = (entry: YoloSite) => {
     const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry), entry.retried && "retried"].filter(Boolean).join(" · ");
     // A pass's site waiting on the user right now.
     const waiting = entry.state === "running" && states.get(entry.id) === "needs-user";
     const deferred = deferredOf(entry);
-    const label = waiting ? "Needs you" : entry.state === "needs-user" ? NEED_LABELS[entry.need ?? needOf(entry.reason)] : deferred ? "Waiting" : YOLO_LABELS[entry.state];
+    // One it left under Needs you that the user has marked done since.
+    const marked = entry.state === "needs-user" && !!records.get(entry.id)?.markedDone;
+    const label = waiting ? "Needs you" : marked ? "Marked done" : entry.state === "needs-user" ? NEED_LABELS[entry.need ?? needOf(entry.reason)] : deferred ? "Waiting"
+      : entry.state === "done" && entry.account === "existing" ? "Account exists" : YOLO_LABELS[entry.state];
     const children: Array<Node | string> = [
       h("span", { className: "site-name", textContent: entry.name, title: entry.name }),
-      h("span", { className: `pill yolo-${waiting ? "needs-user" : entry.state}`, textContent: label }),
+      h("span", { className: `pill yolo-${waiting ? "needs-user" : marked ? "done" : entry.state}`, textContent: label }),
     ];
     const reason = deferred?.reason ?? entry.reason;
     if (reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), ...(time && reason ? [" · "] : []), reason));
     return h("li", { className: "yolo-site" }, ...children);
   };
   // Folded by default, as the site list shows each site's outcome too; a run of no sites has none to list.
-  $("yolo-details").hidden = !run.sites.length;
-  $("yolo-details-summary").textContent = `All ${run.sites.length} sites`;
+  $("yolo-details").hidden = !run?.sites.length;
+  const sitesOf = run ? (run.sites.length === 1 ? "The 1 site" : `All ${run.sites.length} sites`) : "";
+  $("yolo-details-summary").textContent = run ? `${sitesOf}${together ? ` of ${profileName(profileList.active)}` : ""}` : "";
   // In queue order: the sites that need you are listed by what for under Needs you. Made only
   // while unfolded: a run of every sign-up has a thousand and more.
   const details = $("yolo-details") as HTMLDetailsElement;
-  $("yolo-sites").replaceChildren(...(details.open ? [h("ol", { className: "yolo-list" }, ...run.sites.map(row))] : []));
+  $("yolo-sites").replaceChildren(...(details.open && run ? [h("ol", { className: "yolo-list" }, ...run.sites.map(row))] : []));
+}
+
+/**
+ * The progress over the YOLO run the card shows while it goes on (renderYoloProgress): the profile
+ * in use's, or every part's sites of a run of several profiles at once, each with its profile.
+ */
+function renderLiveProgress(): void {
+  const own = shownYolo();
+  const together = shownGroup(own);
+  if (together?.parts.some((part) => isGoing(part.run))) {
+    const owners = new Map<YoloSite, string>();
+    const sitesOfAll = together.parts.flatMap((part) => part.run.sites.map((entry) => {
+      owners.set(entry, part.profile);
+      return entry;
+    }));
+    const lead = together.parts.find((part) => part.profile === profileList.active)?.run ?? together.parts[0]!.run;
+    return renderYoloProgress({ ...lead, sites: sitesOfAll }, owners);
+  }
+  renderYoloProgress(own && isGoing(own) ? own : null);
+}
+
+/**
+ * Each profile's part of the YOLO run of several at once the card shows (null for none): its name,
+ * its sites ended of all over a meter while it goes on, or once it has ended, how it left them, and
+ * for the sites it left under Needs you, Mark them done.
+ */
+function renderParts(together: YoloGroupView | null, why = ""): void {
+  const list = $("yolo-parts");
+  list.hidden = !together;
+  if (!together) return void list.replaceChildren();
+  list.replaceChildren(...together.parts.map(({ profile, name, run, needing: left }) => {
+    const ended = run.sites.filter((s) => s.state !== "queued" && s.state !== "running").length;
+    const going = isGoing(run);
+    const count = (state: YoloState) => run.sites.filter((s) => s.state === state).length;
+    const here = profile === profileList.active;
+    const label = `${profileList.profiles.find((p) => p.id === profile)?.name ?? name}${here ? " (in use)" : ""}`;
+    // The profile in use's are those its ledger still has under Needs you; another's, as main read
+    // its ledger, or before it has, its run's (main marks only those still needing it).
+    const needing = going || run.attended ? [] : here ? stillNeeding(run) : left ?? run.sites.filter((s) => s.state === "needs-user").map((s) => s.id);
+    const said = going
+      ? joinTally([`${run.parallel ?? 1} at once`, ...(count("needs-user") ? [`${count("needs-user")} ${count("needs-user") === 1 ? "needs" : "need"} you`] : []), ...(count("failed") ? [`${count("failed")} failed`] : [])])
+      : summaryOf(run);
+    return h("li", { className: "yolo-part" },
+      h("p", { className: "yolo-part-head" },
+        h("span", { className: "site-name", textContent: label, title: label }),
+        h("span", { className: "yolo-part-count", textContent: `${ended} of ${run.sites.length}` })),
+      ...(going ? [meter(ended, run.sites.length)] : []),
+      h("p", { className: "yolo-reason" }, said, ...(needing.length ? [" · ", markLink(profile, needing, why)] : [])));
+  }));
 }
 
 // The site panel: a header strip over it while it shows, and the overview in its place when not
@@ -1991,7 +2391,9 @@ function renderPanel(): void {
   const pill = $("panel-state");
   pill.className = `pill ${className}`;
   pill.textContent = label;
-  const yolo = goingYolo();
+  // The profile in use's run, whose site the panel holds; Stop after ends every profile's part.
+  const yolo = [...Object.values(yoloRuns), ...(pass ? [pass] : [])].find(isGoing) ?? goingYolo();
+  const profiles = group && group.parts.length > 1 && group.parts.some((part) => isGoing(part.run)) ? group.parts.length : 1;
   const at = yolo ? yolo.sites.findIndex((s) => s.id === site.id) : -1;
   const under = at !== -1 ? yolo?.sites[at]?.section : undefined;
   const place = yolo && at !== -1 ? `${yolo.attended ? "Needs you pass" : "YOLO"} · ${under ? `${KIND_TITLES[under]} · ` : ""}${at + 1} of ${yolo.sites.length}` : testing === site.id ? "Test run: stops before the final button" : "";
@@ -2002,7 +2404,7 @@ function renderPanel(): void {
   const stopAfter = $("panel-yolo-stop") as HTMLButtonElement;
   stopAfter.hidden = !yolo;
   stopAfter.disabled = !!yolo?.stopping;
-  [stopAfter.textContent, stopAfter.title] = stopWords(yolo);
+  [stopAfter.textContent, stopAfter.title] = stopWords(yolo, profiles);
   const stop = $("stop");
   stop.hidden = !running;
   stop.title = yolo ? "Stops this site at once, and ends the YOLO run" : "Stops this site at once";
@@ -2117,7 +2519,7 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
     if (left && !going) {
       actions.push(action("secondary", [`Continue the ${left} left`], "resume", () => {
         showSites(section);
-        confirmResume(run);
+        void confirmResume(run);
       }, why || `Runs the ${left} sites this YOLO run didn't get to`, !!why));
     }
   }
@@ -2511,6 +2913,15 @@ function renderLogMore(): void {
 }
 
 function onStatus(status: RunStatus): void {
+  // Another profile's part of a run of several at once: its site's row here isn't its, so only the
+  // progress over the run says what it does, and the Activity log, with its profile's name.
+  if (status.profile && status.profile !== profileList.active) {
+    if (status.state === "running" || status.state === "needs-user") elsewhere.set(status.siteId, { state: status.state, message: status.message });
+    else elsewhere.delete(status.siteId);
+    addLog(`${profileName(status.profile)} · ${sites.find((s) => s.id === status.siteId)?.name ?? status.siteId}: ${status.message}`, status.state === "failed");
+    renderYolo();
+    return;
+  }
   states.set(status.siteId, status.state);
   // A test run records nothing: once it ends, its row is as its last real run left it, and the guide says how it went.
   const tested = status.test ? testEnd(status.state) : null;
@@ -2600,7 +3011,7 @@ async function openApp(): Promise<void> {
   // The waits' countdown, and the time left at the run's pace, as the clock moves.
   setInterval(() => {
     renderWait();
-    renderYoloProgress(goingYolo() ?? null);
+    renderLiveProgress();
   }, 1000);
   $("stop").addEventListener("click", () => api.cancel());
   $("yolo").addEventListener("click", () => void confirmYolo());
@@ -2609,12 +3020,13 @@ async function openApp(): Promise<void> {
   $("yolo-stop").addEventListener("click", () => api.stopYolo());
   $("yolo-resume").addEventListener("click", () => {
     const run = shownYolo();
-    if (run) confirmResume(run);
+    if (run) void confirmResume(run);
   });
   for (const id of ["yolo-scope-section", "yolo-scope-everything"]) $(id).addEventListener("change", pickScope);
   $("yolo-include-done").addEventListener("change", renderConfirm);
   $("yolo-parallel").addEventListener("change", renderConfirm);
   $("yolo-details").addEventListener("toggle", renderYolo);
+  $("needs-marked").addEventListener("toggle", renderNeeds);
   for (const tab of SITE_SECTIONS) $(`tab-${tab}`).addEventListener("click", () => showSites(tab));
   $("chips").append(
     ...CHIPS.map(([value, label]) => {
@@ -2659,9 +3071,22 @@ async function openApp(): Promise<void> {
   });
   api.onStatus(onStatus);
   api.onYolo(onYolo);
+  api.onYoloGroup((next) => {
+    group = next;
+    renderSites();
+  });
   api.onLedger((siteId, record) => {
     records.set(siteId, record);
     renderSites();
+  });
+  // Another profile's outcomes, as its part of a run of several at once records them: its marks on
+  // the rows read again, at most every few seconds, as its ledger is read from disk for them.
+  let othersRead: ReturnType<typeof setTimeout> | undefined;
+  api.onOthersLedger(() => {
+    othersRead ??= setTimeout(() => {
+      othersRead = undefined;
+      void loadProgress().then(renderSites).catch(() => undefined);
+    }, 5000);
   });
   api.onPanel((next) => {
     panel = next;
@@ -2756,6 +3181,7 @@ async function openApp(): Promise<void> {
     if (document.visibilityState === "visible") void loadRunner();
   }, 10_000);
   showRuns(runs);
+  group = await orElse(api.yoloGroup(), null, "The YOLO run of several profiles");
   profileLimit = await orElse(api.profileLimit(), NO_PROFILE_LIMIT, "Your plan's limit on profiles");
   api.onProfileLimit((limit) => {
     profileLimit = limit;
@@ -2779,6 +3205,10 @@ async function openApp(): Promise<void> {
     [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh(), inbox.refresh()]);
     records = new Map(Object.entries(ledger));
     showRuns(runs);
+    elsewhere.clear();
+    closeMark();
+    pastGroups.clear();
+    group = await orElse(api.yoloGroup(), null, "The YOLO run of several profiles");
     renderSummary();
     renderSites();
   };

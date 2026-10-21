@@ -1,3 +1,4 @@
+import { saysAccountExists } from "../../adapters/accountExists";
 import { declineCookies, type CookieBanner } from "../../adapters/kit/cookieBanner";
 import type { SiteQuestion } from "../../adapters/questions";
 import { fillSteps, waitForSettledPage, type FillOutcome } from "../../adapters/stepFiller";
@@ -147,7 +148,7 @@ async function afterCreate(ctx: AdapterContext): Promise<FillOutcome> {
     return "submitted";
   }
   const said = await message();
-  if (EXISTS.test(said)) {
+  if (EXISTS.test(said) || saysAccountExists(said)) {
     ctx.log("The store already has an account for this email, so there is nothing to create");
     return "existing-account";
   }

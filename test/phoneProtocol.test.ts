@@ -33,6 +33,23 @@ test("the phone's commands are taken only in their shape", () => {
   assert.deepEqual(commandOf({ t: "push", subscription: null }), { t: "push", subscription: null });
 });
 
+test("a start of several profiles at once carries each one's part, its first's as a start of one for an older computer", () => {
+  const profiles = [{ profileId: "p1", count: 12, parallel: 4 }, { profileId: "p2", count: 9, parallel: 4 }];
+  assert.deepEqual(commandOf({ t: "start", profileId: "p1", scope: "signup", count: 12, parallel: 4, profiles }), { t: "start", profileId: "p1", scope: "signup", count: 12, parallel: 4, profiles });
+  for (const bad of [
+    [],
+    "p1,p2",
+    [{ profileId: "p1", count: 12, parallel: 4 }, { profileId: "p1", count: 9, parallel: 4 }],
+    [{ profileId: "p1", count: -1, parallel: 4 }],
+    [{ profileId: "p1", count: 1, parallel: 0 }],
+    [{ profileId: "p1", count: 1, parallel: 21 }],
+    [{ profileId: "x".repeat(65), count: 1, parallel: 1 }],
+    [null],
+  ]) {
+    assert.equal(commandOf({ t: "start", profileId: "p1", scope: "signup", count: 12, parallel: 4, profiles: bad }), null, JSON.stringify(bad));
+  }
+});
+
 test("a push subscription is a push service's https address and its two keys", () => {
   const keys = { p256dh: Buffer.alloc(65, 4).toString("base64url"), auth: Buffer.alloc(16, 1).toString("base64url") };
   assert.deepEqual(subscriptionOf({ endpoint: "https://web.push.apple.com/abc", keys, expirationTime: null }), { endpoint: "https://web.push.apple.com/abc", keys });
@@ -57,7 +74,7 @@ test("results: accounts made or found, prequalifications' outcomes and quotes, n
     d: record({ state: "parked", done: false, need: "code" }),
     e: record({ account: "existing", at: "2026-10-17T08:00:00Z" }),
   }, sites);
-  assert.deepEqual(results.map((r) => [r.site, r.outcome, r.tone]), [["Bank", "Approved", "good"], ["Acme", "Account created", "good"], ["Cover", "Quote asked for", "neutral"], ["Echo", "Had an account already", "neutral"]]);
+  assert.deepEqual(results.map((r) => [r.site, r.outcome, r.tone]), [["Bank", "Approved", "good"], ["Acme", "Account created", "good"], ["Cover", "Quote asked for", "neutral"], ["Echo", "Account already exists", "neutral"]]);
   assert.equal(results[0]!.said, "You're pre-approved");
 });
 

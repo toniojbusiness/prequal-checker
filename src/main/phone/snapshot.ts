@@ -71,7 +71,7 @@ export function resultsOf(records: Readonly<Record<string, SiteRecord>>, sites: 
       const { result, said } = record.prequal;
       results.push({ ...base, outcome: PREQUAL_RESULTS[result], ...(said ? { said } : {}), tone: result === "declined" ? "bad" : result === "no-decision" ? "neutral" : "good" });
     } else if (record.account === "created") results.push({ ...base, outcome: "Account created", tone: "good" });
-    else if (record.account === "existing") results.push({ ...base, outcome: "Had an account already", tone: "neutral" });
+    else if (record.account === "existing") results.push({ ...base, outcome: "Account already exists", tone: "neutral" });
     else if (site.kind === "quote" && record.done) results.push({ ...base, outcome: "Quote asked for", tone: "neutral" });
   }
   return results.sort((a, b) => b.at.localeCompare(a.at)).slice(0, RESULTS_TOLD);
@@ -94,7 +94,8 @@ export function scheduleWhat(schedule: Schedule, profiles: ReadonlyArray<{ id: s
   const sections = schedule.sections.map((s) => SECTION_TITLES[s]);
   const listed = sections.length > 1 ? `${sections.slice(0, -1).join(", ")} and ${sections.at(-1)}` : (sections[0] ?? "");
   const names = profiles.filter((p) => schedule.profiles.includes(p.id)).map((p) => p.name);
-  const who = profiles.length > 1 ? ` for ${names.length > 2 ? `${names.length} profiles` : names.join(" and ") || "no saved profile"}` : "";
+  const together = schedule.together && names.length > 1 ? " at the same time" : "";
+  const who = profiles.length > 1 ? ` for ${names.length > 2 ? `${names.length} profiles` : names.join(" and ") || "no saved profile"}${together}` : "";
   return `${listed}${who}${schedule.parallel > 1 ? `, ${schedule.parallel} at once` : ""}`;
 }
 

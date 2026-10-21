@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
-import type { SiteRecord } from "../shared/types";
+import { needsYou, type SiteRecord } from "../shared/types";
 import { stamp, updateShared, whyNotSaved } from "./files";
 import { profileVault, written } from "./profiles";
 import { type Kind, plainOf, readResult, rekeyed, saltedKey, vaultUnavailable, writeSealed } from "./sealed";
@@ -64,14 +64,14 @@ export function ledgerKind(email: string | null): Kind<LedgerFile> {
  * `warn` hears what couldn't be read or saved, in words for the user.
  */
 export class SiteLedger {
-  /** The ledger last read, its file, and the file's stamp then: another profile's is read from its own. */
-  private cache: { file: string; data: LedgerFile; stamp: string } | null = null;
+  /** Each profile's ledger last read, by its file, with the file's stamp then: the runs of several profiles at once each read their own. */
+  private readonly cache = new Map<string, { data: LedgerFile; stamp: string }>();
 
   constructor(private readonly test: boolean, private readonly dir: () => string, private readonly warn: (message: string) => void = () => undefined) {}
 
   /** Drops the ledger read: signed out, nothing of the account's outcomes stays in memory. */
   forget(): void {
-    this.cache = null;
+    this.cache.clear();
   }
 
   private file(): string {
@@ -86,9 +86,10 @@ export class SiteLedger {
   private load(email: string | null): LedgerFile {
     const file = this.file();
     const now = stamp(file);
-    if (this.cache?.file === file && this.cache.stamp === now && !existsSync(plainOf(file))) return this.cache.data;
+    const cached = this.cache.get(file);
+    if (cached && cached.stamp === now && !existsSync(plainOf(file))) return cached.data;
     const data = this.read(file, email);
-    this.cache = { file, data, stamp: stamp(file) };
+    this.cache.set(file, { data, stamp: stamp(file) });
     return data;
   }
 
@@ -158,10 +159,34 @@ export class SiteLedger {
   }
 
   /**
+   * Marks the sites `ids` that need the user for this profile email (needsYou) as done by the
+   * user at `at` (SiteRecord.markedDone), or with null takes that mark back from those that have
+   * it, putting them under Needs you again. Every other site, and every other part of a record,
+   * is kept as it was. Returns the records changed, by site id.
+   */
+  markDone(email: string, ids: readonly string[], at: string | null): Record<string, SiteRecord> {
+    const changed: Record<string, SiteRecord> = {};
+    this.update(email, () => {
+      const sites = this.sitesOf(email);
+      for (const id of new Set(ids)) {
+        const record = sites[id];
+        if (!record) continue;
+        if (at !== null && needsYou(record)) sites[id] = changed[id] = { ...record, done: true, markedDone: at };
+        else if (at === null && record.markedDone) {
+          const { markedDone: _, ...last } = record;
+          sites[id] = changed[id] = { ...last, done: false };
+        }
+      }
+      return null;
+    });
+    return changed;
+  }
+
+  /**
    * Changes the ledger as saved, with its lock held, and saves it. The lock is the plaintext
    * file's, which older versions hold as they write it, so none writes one meanwhile.
    */
-  private update(email: string, change: () => SiteRecord): SiteRecord {
+  private update<T>(email: string, change: () => T): T {
     return updateShared(plainOf(this.file()), () => {
       const record = change();
       this.save(email);
@@ -185,7 +210,7 @@ export class SiteLedger {
     try {
       writeSealed(file, profileVault(), data);
       rmSync(plainOf(file), { force: true });
-      this.cache = { file, data, stamp: stamp(file) };
+      this.cache.set(file, { data, stamp: stamp(file) });
       // A test run's outcomes aren't backed up; a real one's are.
       if (!this.test) written();
     } catch (err) {

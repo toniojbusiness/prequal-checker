@@ -1,14 +1,18 @@
-import { EVERYTHING, SITE_SECTIONS, type SiteSection, type YoloPlan, type YoloRun, type YoloScope, type YoloStart } from "../shared/types";
+import { EVERYTHING, SITE_SECTIONS, type SiteSection, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloStart } from "../shared/types";
+import { fitShares } from "../shared/shares";
 import type { StartedRun } from "./api/runService";
 import { MAX_PARALLEL } from "./yoloQueue";
 
 /**
  * Starting a YOLO run: of one section's sites, or of every section's at once (EVERYTHING), for the
- * profile in use. An Everything run is one YOLO run, its sites in one queue (yoloQueue.ts
- * runQueue), so it keeps the same pace, spacing, bot-wall skips and Sites at once from its first
- * site to its last, and is said to the backend once, as one run (main.ts chargedForRun): one
- * OneProfile Run charge, as a section's is. Every caller starts one the same way (startYolo): the
- * sidebar's YOLO, a scheduled run's passes (schedule.ts), and the phone's relay.
+ * profile in use or for several profiles at once (docs/multi-profile-runs.md). An Everything run
+ * is one YOLO run, its sites in one queue (yoloQueue.ts runQueue), so it keeps the same pace,
+ * spacing, bot-wall skips and Sites at once from its first site to its last, and is said to the
+ * backend once, as one run (main.ts chargedForRun): one OneProfile Run charge, as a section's is.
+ * A run of several profiles is one such run for each, in its own profile, the computer's Sites at
+ * once shared between them: each is said to the backend as its own run. Every caller starts one
+ * the same way (startYolo): the sidebar's YOLO, a scheduled run's passes (schedule.ts), and the
+ * phone's relay.
  */
 
 /**
@@ -24,15 +28,31 @@ export function isScope(scope: unknown): scope is YoloScope {
   return scope === EVERYTHING || SITE_SECTIONS.includes(scope as SiteSection);
 }
 
-/** The YOLO start asked for (an IPC request's, the phone relay's), checked, or why not; its sites at once no more than this computer takes (MAX_PARALLEL). */
-export function checkYoloStart(input: unknown): YoloStart {
+/**
+ * The YOLO start asked for (an IPC request's, the phone relay's), checked, or why not; its sites at
+ * once no more than this computer takes (`max`, MAX_PARALLEL), shared by its profiles where it
+ * names several (fitShares).
+ */
+export function checkYoloStart(input: unknown, max = MAX_PARALLEL): YoloStart {
   const s = input as Partial<YoloStart> | null;
   if (!s || typeof s !== "object") throw new Error("Bad YOLO request");
   if (!isScope(s.scope)) throw new Error(`Unknown section of sites "${String(s.scope)}"`);
   if (!Number.isInteger(s.count) || s.count! < 0 || typeof s.includeDone !== "boolean") throw new Error("Bad YOLO request");
   if (!Number.isInteger(s.parallel) || s.parallel! < 1) throw new Error("Bad YOLO request");
   // More at once than this computer takes (the phone's relay doesn't know it) is as many as it does.
-  return { scope: s.scope, count: s.count!, includeDone: s.includeDone, parallel: Math.min(s.parallel!, MAX_PARALLEL) };
+  const start: YoloStart = { scope: s.scope, count: s.count!, includeDone: s.includeDone, parallel: Math.min(s.parallel!, max) };
+  if (s.profiles === undefined) return start;
+  const shares = s.profiles as unknown;
+  if (!Array.isArray(shares) || !shares.length) throw new Error("Bad YOLO request");
+  const ids = new Set<string>();
+  for (const share of shares as Array<Partial<YoloShare> | null>) {
+    if (!share || typeof share !== "object" || typeof share.profile !== "string" || !share.profile || ids.has(share.profile)) throw new Error("Bad YOLO request");
+    if (!Number.isInteger(share.count) || share.count! < 0 || !Number.isInteger(share.parallel) || share.parallel! < 1) throw new Error("Bad YOLO request");
+    ids.add(share.profile);
+  }
+  if (shares.length > max) throw new Error(`This computer runs at most ${max} sites at once, so at most ${max} profiles.`);
+  const fitted = fitShares(shares.map((share: YoloShare) => share.parallel), max);
+  return { ...start, profiles: shares.map((share: YoloShare, i) => ({ profile: share.profile, count: share.count, parallel: fitted[i]! })) };
 }
 
 /**
@@ -55,11 +75,17 @@ export function planSections<S>(queue: readonly S[], all: readonly S[], sectionO
     .filter(({ count, done }) => count + done > 0);
 }
 
-/** What a YOLO start runs with, so a test can stand in for the app's checks, sites, backend and queue. */
+/** What a YOLO start runs with, so a test can stand in for the app's checks, profiles, sites, backend and queue. */
 export interface StartDeps<S extends { id: string; name: string }> {
   /** Throws why no YOLO run of `scope` may start now: an update required, a run going on, the free trial. */
   check(scope: YoloScope): void;
-  /** Throws why the profile in use can't run now (the session elsewhere, the profile not saved or not claimed); else the person's fingerprint, as claimed. */
+  /** The profile in use: a start that names no profiles is its. */
+  inUse(): string;
+  /** A profile's name, for what a start of several says about one of them. */
+  nameOf(profile: string): string;
+  /** Runs `work` in profile `profile` (profiles.ts withProfileId): each of the calls below is a profile's. */
+  inProfile<T>(profile: string, work: () => Promise<T>): Promise<T>;
+  /** Throws why the profile can't run now (the session elsewhere, the profile not saved or not claimed); else the person's fingerprint, as claimed. */
   ready(): Promise<string | null>;
   /** The sites a run of `scope` takes, in its order: those not done or with an account, or with `includeDone` those too. */
   queue(scope: YoloScope, includeDone: boolean): Promise<S[]>;
@@ -67,38 +93,62 @@ export interface StartDeps<S extends { id: string; name: string }> {
   total(scope: YoloScope): number;
   /** The section an Everything run runs a site under. */
   sectionOf(site: S): SiteSection;
-  /** Says the run to the backend, which charges it where it is to be (main.ts chargedForRun): once a run. */
+  /** Says the profile's run to the backend, which charges it where it is to be (main.ts chargedForRun): once a run. */
   charge(fingerprint: string | null): Promise<StartedRun>;
   /** Whether it is a test run. */
   test: boolean;
-  /** Shows the run and runs its queue, its first site waiting on `charge` (main.ts runYolo). */
-  begin(run: YoloRun, charge: StartedRun): void;
+  /** Shows each profile's run and runs its queue, its first site waiting on its `charge` (main.ts beginYolos), `parallel` of its sites at once. */
+  begin(parts: Array<{ profile: string; run: YoloRun; charge: StartedRun; parallel: number }>): void;
   now(): number;
 }
 
 /**
- * Starts a YOLO run of `start.scope` for the profile in use, validated up front (its confirmation's
- * count still the sites it takes), said to the backend once (deps.charge), and its queue begun;
- * resolves with the run once it has begun, its queue going on. Throws why it couldn't start, before
- * anything is said to the backend where it can tell.
+ * Starts a YOLO run of `start.scope`: for the profile in use, or for each profile it names at once
+ * (YoloStart.profiles). Every profile's part is validated up front (its confirmation's count still
+ * the sites it takes, its person claimed), then each is said to the backend (deps.charge); should
+ * one fail there, those already said are told it failed (StartedRun.failed, which refunds a charged
+ * run) and nothing starts. Then each part's queue is begun; resolves with the runs, in the start's
+ * order, once they have begun, their queues going on. Throws why it couldn't start.
  */
-export async function startYolo<S extends { id: string; name: string }>(start: YoloStart, deps: StartDeps<S>): Promise<YoloRun> {
-  const { scope, count, includeDone, parallel } = start;
+export async function startYolo<S extends { id: string; name: string }>(start: YoloStart, deps: StartDeps<S>): Promise<YoloRun[]> {
+  const { scope, includeDone } = start;
   deps.check(scope);
-  const fingerprint = await deps.ready();
-  const queue = await deps.queue(scope, includeDone);
-  if (queue.length !== count) throw new Error("The list of sites changed. Click YOLO again.");
-  if (!queue.length) throw new Error("There are no sites to run");
-  const charge = await deps.charge(fingerprint);
-  const run: YoloRun = {
-    kind: scope,
-    test: deps.test,
-    startedAt: new Date(deps.now()).toISOString(),
-    stopping: false,
-    skipped: deps.total(scope) - queue.length,
-    ...(parallel > 1 ? { parallel } : {}),
-    sites: queue.map((site) => ({ id: site.id, name: site.name, state: "queued", reason: "", ...(scope === EVERYTHING ? { section: deps.sectionOf(site) } : {}) })),
-  };
-  deps.begin(run, charge);
-  return run;
+  const shares: YoloShare[] = start.profiles ?? [{ profile: deps.inUse(), count: start.count, parallel: start.parallel }];
+  const several = shares.length > 1;
+  const named = (profile: string, message: string) => (several ? `${deps.nameOf(profile)}: ${message}` : message);
+  const ready: Array<{ share: YoloShare; fingerprint: string | null; queue: S[]; skipped: number }> = [];
+  for (const share of shares) {
+    ready.push(await deps.inProfile(share.profile, async () => {
+      const fingerprint = await deps.ready().catch((err: unknown) => {
+        throw several ? new Error(named(share.profile, err instanceof Error ? err.message : String(err))) : err;
+      });
+      const queue = await deps.queue(scope, includeDone);
+      if (queue.length !== share.count) throw new Error(named(share.profile, "The list of sites changed. Click YOLO again."));
+      if (!queue.length) throw new Error(named(share.profile, "There are no sites to run"));
+      return { share, fingerprint, queue, skipped: deps.total(scope) - queue.length };
+    }));
+  }
+  const charges: StartedRun[] = [];
+  try {
+    for (const { share, fingerprint } of ready) charges.push(await deps.inProfile(share.profile, () => deps.charge(fingerprint)));
+  } catch (err) {
+    for (const charge of charges) void charge.failed(err);
+    throw several && ready[charges.length] ? new Error(named(ready[charges.length]!.share.profile, err instanceof Error ? err.message : String(err))) : err;
+  }
+  const startedAt = new Date(deps.now()).toISOString();
+  const parts = ready.map(({ share, queue, skipped }, i) => {
+    const run: YoloRun = {
+      kind: scope,
+      test: deps.test,
+      startedAt,
+      stopping: false,
+      skipped,
+      ...(share.parallel > 1 ? { parallel: share.parallel } : {}),
+      ...(several ? { group: startedAt } : {}),
+      sites: queue.map((site) => ({ id: site.id, name: site.name, state: "queued", reason: "", ...(scope === EVERYTHING ? { section: deps.sectionOf(site) } : {}) })),
+    };
+    return { profile: share.profile, run, charge: charges[i]!, parallel: share.parallel };
+  });
+  deps.begin(parts);
+  return parts.map((part) => part.run);
 }

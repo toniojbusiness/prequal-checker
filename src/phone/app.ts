@@ -2,6 +2,7 @@ import { readPairingCode, shownCode } from "../shared/phoneCrypto";
 import type { LastRunView, PromptView, QuestionView, ResultView, RunningView, StateMessage, YoloPlanView } from "../shared/phoneProtocol";
 import type { YoloScope } from "../shared/types";
 import { fromBase64Url } from "../shared/bytes";
+import { splitShares } from "../shared/shares";
 import { PhoneAuth, SignInProblem } from "./auth";
 import { CONFIG } from "./config";
 import { Link } from "./link";
@@ -378,22 +379,29 @@ function questionField(question: string, control: "text" | "choice", options: re
   return { el: h("label", { className: "field" }, h("span", { textContent: question }), input), question, value: () => input.value.trim() };
 }
 
-// The start form: what to run, for which profile, how many sites at once, and its plan before it starts.
+// The start form: what to run, for which profiles, how many sites at once, and its plan before it starts.
 
-let choice: { scope: YoloScope | null; profileId: string | null; parallel: number } = { scope: null, profileId: null, parallel: 1 };
-let plan: YoloPlanView | null = null;
+/**
+ * What the form has picked: the section or Everything, the profiles (one, or several at once where
+ * the computer runs them so, StateMessage.together) and Sites at once, of them all.
+ */
+let choice: { scope: YoloScope | null; profileIds: string[]; parallel: number } = { scope: null, profileIds: [], parallel: 1 };
+/** The plan of each profile picked, once the computer has answered. */
+let plans = new Map<string, YoloPlanView>();
 let planning = 0;
 
 async function askPlan(): Promise<void> {
-  if (!choice.scope || !choice.profileId) return;
+  if (!choice.scope || !choice.profileIds.length) return;
   const asked = ++planning;
-  plan = null;
+  plans = new Map();
   drawn.delete("start");
   drawStart();
   try {
-    const reply = await link.ask({ t: "plan", profileId: choice.profileId, scope: choice.scope });
-    if (asked !== planning || reply.t !== "plan") return;
-    plan = reply.plan;
+    for (const profileId of choice.profileIds) {
+      const reply = await link.ask({ t: "plan", profileId, scope: choice.scope });
+      if (asked !== planning || reply.t !== "plan") return;
+      if (reply.plan) plans.set(profileId, reply.plan);
+    }
   } catch (err) {
     if (asked === planning) say(err instanceof Error ? err.message : String(err), true);
   }
@@ -415,11 +423,16 @@ function drawStart(): void {
   const can = !!state && state.remote && !state.running && !state.blocked && state.choices.length > 0 && computerOnline;
   startCard.hidden = !can;
   if (!can || !state) return;
-  if (!choice.profileId || !state.profiles.some((p) => p.id === choice.profileId)) choice.profileId = state.profile;
+  const ids = state.profiles.map((p) => p.id);
+  choice.profileIds = choice.profileIds.filter((id) => ids.includes(id));
+  if (!choice.profileIds.length && state.profile) choice.profileIds = [state.profile];
+  // An older computer runs one profile at a time: the first picked.
+  const together = !!state.together && state.profiles.length > 1;
+  if (!together) choice.profileIds = choice.profileIds.slice(0, 1);
   if (!choice.scope || !state.choices.some((c) => c.scope === choice.scope)) choice.scope = state.choices[0]!.scope;
-  choice.parallel = Math.min(choice.parallel, state.maxParallel);
-  if (!changed("start", { choices: state.choices, profiles: state.profiles, maxParallel: state.maxParallel, choice, plan })) return;
-  if (!plan && planning === 0) void askPlan();
+  choice.parallel = Math.max(Math.min(choice.parallel, state.maxParallel), Math.min(choice.profileIds.length, state.maxParallel));
+  if (!changed("start", { choices: state.choices, profiles: state.profiles, maxParallel: state.maxParallel, together, choice, plans: [...plans] })) return;
+  if (!plans.size && planning === 0) void askPlan();
   const scopes = h("div", { className: "choices" }, ...state.choices.map((c) => {
     const input = h("input", { type: "radio", name: "scope", value: c.scope, checked: c.scope === choice.scope });
     input.addEventListener("change", () => {
@@ -428,30 +441,58 @@ function drawStart(): void {
     });
     return h("label", { className: "choice" }, input, h("span", { textContent: c.title }));
   }));
-  const profile = h("select", { name: "profile" }, ...state.profiles.map((p) => h("option", { value: p.id, textContent: p.name, selected: p.id === choice.profileId })));
+  const profile = h("select", { name: "profile" }, ...state.profiles.map((p) => h("option", { value: p.id, textContent: p.name, selected: p.id === choice.profileIds[0] })));
   profile.addEventListener("change", () => {
-    choice.profileId = profile.value;
+    choice.profileIds = [profile.value];
     void askPlan();
   });
-  const parallel = h("select", { name: "parallel" }, ...Array.from({ length: state.maxParallel }, (_, i) => h("option", { value: String(i + 1), textContent: String(i + 1), selected: i + 1 === choice.parallel })));
+  // Several at once: each a box, at least one ticked; the computer shares Sites at once between them.
+  const picks = h("div", { className: "choices" }, ...state.profiles.map((p) => {
+    const input = h("input", { type: "checkbox", name: "profiles", value: p.id, checked: choice.profileIds.includes(p.id), disabled: choice.profileIds.length === 1 && choice.profileIds[0] === p.id });
+    input.addEventListener("change", () => {
+      choice.profileIds = ids.filter((id) => (id === p.id ? input.checked : choice.profileIds.includes(id)));
+      // A second profile: the computer's most to start with, shared between them.
+      if (choice.profileIds.length > 1 && input.checked) choice.parallel = state!.maxParallel;
+      void askPlan();
+    });
+    return h("label", { className: "choice" }, input, h("span", { textContent: p.name }));
+  }));
+  const least = Math.min(choice.profileIds.length, state.maxParallel);
+  const parallel = h("select", { name: "parallel" }, ...Array.from({ length: state.maxParallel - least + 1 }, (_, i) => h("option", { value: String(i + least), textContent: String(i + least), selected: i + least === choice.parallel })));
   parallel.addEventListener("change", () => {
     choice.parallel = Number(parallel.value);
     drawn.delete("start");
+    drawStart();
   });
-  const go = button(plan ? (plan.count ? `Start ${plan.count} ${plan.count === 1 ? "site" : "sites"}` : "Nothing to run") : "Working out the sites…", "primary wide", async () => {
-    if (!plan || !plan.count || !choice.scope || !choice.profileId) return;
-    await link.ask({ t: "start", profileId: choice.profileId, scope: choice.scope, count: plan.count, parallel: choice.parallel });
+  const several = choice.profileIds.length > 1;
+  const shares = splitShares(choice.parallel, choice.profileIds.length);
+  const picked = choice.profileIds.map((id, i) => ({ id, plan: plans.get(id), parallel: shares[i]! }));
+  const ready = picked.every((p) => p.plan);
+  const count = picked.reduce((n, p) => n + (p.plan?.count ?? 0), 0);
+  const name = (id: string) => state!.profiles.find((p) => p.id === id)?.name ?? "A profile";
+  const go = button(ready ? (count ? `Start ${count} ${count === 1 ? "site" : "sites"}` : "Nothing to run") : "Working out the sites…", "primary wide", async () => {
+    const running = picked.filter((p) => p.plan?.count);
+    if (!ready || !running.length || !choice.scope) return;
+    const [first] = running;
+    await link.ask({
+      t: "start", profileId: first!.id, scope: choice.scope, count: first!.plan!.count, parallel: several ? first!.parallel : choice.parallel,
+      ...(running.length > 1 ? { profiles: running.map((p) => ({ profileId: p.id, count: p.plan!.count, parallel: Math.min(p.parallel, p.plan!.count) })) } : {}),
+    });
     say("Started. It runs on your computer.");
-    plan = null;
+    plans = new Map();
     planning = 0;
-  }, { disabled: !plan?.count });
+  }, { disabled: !ready || !count });
+  const told = !ready ? "Asking your computer which sites it would run…"
+    : several ? picked.map((p) => `${name(p.id)}: ${planText(p.plan!)}`).join(" ")
+    : planText(picked[0]!.plan!);
   startCard.replaceChildren(
     h("div", { className: "card-head" }, h("h2", { textContent: "Start a YOLO run" })),
     h("fieldset", {}, h("legend", { textContent: "What to run" }), scopes),
-    ...(state.profiles.length > 1 ? [h("label", { className: "field" }, h("span", { textContent: "Profile" }), profile)] : []),
-    h("label", { className: "field inline" }, h("span", { textContent: "Sites at once" }), parallel),
-    h("p", { className: "muted plan", textContent: plan ? planText(plan) : "Asking your computer which sites it would run…" }),
-    h("p", { className: "muted small", textContent: "Each site that needs you is set aside, and the next one starts, as on your computer. Your plan's rules apply." }),
+    ...(together ? [h("fieldset", {}, h("legend", { textContent: "Profiles, at the same time" }), picks)]
+      : state.profiles.length > 1 ? [h("label", { className: "field" }, h("span", { textContent: "Profile" }), profile)] : []),
+    h("label", { className: "field inline" }, h("span", { textContent: several ? `Sites at once, ${shares.join(" and ")}` : "Sites at once" }), parallel),
+    h("p", { className: "muted plan", textContent: told }),
+    h("p", { className: "muted small", textContent: several ? "Each profile's run is its own, never the same site twice at once. Each site that needs you is set aside, and the next one starts, as on your computer. Your plan's rules apply to each." : "Each site that needs you is set aside, and the next one starts, as on your computer. Your plan's rules apply." }),
     go,
   );
 }
