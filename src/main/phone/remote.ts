@@ -1,5 +1,5 @@
 import { boxKey, type BoxKey, codeKey, computerProofOf, newMessageId, newPairId, newPairingCode, newPairingKeys, open, PAIRING_MS, pairKeysOf, phoneProofOf, proofHolds, proofOf, Received, seal, shownCode } from "../../shared/phoneCrypto";
-import { commandOf, type ComputerMessage, type PhoneCommand, type PromptView, type QuestionAsked, type StateMessage, type YoloPlanView } from "../../shared/phoneProtocol";
+import { commandOf, type ComputerMessage, type PhoneCommand, type PhoneShare, type PromptView, type QuestionAsked, type StateMessage, type YoloPlanView } from "../../shared/phoneProtocol";
 import { RelayClient, type RelayFrame, type RelayOptions } from "../../shared/relayClient";
 import type { PairedPhoneView, PhonePairingView, PhoneView, YoloScope } from "../../shared/types";
 import { ApiError } from "../api/apiClient";
@@ -21,7 +21,7 @@ import { newVapidKeys, push as webPush, type PushOutcome, type Subscription, typ
  */
 
 /** What the state the phone is told holds of the app (main.ts gives it): what runs, what it can start, and its outcomes. */
-export type HostSnapshot = Pick<StateMessage, "blocked" | "profiles" | "profile" | "choices" | "maxParallel" | "running" | "schedule" | "lastRun" | "results" | "questions">;
+export type HostSnapshot = Pick<StateMessage, "blocked" | "profiles" | "profile" | "choices" | "maxParallel" | "together" | "running" | "schedule" | "lastRun" | "results" | "questions">;
 
 /** What remote control needs of the app (main.ts): its account, what it runs, and what a phone asks of it, each with the rules a start from the sidebar meets. */
 export interface RemoteHost {
@@ -33,8 +33,11 @@ export interface RemoteHost {
   computer(): Promise<{ label: string; platform: string }>;
   snapshot(): Promise<HostSnapshot>;
   plan(profileId: string, scope: YoloScope): Promise<YoloPlanView>;
-  /** Starts a YOLO run of `scope` for profile `profileId` (switching to it first), as the sidebar's YOLO does: throws why it can't, in the user's words. */
-  start(start: { profileId: string; scope: YoloScope; count: number; parallel: number }): Promise<void>;
+  /**
+   * Starts a YOLO run of `scope` for profile `profileId` (switching to it first), or for each of
+   * `profiles` at once, as the sidebar's YOLO does: throws why it can't, in the user's words.
+   */
+  start(start: { profileId: string; scope: YoloScope; count: number; parallel: number; profiles?: PhoneShare[] }): Promise<void>;
   /** Starts the scheduled run now: throws why it can't. */
   scheduleNow(): Promise<void>;
   /** Stops what runs after the sites running: throws where nothing runs. */

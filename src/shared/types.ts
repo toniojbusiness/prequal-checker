@@ -358,6 +358,20 @@ export interface YoloStart {
   includeDone: boolean;
   /** How many sites at once, 1 to MAX_PARALLEL (src/main/yoloQueue.ts). */
   parallel: number;
+  /**
+   * A run of several profiles at once (docs/multi-profile-runs.md): each one's part, in place of
+   * `count` and `parallel`, which are then the profile in use's alone. Their Sites at once add up
+   * to no more than the computer's.
+   */
+  profiles?: YoloShare[];
+}
+
+/** One profile's part of a YOLO run of several profiles at once: its sites, as its confirmation counted them, and how many of them at once. */
+export interface YoloShare {
+  /** The profile's id. */
+  profile: string;
+  count: number;
+  parallel: number;
 }
 
 /**
@@ -378,6 +392,11 @@ export interface RunStatus {
   message: string;
   /** A test run's (Api.testSite): it stops before the site's final button, and records nothing. */
   test?: boolean;
+  /**
+   * The profile whose run it is, where that isn't the one the sidebar shows: another profile's
+   * part of a YOLO run of several at once (docs/multi-profile-runs.md), which its rows don't show.
+   */
+  profile?: string;
 }
 
 /**
@@ -407,6 +426,12 @@ export interface SiteRecord {
    * neither done nor with an account. Kept across runs until it is taken back.
    */
   skipped?: string;
+  /**
+   * Marked done by the user from Needs you (Mark all done), ISO: `done` is set, and the rest is
+   * its last run's, what it needed kept, so taking the mark back (Undo) puts it under Needs you
+   * again. Its next run's outcome replaces it.
+   */
+  markedDone?: string;
 }
 
 /** How a submitted prequalification came out: offers shown, approved, declined, or no decision yet. */
@@ -470,6 +495,8 @@ export interface YoloSite {
   endedAt?: string;
   /** While it needs you: what for. */
   need?: Need;
+  /** Done as the site has the account already ("Account already exists"), for this email or this person. */
+  account?: "existing";
   /**
    * Queued, but left for later: its platform won't send the address another code yet
    * (src/main/codeQuota.ts). Until when, ISO, and why.
@@ -519,6 +546,11 @@ export interface YoloRun {
   /** How many of its sites it takes at once, when more than one: the first in the site panel, the others beside it, unseen. */
   parallel?: number;
   /**
+   * Started with other profiles' runs, at once (docs/multi-profile-runs.md): the start's time, the
+   * same in each of them, so a Continue can take them up together.
+   */
+  group?: string;
+  /**
    * A pass over the section's Needs you sites: each run waits for the user where it needs them,
    * as a single run does, instead of being set aside. Not saved: the ledger keeps its outcomes.
    */
@@ -531,13 +563,39 @@ export interface YoloRun {
   sites: YoloSite[];
 }
 
+/** A profile's last YOLO run of a section, or of every section, with sites it didn't get to: for a Continue's confirmation. */
+export interface ResumePlan {
+  profile: string;
+  name: string;
+  /** How many sites it didn't get to. */
+  left: number;
+  test: boolean;
+  /** Its sites at once. */
+  parallel: number;
+  /** The start it was one profile's part of (YoloRun.group): the profiles of one start are continued together. */
+  group?: string;
+}
+
+/**
+ * A YOLO run of several profiles at once (docs/multi-profile-runs.md), going on or the last this
+ * session: each profile's part, its own run, in the start's order.
+ */
+export interface YoloGroupView {
+  /**
+   * Each part: once its run has ended, `needing` the sites it left under Needs you that still need
+   * its profile by its ledger (Mark them done's), where main has read them.
+   */
+  parts: Array<{ profile: string; name: string; run: YoloRun; needing?: string[] }>;
+}
+
 /** How often a scheduled YOLO run starts: once, at the next time of day it names, or every day at it. */
 export type ScheduleRepeat = "once" | "daily";
 
 /**
  * A scheduled YOLO run (src/main/schedule.ts): at its time of day, while the app is open, a YOLO run
- * of each of its sections for each of its profiles, one after another, as one started by hand;
- * then, once, its sites that failed again. It holds no profile values.
+ * of each of its sections for each of its profiles, one after another (or each section's for all
+ * its profiles at once, `together`), as one started by hand; then, once, its sites that failed
+ * again. It holds no profile values.
  */
 export interface Schedule {
   /** In the sidebar's order (SITE_SECTIONS). */
@@ -547,8 +605,16 @@ export interface Schedule {
   /** The time of day, "HH:MM" on a 24-hour clock, in the computer's time zone. */
   time: string;
   repeat: ScheduleRepeat;
-  /** How many sites each run takes at once, as the YOLO confirmation's Sites at once. */
+  /**
+   * How many sites each run takes at once, as the YOLO confirmation's Sites at once; with
+   * `together`, the profiles' runs of a section take these between them, split evenly.
+   */
   parallel: number;
+  /**
+   * Its profiles' runs of each section go on at the same time (docs/multi-profile-runs.md), rather
+   * than one profile after another. Unset: one after another, as before there was a choice.
+   */
+  together?: boolean;
   /** When it was saved, ISO: it starts at the first of its times after. */
   savedAt: string;
 }
@@ -1706,17 +1772,20 @@ export interface Api {
   reload(): void;
   cancel(): void;
   onStatus(callback: (status: RunStatus) => void): void;
-  /** What a YOLO run of a section, or of every section (EVERYTHING), would do, for its confirmation. */
-  planYolo(scope: YoloScope): Promise<YoloPlan>;
+  /** What a YOLO run of a section, or of every section (EVERYTHING), would do, for its confirmation: for the profile in use, or `profile`. */
+  planYolo(scope: YoloScope, profile?: string | null): Promise<YoloPlan>;
   /** The most sites a YOLO run takes at once on this computer, from its memory and processor. */
   maxParallel(): Promise<number>;
   /**
    * Starts the confirmed plan, with its done sites if `includeDone`, `parallel` sites at once (1
-   * unless given); `count` must still match it.
+   * unless given); `count` must still match it. With `profiles`, a run of each of them at once,
+   * each with its share (docs/multi-profile-runs.md), in place of `count` and `parallel`.
    */
-  startYolo(scope: YoloScope, count: number, includeDone: boolean, parallel?: number): Promise<void>;
-  /** Continues the last YOLO run of the section, or of every section, with the `count` sites it didn't get to, `parallel` at once. */
-  resumeYolo(scope: YoloScope, count: number, parallel?: number): Promise<void>;
+  startYolo(scope: YoloScope, count: number, includeDone: boolean, parallel?: number, profiles?: YoloShare[]): Promise<void>;
+  /** Continues the last YOLO run of the section, or of every section, of each profile `shares` names, with the sites it didn't get to (its share's count), its share at once. */
+  resumeYolo(scope: YoloScope, shares: YoloShare[]): Promise<void>;
+  /** Each saved profile's last YOLO run of the section, or of every section, with sites it didn't get to: for a Continue's confirmation. */
+  resumePlans(scope: YoloScope): Promise<ResumePlan[]>;
   /** What a pass over the section's Needs you sites (those of `need`, or all with null) would do, for its confirmation. */
   planPass(section: SiteSection, need: Need | null): Promise<YoloPlan>;
   /**
@@ -1731,9 +1800,19 @@ export interface Api {
   /** The latest YOLO run of each section and of every section (EVERYTHING), saved, and the run going on, if any. */
   lastYoloRuns(): Promise<YoloRun[]>;
   onYolo(callback: (run: YoloRun) => void): void;
+  /** The YOLO run of several profiles at once going on, or the last (of `kind`, where given): null for none. */
+  yoloGroup(kind?: YoloScope | null): Promise<YoloGroupView | null>;
+  onYoloGroup(callback: (group: YoloGroupView | null) => void): void;
   /** Each site's last outcome for the saved profile's email, by site id. */
   siteLedger(): Promise<Record<string, SiteRecord>>;
   onLedger(callback: (siteId: string, record: SiteRecord) => void): void;
+  /** Another profile's site outcomes changed (its part of a run of several at once): its marks are to be read again. */
+  onOthersLedger(callback: () => void): void;
+  /**
+   * Marks the sites `ids` that need profile `profile` (the one in use with null) as done by the
+   * user, or with `done` false takes that back from those marked: the sites changed.
+   */
+  markDone(profile: string | null, ids: string[], done: boolean): Promise<string[]>;
   /** Every saved profile's progress on the sites, read from their ledgers now (ProfileProgress). */
   profileProgress(): Promise<ProfileProgress[]>;
   getGmail(): Promise<GmailStatus>;

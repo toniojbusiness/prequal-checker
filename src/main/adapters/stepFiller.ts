@@ -1,5 +1,6 @@
 import type { PasswordVariant, PrequalOutcome, SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
+import { EMAIL_HAS_ACCOUNT } from "./accountExists";
 import { CLEANTALK_MIN_MS, CLEANTALK_ON_PAGE, cleantalkSkip } from "./antiSpam";
 import { closeOfferPopup } from "./kit/overlays";
 import { blockerShowing, codeStepShowing, handOffIfBlocked, isCaptcha, theBlocker, type SiteBlocker } from "./guards";
@@ -147,17 +148,9 @@ const EXISTING_ACCOUNT = /\bsign in to your account\b|\bwelcome back\b|\bchoose 
 
 /**
  * Sign-ups only: the site's reply to a Next click, or to the email typed into its final step,
- * that says the email has an account already (Urban Outfitters: "Looks like you already have an
- * account!", Free People: "It looks like you already have an account with us!", PetSmart: "An
- * account already exists with this email address.", Costa: "This email address appears to be
- * associated with an existing account.", Universal's reply: "An account with that user id already exists",
- * Dell: "The email address you have entered is already registered with Dell.", Black Bear Diner: "The email has already been taken.",
- * Papa Murphy's: "There's already an account associated with this email address or phone number.", Furniture Row: "A user
- * already exists with the given Username and Email.", Parking Access: "Email address already exists.", D&B Supply: "A customer with the same email
- * address already exists", Xponential's studios: "Email is already associated with this studio"). Never the "Already have an account?" link
- * of a create form, nor the "Sign in to your account" one some show beside it.
+ * that says the email has an account already (accountExists.ts, every site's wordings).
  */
-const EXISTING_ACCOUNT_REPLY = /\blooks like you already have an account\b|\baccount (with (this|that) (e-?mail( address)?|user ?id|username) )?already exists\b|\be-?mail( address)?( you( have)? entered)? (is )?already (registered|in use|taken)\b|\bthat e-?mail( address)? is already in use\b|\balready (been )?registered with (another|an) account\b|\bfound an online account with this e-?mail\b|\balready associated with (another|an) (online )?account\b|\bassociated with an existing account\b|\ba user with this (\w+ )?e-?mail( address)? already exists\b|\be-?mail( address)? has already been (taken|registered|used)\b|\balready an account associated with (this|that|your) e-?mail\b|\b(a )?user already exists with (this|that|the|the given) (username (and|or) )?e-?mail\b|\be-?mail( address)? already exists\b|\b(customer|user|member|account) with (the same|this|that) e-?mail( address)? already exists\b|\balready associated with this (studio|location|club|gym|store)\b/i;
+const EXISTING_ACCOUNT_REPLY = EMAIL_HAS_ACCOUNT;
 
 /**
  * Sign-ups only: how many clicks on a create button the site may answer by keeping its create page

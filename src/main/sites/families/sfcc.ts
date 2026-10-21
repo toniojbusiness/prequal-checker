@@ -1,3 +1,4 @@
+import { saysAccountExists } from "../../adapters/accountExists";
 import { declineCookies, type CookieBanner } from "../../adapters/kit/cookieBanner";
 import { clickLink } from "../../adapters/kit/links";
 import { check, type SiteQuestion } from "../../adapters/questions";
@@ -110,7 +111,7 @@ async function afterCreate(ctx: AdapterContext, form: string, existingAccount: R
   }
   if (left) return "submitted";
   const said = await cdp.evaluate<string>(ERRORS(form));
-  if (existingAccount.test(said)) {
+  if (existingAccount.test(said) || saysAccountExists(said)) {
     ctx.log("The store already has an account for this email, so there is nothing to create");
     return "existing-account";
   }

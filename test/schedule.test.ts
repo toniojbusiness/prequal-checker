@@ -8,9 +8,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { ProfileRef, Schedule, ScheduledRun, SiteSection, YoloRun, YoloSite } from "../src/shared/types";
-import { checkSchedule, dueAt, GRACE_MS, nextDue, RETRY_AFTER_MS, runScheduled, ScheduleStore, scheduleFile, timeAfter, type ScheduledDeps } from "../src/main/schedule";
+import { checkSchedule, dueAt, GRACE_MS, nextDue, RETRY_AFTER_MS, runScheduled, ScheduleStore, scheduleFile, sharesOf, timeAfter, type ScheduledDeps } from "../src/main/schedule";
 import { PACE } from "../src/main/spool";
 import { MAX_PARALLEL } from "../src/main/yoloQueue";
+import { splitShares } from "../src/shared/shares";
 
 /** Reversible, and not plaintext: a file read without it isn't the JSON written. */
 const vault = {
@@ -102,15 +103,16 @@ function deps(runs: (profile: string, section: SiteSection) => YoloRun | null | 
       if (id !== inUse) calls.push(`use ${id}`);
       inUse = id;
     },
-    yolo: async (section) => {
-      calls.push(`yolo ${inUse} ${section}`);
-      const run = runs(inUse, section);
-      if (run instanceof Error) throw run;
-      return run;
+    yolo: async (section, shares) => {
+      calls.push(`yolo ${shares.map((s) => s.profile).join(",")} ${section}${shares.length > 1 ? ` ${shares.map((s) => s.parallel).join(",")}` : ""}`);
+      const made = shares.map((share) => runs(share.profile, section));
+      const failed = made.find((run) => run instanceof Error);
+      if (failed) throw failed;
+      return made as Array<YoloRun | null>;
     },
-    retry: async (section, _startedAt, ids) => {
-      calls.push(`retry ${inUse} ${section} ${ids.join(",")}`);
-      return null;
+    retry: async (section, items) => {
+      calls.push(`retry ${items.map((i) => i.profile).join(",")} ${section} ${items.map((i) => i.ids.join(",")).join(" ")}`);
+      return items.map(() => null);
     },
     stopped: () => "You stopped it.",
     sleep: async (until) => {
@@ -159,13 +161,13 @@ test("a scheduled run runs each section for each profile in turn, then the profi
 test("a schedule saved with more sites at once than this computer takes runs with as many as it does, its retry too", async () => {
   const asked: number[] = [];
   const d = deps((_p, section) => yoloOf(section, ["failed"], today(2)), {
-    yolo: async (section, parallel) => {
-      asked.push(parallel);
-      return yoloOf(section, ["failed"], today(2));
+    yolo: async (section, shares) => {
+      asked.push(...shares.map((s) => s.parallel));
+      return [yoloOf(section, ["failed"], today(2))];
     },
-    retry: async (_section, _startedAt, _ids, parallel) => {
-      asked.push(parallel);
-      return null;
+    retry: async (_section, items) => {
+      asked.push(...items.map((i) => i.parallel));
+      return [null];
     },
   });
   await runScheduled({ dueAt: new Date(today(2)).toISOString(), passes: [] }, schedule({ parallel: 99 }), d, new AbortController().signal);
@@ -219,13 +221,15 @@ test("failed sites run again once, RETRY_AFTER_MS after the last failed, each in
     return yolo;
   }, {
     now: () => today(2) + 10 * 60_000,
-    retry: async (section, startedAt, ids) => {
+    retry: async (section, items) => {
+      const { profile, startedAt, ids } = items[0]!;
       d.calls.push(`retry ${d.inUse()} ${section} ${ids.join(",")}`);
+      assert.equal(profile, d.inUse(), "in use for it");
       const yolo = runs.get(`${d.inUse()} ${section}`)!;
       assert.equal(startedAt, yolo.startedAt);
       // The first comes through, the second fails again.
       for (const site of yolo.sites) if (ids.includes(site.id)) Object.assign(site, { retried: true, state: site.id.endsWith("-0") ? "done" : "failed" });
-      return yolo;
+      return [yolo];
     },
   });
   await runScheduled(run, schedule({ profiles: ["a", "b"] }), d, new AbortController().signal);
@@ -270,6 +274,49 @@ test("a retry that can't start says so on its pass", async () => {
   });
   await runScheduled(run, schedule(), d, new AbortController().signal);
   assert.equal(run.passes[0]!.note, "Its failed sites weren't run again. Another YOLO run of its section has run since.");
+});
+
+test("a schedule of its profiles at the same time runs each section for all of them at once, its sites at once split between them, then each one's inbox cleanup", async () => {
+  const run: ScheduledRun = { dueAt: new Date(today(2)).toISOString(), passes: [] };
+  const d = deps((profile, section) => yoloOf(section, profile === "a" ? ["done", "needs-user"] : ["done"], today(2)));
+  d.afterProfile = async (id) => void d.calls.push(`clean ${id} in use ${d.inUse()}`);
+  d.hasAfter = (id) => id === "b";
+  const all = schedule({ sections: ["prequal", "signup"], profiles: ["a", "b"], together: true, parallel: MAX_PARALLEL });
+  await runScheduled(run, all, d, new AbortController().signal);
+  const split = sharesOf(all, 2).join(",");
+  assert.deepEqual(d.calls, [`yolo a,b prequal ${split}`, `yolo a,b signup ${split}`, "use b", "clean b in use b", "use a"], "no switch for a profile with nothing after its passes");
+  assert.deepEqual(run.passes.map((p) => [p.name, p.section, p.state, p.done, p.needsYou]), [
+    ["Sam", "prequal", "ended", 1, 1], ["Sam", "signup", "ended", 1, 1], ["Alex", "prequal", "ended", 1, 0], ["Alex", "signup", "ended", 1, 0],
+  ]);
+  assert.equal(d.inUse(), "a");
+});
+
+test("at the same time: a profile with no site to run says so, a stop ends it, and each section's failed sites run again together", async () => {
+  const none = deps((profile, section) => (profile === "b" ? null : yoloOf(section, ["done"], today(2))));
+  const run: ScheduledRun = { dueAt: new Date(today(2)).toISOString(), passes: [] };
+  await runScheduled(run, schedule({ profiles: ["a", "b"], together: true, parallel: 2 }), none, new AbortController().signal);
+  assert.deepEqual(run.passes.map((p) => [p.name, p.note ?? null]), [["Sam", null], ["Alex", "Every site is done."]]);
+
+  const stopped = deps((_p, section) => ({ ...yoloOf(section, ["done", "queued"], today(2)), stopping: true }));
+  const cut: ScheduledRun = { dueAt: run.dueAt, passes: [] };
+  await runScheduled(cut, schedule({ sections: ["prequal", "signup"], profiles: ["a", "b"], together: true, parallel: 2 }), stopped, new AbortController().signal);
+  assert.equal(cut.note, "You stopped it.");
+  assert.deepEqual(stopped.calls, ["yolo a,b prequal 1,1"]);
+  assert.deepEqual(cut.passes.filter((p) => p.section === "signup").map((p) => p.note), ["Not run: the scheduled run was stopped.", "Not run: the scheduled run was stopped."]);
+
+  const failing = deps((profile, section) => yoloOf(section, profile === "a" ? ["failed", "done"] : ["failed"], today(2)));
+  await runScheduled({ dueAt: run.dueAt, passes: [] }, schedule({ sections: ["signup"], profiles: ["a", "b"], together: true, parallel: 4 }), failing, new AbortController().signal);
+  assert.deepEqual(failing.calls, ["yolo a,b signup 2,2", "retry a,b signup signup-0 signup-0"]);
+});
+
+test("a schedule's profiles at the same time are kept only for several profiles, at least one site at once each", () => {
+  const profiles: ProfileRef[] = [{ id: "a", name: "Sam" }, { id: "b", name: "Alex" }];
+  const asked = { sections: ["signup"], time: "02:00", repeat: "daily" };
+  assert.deepEqual(checkSchedule({ ...asked, profiles: ["a", "b"], parallel: 1, together: true }, profiles), { sections: ["signup"], profiles: ["a", "b"], time: "02:00", repeat: "daily", parallel: 2, together: true });
+  assert.equal(checkSchedule({ ...asked, profiles: ["a"], parallel: 3, together: true }, profiles).together, undefined, "one profile: one after another is the same");
+  assert.throws(() => checkSchedule({ ...asked, profiles: ["a", "b"], parallel: 2, together: "yes" }, profiles), /Bad schedule/);
+  assert.deepEqual(sharesOf(schedule({ parallel: 8, together: true }), 2), splitShares(Math.min(8, MAX_PARALLEL), 2), "8 as 4 and 4, on a computer that takes 8");
+  assert.deepEqual(sharesOf(schedule({ parallel: 3 }), 1), [Math.min(3, MAX_PARALLEL)]);
 });
 
 test("the store keeps each account's scheduled run apart, and a run the app closed during reads as cut short", () => {

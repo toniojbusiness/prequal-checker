@@ -38,6 +38,8 @@ export interface Settled {
   need?: Need;
   /** What the site did, after its name: "showed a bot check", "blocked the connection (ERR_CONNECTION_RESET)". */
   wall?: string;
+  /** Done as the site has the account already, for this email or this person (YoloSite.account). */
+  account?: "existing";
   /** The site didn't run, and no other is to start (`reason` says why: the free trial's sign-ups used); it stays queued, for Continue. */
   stop?: boolean;
   /**
@@ -56,8 +58,15 @@ export interface QueueDeps<L> {
   quota(adapter: Adapter, pending: number): Promise<QuotaState> | QuotaState;
   /** Runs one site, in one of the lanes, and says how it left it; `entry` is its place in the run. */
   runSite(adapter: Adapter, lane: L, entry: YoloSite): Promise<Settled>;
-  /** Where sites run, one at a time each: as many as the run takes at once. The first is the site panel. */
+  /** Where sites run, one at a time each: as many as the run takes at once. The first may be the site panel. */
   lanes: L[];
+  /**
+   * What it shares with the queues of the other profiles of a YOLO run of several at once
+   * (QueueGroup): none for a run of one profile, which has one of its own.
+   */
+  group?: QueueGroup;
+  /** The address its profile fills in, for the queues of a group that fill in the same one (QueueGroup.busy). */
+  address?: string;
   /** The least time between a site's run ending and the next starting. */
   gapMs: number;
   /** The least time between two sites starting. */
@@ -193,14 +202,15 @@ export type NextStep =
 
 /**
  * The queue's next step, its entries in order: the first that may start beside those running
- * (`running`): not the same site, no sender one of them may also get an email from, and its
+ * (`running`, those of its address), and those running for other profiles' addresses (`elsewhere`):
+ * not the same site as any, no sender one of `running` may also get an email from, and its
  * platform able to send the address one more code than those running on it may be asking for.
  * An entry whose platform won't send the address a code even with none asked for is marked as
  * waiting for codes (`deferred`), with why; one held back only by a running site isn't. One whose
  * shared platform had a site start less than `platformSpacingMs` ago (`platformStarts`) waits
  * that out, and the next one may start in its place.
  */
-export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], deps: Pick<QueueDeps<L>, "adapter" | "platformOf" | "quota"> & Partial<Pick<QueueDeps<L>, "platformSpacingMs">>, platformStarts: ReadonlyMap<string, number> = new Map()): Promise<NextStep> {
+export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], deps: Pick<QueueDeps<L>, "adapter" | "platformOf" | "quota"> & Partial<Pick<QueueDeps<L>, "platformSpacingMs">>, platformStarts: ReadonlyMap<string, number> = new Map(), elsewhere: readonly Adapter[] = []): Promise<NextStep> {
   const queued = run.sites.filter((s) => s.state === "queued");
   if (!queued.length) return { wait: "none" };
   let soonest: { until: number; reason: string } | null = null;
@@ -214,7 +224,7 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
       // Gone from the app: its run fails, saying so.
       return { start: entry, adapter: null };
     }
-    if (running.some((a) => a.id === adapter.id) || running.some((a) => sendersOverlap(sendersOf(a), sendersOf(adapter)))) {
+    if (running.some((a) => a.id === adapter.id) || elsewhere.some((a) => a.id === adapter.id) || running.some((a) => sendersOverlap(sendersOf(a), sendersOf(adapter)))) {
       held = true;
       continue;
     }
@@ -244,6 +254,120 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
 }
 
 /**
+ * What the queues of a YOLO run of several profiles at once share (docs/multi-profile-runs.md),
+ * each profile's its own: the sites running in every queue, so none runs twice at once in any of
+ * them, and two that may get the same email never wait for one at once in queues that fill in one
+ * address; the last start and each shared platform's last, so starts stay spaced as one queue's
+ * are, the queues ready to start taking turns at them; and each site's start and end, which may
+ * free the next site of another queue. A run of one profile has one of its own.
+ */
+export class QueueGroup {
+  /** The sites running now, in every queue: with their queue and the address it fills in. */
+  private readonly running = new Map<YoloSite, { adapter: Adapter | null; queue: object; address: string | undefined }>();
+  /** When the last site started, in any queue, and the last of each shared platform. */
+  lastStart = -Infinity;
+  readonly platformStarts = new Map<string, number>();
+  /** When each queue last started a site: the one that started least lately goes first. */
+  private readonly startedBy = new Map<object, number>();
+  /** The queues choosing a site to start now (want), which those that started later let go first. */
+  private readonly wanting = new Set<object>();
+  /** How often a site started or ended, in every queue, and the queues waiting for the next. */
+  private changes = 0;
+  private readonly waiting = new Set<() => void>();
+  /** The queues that let another go first (claim's "turn"), waiting for it to start or to stop choosing. */
+  private readonly turns = new Set<() => void>();
+
+  /** How many changes so far: what `ended` is given. */
+  get seen(): number {
+    return this.changes;
+  }
+
+  /** `queue` is choosing a site to start now, its claim to come (claim), or none (unwant). */
+  want(queue: object): void {
+    this.wanting.add(queue);
+  }
+
+  /** `queue` isn't choosing now (it has nothing to start, or let another go first): those that let it go first choose again. */
+  unwant(queue: object): void {
+    if (this.wanting.delete(queue)) this.wakeTurns();
+  }
+
+  /** Resolves once a queue another let go first has started a site, or stopped choosing (claim's "turn"). */
+  turn(): Promise<void> {
+    return new Promise<void>((resolve) => this.turns.add(resolve));
+  }
+
+  /**
+   * Takes `adapter`'s site to start now for `queue` (`entry`, its place in its run), unless another
+   * queue started one since `queue` chose it that it must now wait for: a start less than
+   * `spacingMs` ago, the same site, one that may get the same email in a queue of `address`, or
+   * a site of its shared `platform` less than its spacing ago ("busy": it chooses again). Or
+   * ("turn") another queue is choosing too that started a site less lately: that one goes first,
+   * and this one waits for it (turn). A queue alone in its group always has it.
+   */
+  claim(entry: YoloSite, adapter: Adapter | null, queue: object, address: string | undefined, rules: { spacingMs: number; platform?: Platform; platformSpacingMs: number }): "taken" | "busy" | "turn" {
+    const now = Date.now();
+    const last = this.startedBy.get(queue) ?? -Infinity;
+    if ([...this.wanting].some((other) => other !== queue && (this.startedBy.get(other) ?? -Infinity) < last)) return "turn";
+    if (now < this.lastStart + rules.spacingMs) return "busy";
+    if (adapter) {
+      const { running, elsewhere } = this.busy(queue, address);
+      if (running.some((a) => a.id === adapter.id) || elsewhere.some((a) => a.id === adapter.id)) return "busy";
+      if (running.some((a) => sendersOverlap(sendersOf(a), sendersOf(adapter)))) return "busy";
+      if (rules.platform?.shared && now < (this.platformStarts.get(rules.platform.id) ?? -Infinity) + rules.platformSpacingMs) return "busy";
+    }
+    this.running.set(entry, { adapter, queue, address });
+    this.lastStart = now;
+    this.startedBy.set(queue, now);
+    if (adapter && rules.platform) this.platformStarts.set(rules.platform.id, now);
+    this.wanting.delete(queue);
+    this.changed();
+    return "taken";
+  }
+
+  /** A site's run ended: the queues waiting go on. */
+  end(entry: YoloSite): void {
+    this.running.delete(entry);
+    this.changed();
+  }
+
+  /** Resolves once a site has started or ended, in any queue, since `seen`. */
+  ended(seen: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      if (this.changes !== seen) resolve();
+      else this.waiting.add(resolve);
+    });
+  }
+
+  private changed(): void {
+    this.changes++;
+    for (const wake of [...this.waiting]) wake();
+    this.waiting.clear();
+    this.wakeTurns();
+  }
+
+  private wakeTurns(): void {
+    for (const wake of [...this.turns]) wake();
+    this.turns.clear();
+  }
+
+  /**
+   * The sites running that `queue`'s next must wait for (nextStep): its own and those of queues of
+   * the same address (`running`), and the others' (`elsewhere`), which only the same site waits for.
+   */
+  busy(queue: object, address: string | undefined): { running: Adapter[]; elsewhere: Adapter[] } {
+    const running: Adapter[] = [];
+    const elsewhere: Adapter[] = [];
+    for (const site of this.running.values()) {
+      if (!site.adapter) continue;
+      const mine = site.queue === queue || (address !== undefined && site.address !== undefined && site.address.toLowerCase() === address.toLowerCase());
+      (mine ? running : elsewhere).push(site.adapter);
+    }
+    return { running, elsewhere };
+  }
+}
+
+/**
  * Runs a YOLO run's queued sites in order, as many at once as it has lanes, until they end or
  * Stop is clicked (run.stopping), then marks the run ended. Each site starts no sooner than
  * `spacingMs` after the last started and `gapMs` after the last ended, and `platformSpacingMs`
@@ -256,18 +380,13 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
 export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<void> {
   const free = [...deps.lanes];
   const running = new Map<YoloSite, Adapter | null>();
-  /** How many sites' runs have ended, and what wakes the queue waiting for the next to. */
-  let ends = 0;
-  let wake: () => void = () => {};
-  /** Resolves once a site's run has ended since the queue saw `ends` at `seen`. */
-  const ended = (seen: number) => new Promise<void>((resolve) => {
-    if (ends !== seen) resolve();
-    else wake = resolve;
-  });
+  /** The other profiles' queues' sites, starts and ends, where it is one of several (QueueDeps.group). */
+  const group = deps.group ?? new QueueGroup();
+  /** This queue, in the group. */
+  const queue = {};
+  const ended = (seen: number) => group.ended(seen);
   let wallUntil = 0;
-  let lastStart = -Infinity;
   let lastEnd = -Infinity;
-  const platformStarts = new Map<string, number>();
   const wallMs = deps.wallWaitMs ?? WALL_WAIT_MS;
 
   /** Waits `ms`; with `endable`, or until Stop or the user's Go on now; with `seen`, or until a site's run ends since then. */
@@ -286,8 +405,6 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     delete entry.deferred;
     entry.state = "running";
     entry.startedAt = new Date().toISOString();
-    lastStart = Date.now();
-    if (adapter) platformStarts.set(deps.platformOf(adapter).id, lastStart);
     deps.publish(run);
     // Set first: a run that fails at once ends before the line after this one.
     running.set(entry, adapter);
@@ -306,9 +423,8 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
         deps.log?.(`YOLO ${entry.id} deferred: ${settled.deferred.reason}`);
         running.delete(entry);
         free.push(lane);
-        ends++;
         deps.publish(run);
-        wake();
+        group.end(entry);
         return;
       }
       if (settled.stop) {
@@ -320,15 +436,16 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
         deps.log?.(`YOLO stopped: ${settled.reason}`);
         running.delete(entry);
         free.push(lane);
-        ends++;
         deps.publish(run);
-        wake();
+        group.end(entry);
         return;
       }
       entry.state = settled.state;
       entry.reason = settled.reason;
       if (settled.need) entry.need = settled.need;
       else delete entry.need;
+      if (settled.account) entry.account = settled.account;
+      else delete entry.account;
       entry.endedAt = new Date().toISOString();
       lastEnd = Date.now();
       deps.log?.(`YOLO ${entry.id} ${entry.state}: ${entry.reason}${settled.wall ? ` (bot wall: ${settled.wall})` : ""}`);
@@ -338,9 +455,8 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
       }
       running.delete(entry);
       free.push(lane);
-      ends++;
       deps.publish(run);
-      wake();
+      group.end(entry);
     })();
   };
 
@@ -349,8 +465,10 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
   /** Whether Gmail has been looked in once more for the emails that didn't come (QueueDeps.emailCame). */
   let swept = !deps.emailCame;
   for (;;) {
-    const seen = ends;
+    const seen = group.seen;
     const more = run.sites.some((s) => s.state === "queued");
+    // Choosing a site to start only while the spacing is waited out and the next is chosen, below.
+    if (run.stopping || !more || !free.length || wallUntil > Date.now()) group.unwant(queue);
     if (run.stopping || !more) {
       if (running.size) {
         await ended(seen);
@@ -419,16 +537,38 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
       deps.publish(run);
       continue;
     }
-    const spaced = Math.max(lastStart + deps.spacingMs, lastEnd + deps.gapMs) - Date.now();
+    const spaced = Math.max(group.lastStart + deps.spacingMs, lastEnd + deps.gapMs) - Date.now();
     if (spaced > 0) {
+      // Waiting its turn to start: a queue that started more lately lets it go first then.
+      group.want(queue);
       await pause(spaced, false);
       continue;
     }
-    const step = await nextStep(run, [...running.values()].filter((a) => a !== null), deps, platformStarts);
+    const busy = group.busy(queue, deps.address);
+    group.want(queue);
+    let step: NextStep;
+    try {
+      step = await nextStep(run, busy.running, deps, group.platformStarts, busy.elsewhere);
+    } catch (err) {
+      // Never left choosing: the other profiles' queues would wait for it.
+      group.unwant(queue);
+      throw err;
+    }
     if ("start" in step) {
-      start(step.start, step.adapter);
+      // Another profile's queue may have started a site it must wait for while this one chose:
+      // then it chooses again. One that started less lately, choosing too, goes first.
+      const rules = { spacingMs: deps.spacingMs, platformSpacingMs: deps.platformSpacingMs, ...(step.adapter ? { platform: deps.platformOf(step.adapter) } : {}) };
+      const claimed = group.claim(step.start, step.adapter, queue, deps.address, rules);
+      if (claimed === "taken") {
+        start(step.start, step.adapter);
+        continue;
+      }
+      // Not choosing while it waits: a queue that let this one go first goes on.
+      group.unwant(queue);
+      if (claimed === "turn") await group.turn();
       continue;
     }
+    group.unwant(queue);
     if (step.wait === "none") continue;
     if (step.wait === "spaced") {
       await pause(step.until - Date.now(), false, seen);
@@ -460,6 +600,7 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     delete run.waiting;
     deps.publish(run);
   }
+  group.unwant(queue);
   delete run.waiting;
   run.endedAt = new Date().toISOString();
   deps.publish(run);

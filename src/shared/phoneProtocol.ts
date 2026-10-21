@@ -135,6 +135,11 @@ export interface StateMessage {
   choices: StartChoice[];
   /** How many sites a YOLO run may take at once. */
   maxParallel: number;
+  /**
+   * The computer starts a YOLO run of several profiles at once, sharing maxParallel between them
+   * (a start's `profiles`): an older version's doesn't, and starts the first profile's alone.
+   */
+  together?: boolean;
   running: RunningView | null;
   prompts: PromptView[];
   /** The scheduled run: what it runs and when it next starts. */
@@ -175,13 +180,24 @@ export interface PushSubscriptionJson {
 export type PhoneCommand =
   | { t: "hello" }
   | { t: "plan"; profileId: string; scope: YoloScope }
-  | { t: "start"; profileId: string; scope: YoloScope; count: number; parallel: number }
+  | { t: "start"; profileId: string; scope: YoloScope; count: number; parallel: number; profiles?: PhoneShare[] }
   | { t: "scheduleNow" }
   | { t: "stop" }
   | { t: "answer"; prompt: string; code?: string; answers?: Array<{ question: string; answer: string }> }
   | { t: "skip"; prompt: string }
   | { t: "question"; site: string; question: string; answer: string }
   | { t: "push"; subscription: PushSubscriptionJson | null };
+
+/**
+ * One profile's part of a YOLO run of several at once started from the phone: its sites, as its
+ * plan counted them, and how many at once. A start's `profileId`, `count` and `parallel` are its
+ * first's, for a computer that starts one profile's alone (StateMessage.together).
+ */
+export interface PhoneShare {
+  profileId: string;
+  count: number;
+  parallel: number;
+}
 
 /** A plain string of at most `max` characters, no control characters, or null. */
 function text(value: unknown, max: number): string | null {
@@ -218,8 +234,18 @@ export function commandOf(message: Record<string, unknown>): PhoneCommand | null
     case "start": {
       const profileId = id(message.profileId);
       const { scope, count, parallel } = message;
-      if (!profileId || !isPhoneScope(scope) || !Number.isInteger(count) || (count as number) < 0 || !Number.isInteger(parallel) || (parallel as number) < 1 || (parallel as number) > 20) return null;
-      return { t: "start", profileId, scope, count: count as number, parallel: parallel as number };
+      const whole = (n: unknown, min: number) => Number.isInteger(n) && (n as number) >= min && (n as number) <= 1_000_000;
+      if (!profileId || !isPhoneScope(scope) || !whole(count, 0) || !whole(parallel, 1) || (parallel as number) > 20) return null;
+      const start: PhoneCommand = { t: "start", profileId, scope, count: count as number, parallel: parallel as number };
+      if (message.profiles === undefined) return start;
+      if (!Array.isArray(message.profiles) || !message.profiles.length || message.profiles.length > 20) return null;
+      const profiles: PhoneShare[] = [];
+      for (const share of message.profiles as Array<Record<string, unknown> | null>) {
+        const shareId = id(share?.profileId);
+        if (!shareId || !whole(share?.count, 0) || !whole(share?.parallel, 1) || (share!.parallel as number) > 20 || profiles.some((p) => p.profileId === shareId)) return null;
+        profiles.push({ profileId: shareId, count: share!.count as number, parallel: share!.parallel as number });
+      }
+      return { ...start, profiles };
     }
     case "answer": {
       const prompt = id(message.prompt);

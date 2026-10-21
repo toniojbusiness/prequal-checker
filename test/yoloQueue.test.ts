@@ -8,7 +8,7 @@ import { type YoloRun, yoloLeft } from "../src/shared/types";
 import type { Adapter } from "../src/main/adapters/types";
 import type { QuotaState } from "../src/main/codeQuota";
 import type { Platform } from "../src/main/platforms";
-import { MAX_PARALLEL, nextStep, PARALLEL_CEILING, PARALLEL_FLOOR, parallelLimit, runQueue, sendersOverlap, WALL_WAIT_MS, type QueueDeps, type Settled } from "../src/main/yoloQueue";
+import { MAX_PARALLEL, nextStep, PARALLEL_CEILING, PARALLEL_FLOOR, parallelLimit, QueueGroup, runQueue, sendersOverlap, WALL_WAIT_MS, type QueueDeps, type Settled } from "../src/main/yoloQueue";
 
 const site = (id: string, from?: string[], platform?: string): Adapter => ({
   kind: "signup", id, name: id, startUrl: `https://${id}.example/`, allowedDomains: [`${id}.example`],
@@ -221,7 +221,7 @@ test("a run the user started runs its failed sites once more at its end, after t
       case "cert": return { state: "failed", reason: "net::ERR_CERT_DATE_INVALID loading https://cert.example/" };
       case "bug": return { state: "failed", reason: "Page script failed: TypeError: (el.value || \"\").trim is not a function" };
       case "wall": return { state: "skipped", reason: "bot check" };
-      case "person": return { state: "skipped", reason: "This person already has an account here (another profile, Sam), and the site allows one per person, so it is skipped for this profile." };
+      case "person": return { state: "done", reason: "Account already exists: this person has one here (another profile, Sam), and the site allows one per person.", account: "existing" };
       default: return { state: "done", reason: "Sign-up sent." };
     }
   };
@@ -237,6 +237,8 @@ test("a run the user started runs its failed sites once more at its end, after t
   const flaky = run.sites.find((s) => s.id === "flaky")!;
   assert.equal(flaky.state, "done");
   assert.equal(flaky.retried, true);
+  assert.equal(flaky.account, undefined);
+  assert.equal(run.sites.find((s) => s.id === "person")!.account, "existing", "its account already there, kept with the entry");
   assert.ok(run.retriedAt && run.endedAt);
   assert.equal(run.waiting, undefined);
 });
@@ -451,6 +453,58 @@ test("a site that says stop (the free trial's sign-ups used) isn't run: the queu
   assert.equal(run.sites[2]?.startedAt, undefined, "the refused site is left as it was");
   assert.deepEqual([run.stopping, run.stoppedFor, !!run.endedAt], [true, USED_UP, true]);
   assert.ok(!d.ran.some((r) => r.id > "c"), "no site after it starts");
+});
+
+test("several profiles' queues at once never run the same site twice at once in any of them, each in its own lanes", async () => {
+  const sites = ["a", "b", "c", "d"].map((id) => site(id));
+  const group = new QueueGroup();
+  const runs = [newRun(sites), newRun(sites)];
+  // Each queue's sites, as its own deps see them, timed from the same start.
+  const both = [deps(sites, { lanes: [0, 1], group, address: "sam@example.com" }), deps(sites, { lanes: [2, 3], group, address: "jr@example.com" })];
+  await Promise.all(runs.map((run, i) => runQueue(run, both[i]!)));
+  const ran = both.flatMap((d) => d.ran);
+  assert.equal(ran.length, 8, "every site once for each profile");
+  for (const a of ran) for (const b of ran) if (a !== b && a.id === b.id) assert.ok(!overlap(a, b), `${a.id} ran twice at once`);
+  for (const [i, d] of both.entries()) assert.ok(d.ran.every((r) => [i * 2, i * 2 + 1].includes(r.lane)), "each in its own lanes");
+  assert.ok(runs.every((run) => run.endedAt && run.sites.every((s) => s.state === "done")));
+});
+
+test("several profiles' queues space their starts as one queue does, and a shared platform's across them", async () => {
+  const sites = ["a", "b", "c"].map((id) => site(id, undefined, "shopify"));
+  const group = new QueueGroup();
+  const both = [deps(sites, { lanes: [0, 1], group, spacingMs: 0, platformSpacingMs: 40, ms: 10 }), deps(sites.map((a) => ({ ...a, id: `${a.id}2`, name: `${a.name}2` })), { lanes: [2, 3], group, spacingMs: 0, platformSpacingMs: 40, ms: 10 })];
+  const second = sites.map((a) => ({ ...a, id: `${a.id}2`, name: `${a.name}2` }));
+  await Promise.all([runQueue(newRun(sites), both[0]!), runQueue(newRun(second), both[1]!)]);
+  const starts = both.flatMap((d) => d.ran.map((r) => r.start)).sort((x, y) => x - y);
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i]! - starts[i - 1]! >= 35, `two Shopify sites started ${starts[i]! - starts[i - 1]!} ms apart: ${starts.join(", ")}`);
+});
+
+test("several profiles' queues take turns at starts: one whose sites end at once doesn't take them all", async () => {
+  const sites = ["a", "b", "c", "d"].map((id) => site(id));
+  const second = sites.map((a) => ({ ...a, id: `${a.id}2`, name: `${a.name}2` }));
+  const group = new QueueGroup();
+  const order: string[] = [];
+  const quick = (list: Adapter[], who: string) => deps(list, { lanes: [0, 1], group, spacingMs: 20, outcome: async (a) => {
+    order.push(who);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    return { state: "needs-user", reason: "Please choose your home park." };
+  } });
+  await Promise.all([runQueue(newRun(sites), quick(sites, "sam")), runQueue(newRun(second), quick(second, "jr"))]);
+  assert.equal(order.length, 8);
+  // Never one profile's three in a row while the other had sites to start.
+  assert.doesNotMatch(order.slice(0, 6).join(","), /(sam,sam,sam|jr,jr,jr)/, order.join(","));
+});
+
+test("two sites that may get the same email wait for each other across queues of one address, not of two", async () => {
+  const sites = [site("x", ["codes@mail.example"]), site("y", ["codes@mail.example"])];
+  const run = async (addresses: [string, string]) => {
+    const group = new QueueGroup();
+    const both = addresses.map((address, i) => deps([sites[i]!], { lanes: [i], group, address, ms: 60 }));
+    await Promise.all(both.map((d, i) => runQueue(newRun([sites[i]!]), d)));
+    return overlap(both[0]!.ran[0]!, both[1]!.ran[0]!);
+  };
+  assert.equal(await run(["sam@example.com", "Sam@Example.com"]), false, "one inbox: each code goes to the site that asked");
+  assert.equal(await run(["sam@example.com", "jr@example.com"]), true, "two inboxes: each its own");
 });
 
 test("the most sites at once is set by the computer's memory and cores, 2 to 8", () => {

@@ -333,6 +333,24 @@ export function withProfile<T>(name: string, work: () => T): T {
   return runIn.run(entry, work);
 }
 
+/**
+ * Runs `work` in the account's profile `id`, whatever the one in use, as withProfile does: for
+ * each profile's part of a YOLO run of several profiles at once (main.ts runYolos).
+ */
+export function withProfileId<T>(id: string, work: () => T): T {
+  if (!current) throw new Error(vault && !account ? SIGNED_OUT : "Profiles aren't open yet");
+  if ((runIn.getStore() ?? current).id === id) return work();
+  const entry = entryOf(readIndex(), id);
+  mkdirSync(dirOf(entry.id), { recursive: true });
+  return runIn.run(entry, work);
+}
+
+/** The profile the sidebar shows, the account's in use, whatever profile a run of another's is in (withProfile, withProfileId). */
+export function activeProfileId(): string {
+  if (!current) throw new Error(vault && !account ? SIGNED_OUT : "Profiles aren't open yet");
+  return current.id;
+}
+
 function use(entry: Entry): void {
   mkdirSync(dirOf(entry.id), { recursive: true });
   current = entry;

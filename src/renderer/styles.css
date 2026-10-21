@@ -3358,6 +3358,70 @@ kbd {
   font-weight: 600;
 }
 
+/* The confirmation's profiles: one a line, its sites counted, and where several run at once, its share of Sites at once. */
+.yolo-profiles {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.yolo-profiles legend {
+  padding: 0;
+  margin-bottom: 2px;
+  font-size: var(--text-sm);
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.yolo-profile-list {
+  display: grid;
+  gap: 2px;
+}
+
+.yolo-profile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.yolo-profile .include-done {
+  min-width: 0;
+}
+
+.yolo-profile .profile-pick-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yolo-profile .tab-count {
+  margin-left: 0;
+}
+
+.yolo-profile input:disabled ~ span {
+  color: var(--muted);
+}
+
+.yolo-share {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.yolo-profiles .parallel-note {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
 .yolo-summary {
   color: var(--muted);
 }
@@ -3570,9 +3634,92 @@ kbd {
 }
 
 /* A long group's Show all, under its first few rows. */
-.needs-list + .more {
+.needs-list + .more,
+#needs-marked-more .more {
   margin: 2px 0 0;
   font-size: var(--text-sm);
+}
+
+/* The sites marked done from here, folded under the groups, each with its Undo. */
+.needs-marked {
+  margin-top: 12px;
+}
+
+.needs-groups:empty + .needs-marked {
+  margin-top: 0;
+}
+
+.needs-marked summary {
+  width: fit-content;
+  font-size: var(--text-sm);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.needs-marked summary .tab-count {
+  margin-left: 6px;
+}
+
+.needs-marked summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
+}
+
+.needs-marked .needs-list {
+  margin-top: 2px;
+}
+
+/* Mark all done's confirm and Undo, under the card's head. */
+#needs-mark,
+#yolo-mark {
+  margin: 0 0 10px;
+}
+
+#yolo-mark {
+  margin-top: 8px;
+}
+
+/* A run of several profiles at once: each profile's part, a line and a meter while it goes on. */
+.yolo-parts {
+  list-style: none;
+  display: grid;
+  margin: 0 0 var(--space-2);
+  padding: 0;
+}
+
+.yolo-part {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0;
+}
+
+.yolo-part + .yolo-part {
+  border-top: 1px solid var(--border);
+}
+
+.yolo-part-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.yolo-part-count {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.yolo-part .yolo-reason {
+  margin-top: 0;
+}
+
+.yolo-reason .link,
+.yolo-summary .link {
+  font-size: inherit;
 }
 
 /* Two lines at most, the whole reason as the tooltip. */
