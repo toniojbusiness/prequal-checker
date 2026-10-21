@@ -1219,6 +1219,14 @@ export interface PlanView {
   followedBy: "run" | null;
   /** How often the subscription bills: Pro (or Business) each month, Pro each year; null on Run, or with no subscription. */
   interval: "month" | "year" | null;
+  /**
+   * What a renewing subscription's renewals take off from the next one: a percent (100: free) or an
+   * amount in US cents, until `until` (the first renewal charged in full again; null for good).
+   * Null or absent with none, from a backend before discounts, and for a cancelled subscription.
+   */
+  discount?: { percentOff: number | null; amountOffCents: number | null; until: string | null } | null;
+  /** What the next renewal (at `periodEnd`) charges, in US cents, where the subscription has a discount and Stripe said; null or absent otherwise. */
+  nextChargeCents?: number | null;
 }
 
 /**

@@ -324,7 +324,15 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
   payment, for `PAST_DUE`; null otherwise), and `followedBy`: `run` for a Pro subscription the
   account moved to Run from (`CANCELLED`, on until `currentPeriodEnd`, then Run: from that time
   the answer is Run's, `ACTIVE`, though Stripe's event saying Pro ended may not have come yet),
-  null otherwise. OneProfile Run is a card saved through Stripe and no subscription: `ACTIVE`,
+  null otherwise. `discount`, for an `ACTIVE` subscription with a discount on its renewals from
+  the next (a promo code taken at checkout, or a coupon the owner put on it in Stripe's
+  Dashboard): `percentOff` (above 0, to 100: 100 is free) or `amountOffCents`, the other null, and
+  `until`, the first renewal charged in full again (null: for good); null otherwise, and once none
+  is left for the next renewal. `nextChargeCents`: what that next renewal, at `currentPeriodEnd`,
+  charges, from Stripe's preview of its invoice (after the discount and any credit on the balance),
+  for a subscription with a `discount`; null otherwise, or where the preview couldn't be read. For
+  the Account card: "Pro plan · free until Nov 17, 2027 · next charge $0 on Nov 17".
+  OneProfile Run is a card saved through Stripe and no subscription: `ACTIVE`,
   `plan` `run`, until the account moves to Pro. Null with neither.
 - `account.usage`, on OneProfile Run (its card saved through Stripe): `runs`, the runs charged this
   calendar month (UTC) whose first site started (`POST /runs`, `POST /runs/{runId}/begin`; a new
@@ -1350,22 +1358,36 @@ Errors: `400 bad_request`, `404 run_not_found`, `409 run_begun`, the device and 
 Open to the internet, as Stripe calls it, but every request must carry Stripe's
 `Stripe-Signature` over its exact body (as API Gateway passes it, base64 or not), made with the
 endpoint's signing secret (the stack's `PaymentWebhookSecret`) within 5 minutes of its time;
-anything else is refused before anything is read. The only writer of an account's subscription.
+anything else is refused before anything is read. The only writer of an account's subscription,
+but for the discount `GET /me` fills in on an item written before discounts were.
 
 For each event it acts on, `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
-`customer.subscription.created`, `updated` and `deleted`, `invoice.created`, `invoice.paid` and
+`customer.subscription.created`, `updated` and `deleted`, `customer.discount.created`, `updated`
+and `deleted` (a subscription's discount), `invoice.created`, `invoice.paid` and
 `invoice.payment_failed`, the subscription (or the Checkout session) is read again from Stripe's
 API, so what is written is what Stripe says now, whatever the event said or the order the events
 came in:
 
 | Stripe's status | The `SUBSCRIPTION` item |
 | --- | --- |
-| `active`, `trialing` | `ACTIVE` until `currentPeriodEnd` (with `interval`, its price's: Pro monthly or yearly, a move between them in the portal written as it is made); `CANCELLED` with `currentPeriodEnd` its end when it is set to end then (`cancel_at_period_end`, `cancel_at`), `followedBy` `run` where a move to Run set it so (its metadata's `oneprofile_run_from` is that end) |
+| `active`, `trialing` | `ACTIVE` until `currentPeriodEnd` (with `interval`, its price's: Pro monthly or yearly, a move between them in the portal written as it is made; and `discount` and `nextChargeCents`, below); `CANCELLED` with `currentPeriodEnd` its end when it is set to end then (`cancel_at_period_end`, `cancel_at`), `followedBy` `run` where a move to Run set it so (its metadata's `oneprofile_run_from` is that end) |
 | `past_due` | `PAST_DUE`, `pastDueSince` the first failed payment's event (kept while it stays past due): access for 3 days from it |
 | `canceled` | `CANCELLED`, `currentPeriodEnd` when it ended: no access from then; or, ended at the time a move to Run set, Run's item (`ACTIVE`, `plan` `run`) |
 | `unpaid`, `paused` | `EXPIRED`: no access |
 | `incomplete` | unchanged (its first payment is on its way): a trial goes on as it was |
 | `incomplete_expired` | `EXPIRED` if it is the item's subscription, else unchanged |
+
+An `ACTIVE` subscription's discount is its first discount's coupon (read with the subscription,
+`discounts.source.coupon` expanded), as it comes to on the renewals from the next, as Stripe applies
+it: a coupon used once, still on the subscription (Stripe takes it off as an invoice uses it),
+until the renewal after the next; a repeating one until the first renewal from its end on (each
+renewal before its end is discounted; one at its end, as a checkout's coupon's last month ends,
+is charged in full); a forever one for good. Renewals are counted on the billing cycle's
+anchor (its day of the month, or the month's last, and its time, in UTC). None is written where
+none is left for the next renewal, for an amount in another currency than US dollars, or for a
+price billing other than each month or each year. With one, the next renewal's charge is read from
+Stripe's preview of its invoice (`nextChargeCents`); a preview that fails is logged (`next charge
+not read`) and the subscription is written without it.
 
 The account is the one the customer is linked to (GSI1), or for a customer linked to none, the
 checkout's `client_reference_id` (or the subscription's metadata), linking it. An event already

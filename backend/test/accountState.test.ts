@@ -177,6 +177,8 @@ test("the subscription's answer: its status, plan, period, whether it cancels at
     cancelAtPeriodEnd: false,
     graceEndsAt: "2026-10-16T08:30:00Z",
     followedBy: null,
+    discount: null,
+    nextChargeCents: null,
   });
   const cancelled = status({ account: accepted, subscription: subscription("CANCELLED", { cancelAtPeriodEnd: true }) }).subscription;
   assert.equal(cancelled?.cancelAtPeriodEnd, true);
@@ -187,6 +189,17 @@ test("the subscription's answer: its status, plan, period, whether it cancels at
   assert.equal(status({ account: accepted, subscription: { status: "ACTIVE", plan: "pro", interval: "year" } }).subscription?.interval, "year");
   assert.equal(status({ account: accepted, subscription: { status: "ACTIVE", plan: "pro", interval: "fortnight" } }).subscription?.interval, "month");
   assert.equal(status({ account: accepted }).subscription, null);
+});
+
+test("an active subscription's discount is said with what its next renewal charges; a cancelled one's, and a charge without a discount, aren't", () => {
+  const free = { percentOff: 100, amountOffCents: null, until: "2027-11-17T08:00:00Z" };
+  const active = status({ account: accepted, subscription: { status: "ACTIVE", plan: "pro", currentPeriodEnd: "2026-11-17T08:00:00Z", discount: free, nextChargeCents: 0 } }).subscription;
+  assert.deepEqual([active?.discount, active?.nextChargeCents], [free, 0]);
+  const unread = status({ account: accepted, subscription: { status: "ACTIVE", plan: "pro", discount: { percentOff: 20, amountOffCents: null, until: null } } }).subscription;
+  assert.deepEqual([unread?.discount, unread?.nextChargeCents], [{ percentOff: 20, amountOffCents: null, until: null }, null], "Stripe's preview not read: no charge to say");
+  const cancelled = status({ account: accepted, subscription: { status: "CANCELLED", plan: "pro", currentPeriodEnd: ms(86_400_000), cancelAtPeriodEnd: true, discount: free, nextChargeCents: 0 } }).subscription;
+  assert.deepEqual([cancelled?.discount, cancelled?.nextChargeCents], [null, null]);
+  assert.equal(status({ account: accepted, subscription: { status: "ACTIVE", plan: "pro", nextChargeCents: 19900 } }).subscription?.nextChargeCents, null);
 });
 
 test("the plan is the subscription's, or else the trial's, and none that isn't a plan", () => {

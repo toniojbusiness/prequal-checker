@@ -63,9 +63,22 @@ export interface AccountStatus {
   trial: { plan: PlanId | null; startedAt: string; signups: number; signupsUsed: number; signupsLeft: number } | null;
   /**
    * `interval`: how often it bills (a month or a year; null for Run's, which charges by the run);
-   * `followedBy`: the plan that follows a cancelled one at its end (Run, where the account moved to it).
+   * `followedBy`: the plan that follows a cancelled one at its end (Run, where the account moved to it);
+   * `discount`: what an active one's renewals take off from the next, until when (payments.ts,
+   * ProviderDiscount); `nextChargeCents`: what its next renewal, at `currentPeriodEnd`, charges, where
+   * it has a discount and Stripe's preview said.
    */
-  subscription: { status: string; plan: PlanId | null; interval: Interval | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null; followedBy: PlanId | null } | null;
+  subscription: {
+    status: string;
+    plan: PlanId | null;
+    interval: Interval | null;
+    currentPeriodEnd: string | null;
+    cancelAtPeriodEnd: boolean;
+    graceEndsAt: string | null;
+    followedBy: PlanId | null;
+    discount: { percentOff: number | null; amountOffCents: number | null; until: string | null } | null;
+    nextChargeCents: number | null;
+  } | null;
   /** The owner's grant of tester access, running or not, and how it stands; null for an account never made a tester. */
   tester: { state: GrantState; grantedAt: string; endsAt: string | null; cancelledAt: string | null } | null;
   /** The owner's invitation to OneProfile Business, running or not, and how it stands (business.ts); null for an account never invited. Its note is the owner's alone. */
@@ -137,6 +150,8 @@ export function accountStatus(record: StatusInput, now: Date): AccountStatus {
           cancelAtPeriodEnd: subscription.cancelAtPeriodEnd === true,
           graceEndsAt: Number.isFinite(graceEnds) ? timestamp(new Date(graceEnds)) : null,
           followedBy: planOf(subscription.followedBy),
+          discount: subscription.status === "ACTIVE" && subscription.discount ? { percentOff: subscription.discount.percentOff ?? null, amountOffCents: subscription.discount.amountOffCents ?? null, until: subscription.discount.until ?? null } : null,
+          nextChargeCents: subscription.status === "ACTIVE" && subscription.discount && typeof subscription.nextChargeCents === "number" ? subscription.nextChargeCents : null,
         }
       : null,
     tester: tester && grant ? { state: grant, grantedAt: tester.grantedAt, endsAt: tester.endsAt ?? null, cancelledAt: tester.cancelledAt ?? null } : null,

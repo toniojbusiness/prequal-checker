@@ -2,18 +2,21 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { accessOf, limitsOf } from "../lib/accountCheck.ts";
 import { type AccountRecord, type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { accountStatus, type TrialRefused } from "../lib/accountState.ts";
+import { withDiscount } from "../lib/billing.ts";
 import { type Caller, signedIn, signedOutRefusal } from "../lib/caller.ts";
 import { computerKeyFromEnvironment } from "../lib/computers.ts";
 import { standingOf, swapsLeft } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
-import { PLAN_PRICES_CENTS } from "../lib/payments.ts";
+import { type PaymentProvider, PLAN_PRICES_CENTS } from "../lib/payments.ts";
 import { type Limits, type PlanId, RUN_PLAN, TRIAL_PLAN, TRIAL_SIGNUPS } from "../lib/plans.ts";
 import { newProfileSalt, personSwapsLeft } from "../lib/profiles.ts";
 import { accountPromotionView, activePromotion } from "../lib/promotions.ts";
 import { computersOf, newReferralCode, referralView } from "../lib/referrals.ts";
 import { chargedIn, monthEnd, runCustomer, runsIn } from "../lib/runs.ts";
 import { severalSessions, sessionView } from "../lib/session.ts";
+import { stripeFromEnvironment } from "../lib/stripe.ts";
+import { type Subscriptions, subscriptionsFromEnvironment } from "../lib/subscriptions.ts";
 import { CURRENT_TERMS, termsOf } from "../lib/terms.ts";
 
 export interface MeOptions {
@@ -23,6 +26,9 @@ export interface MeOptions {
   computerKey?: (machineKey: string) => Promise<string>;
   /** Makes a new referral code: newReferralCode's, or a test's. */
   newCode?: () => string;
+  /** The payment provider and the table's subscriptions, for the discount of a subscription written before discounts were (withDiscount). */
+  provider?: PaymentProvider;
+  subscriptions?: Subscriptions;
   log?: Log;
 }
 
@@ -54,6 +60,10 @@ export interface MeOptions {
  * runs are charged with (`account.promotion`, promotions.ts). It records the computer the app
  * asks from (its machine key, keyed as a trial's is), which a referral between two accounts on it
  * is refused for.
+ *
+ * An active Stripe subscription written before discounts were has its discount read from Stripe
+ * once (nothing changed there) and filled in on its item (billing.ts, withDiscount), so the Account
+ * card says a discount given before the release from the first GET /me after it.
  */
 export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
   const now = options.now ?? (() => new Date());
@@ -75,6 +85,7 @@ export function meHandler(accounts: () => Accounts, options: MeOptions = {}) {
       const computerKey = (machineKey: string) => (computer ??= keyOf(machineKey));
       let trialRefused: TrialRefused | undefined;
       if (trialDue(record, caller)) ({ record, trialRefused } = await startTrial(table, caller, record, at, computerKey, log));
+      record = { ...record, subscription: await withDiscount(caller.userId, record.subscription, { provider: () => options.provider ?? stripeFromEnvironment(), subscriptions: () => options.subscriptions ?? subscriptionsFromEnvironment(), log }) };
 
       const status = accountStatus({ ...record, owner: caller.owner, ...(trialRefused ? { trialRefused } : {}) }, at);
       const entitlements = status.role === "owner" || status.plan ? await limitsOf(status, planItem, record.entitlements) : null;

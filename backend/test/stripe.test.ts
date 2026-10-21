@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Stripe from "stripe";
 import { SignatureInvalid } from "../src/lib/payments.ts";
-import { paymentOf, PORTAL_METADATA_KEY, PORTAL_SETTINGS, providerSubscriptionOf, SIGNATURE_TOLERANCE_SECONDS, STRIPE_API_VERSION, stripeProvider, switchQuoteOf, webhookEventOf } from "../src/lib/stripe.ts";
+import { paymentOf, PORTAL_METADATA_KEY, PORTAL_SETTINGS, providerSubscriptionOf, renewalAfter, SIGNATURE_TOLERANCE_SECONDS, STRIPE_API_VERSION, stripeProvider, switchQuoteOf, webhookEventOf } from "../src/lib/stripe.ts";
 
 const SECRET = "whsec_test_secret_of_the_tests_0123456789";
 const period = { current_period_start: 1_791_979_200, current_period_end: 1_794_657_600 };
@@ -47,6 +47,7 @@ test("a subscription is read with its period from its item, its plan from its pr
     itemId: "si_1",
     runFrom: null,
     priceAccount: null,
+    discount: null,
   });
   assert.equal(providerSubscriptionOf(stripeSubscription({ metadata: { userId: "user-123", plan: "pro", oneprofile_run_from: "2026-11-14T12:00:00Z" } })).runFrom, "2026-11-14T12:00:00Z", "where a move to Run was asked for");
   assert.equal(providerSubscriptionOf(stripeSubscription({ cancel_at_period_end: true })).cancelsAt, "2026-11-14T12:00:00Z");
@@ -59,6 +60,44 @@ test("a subscription is read with its period from its item, its plan from its pr
   assert.deepEqual([providerSubscriptionOf(yearly).plan, providerSubscriptionOf(yearly).interval], ["pro", "year"], "Pro yearly is Pro");
   const twoYears = stripeSubscription({ items: { object: "list", data: [{ id: "si_1", ...period, price: { id: "price_2y", lookup_key: null, metadata: { plan: "pro" }, recurring: { interval: "year", interval_count: 2 } } }] } as unknown as Stripe.Subscription["items"] });
   assert.equal(providerSubscriptionOf(twoYears).interval, null, "no interval of ours");
+});
+
+/** A discount on the subscription, expanded as it is read: its coupon's `coupon`, put on at `start` (seconds), ending at `end`. */
+const discounted = (coupon: Partial<Stripe.Coupon>, start: number, end: number | null = null, more: Partial<Stripe.Subscription> = {}) =>
+  stripeSubscription({
+    discounts: [{ id: "di_1", object: "discount", start, end, subscription: "sub_1", source: { type: "coupon", coupon: { id: "co_1", object: "coupon", amount_off: null, currency: null, percent_off: null, duration: "forever", duration_in_months: null, ...coupon } } } as unknown as Stripe.Discount],
+    ...more,
+  });
+/** 2026-10-20T12:00:00Z, mid-period: the period runs from 2026-10-14T12:00:00Z to 2026-11-14T12:00:00Z. */
+const OCT_20 = 1_792_497_600;
+
+test("a subscription's discount is what its renewals from the next take off, and until the first renewal charged in full", () => {
+  // A free year put on mid-period (the captain's): each renewal before its end is free, the one after it in full.
+  assert.deepEqual(providerSubscriptionOf(discounted({ percent_off: 100, duration: "repeating", duration_in_months: 12 }, OCT_20, 1_824_120_000)).discount, { percentOff: 100, amountOffCents: null, until: "2027-11-14T12:00:00Z" });
+  assert.deepEqual(providerSubscriptionOf(discounted({ percent_off: 20 }, OCT_20)).discount, { percentOff: 20, amountOffCents: null, until: null }, "forever: no end");
+  assert.deepEqual(providerSubscriptionOf(discounted({ amount_off: 500, currency: "usd" }, OCT_20)).discount, { percentOff: null, amountOffCents: 500, until: null });
+  assert.equal(providerSubscriptionOf(discounted({ amount_off: 500, currency: "eur" }, OCT_20)).discount, null, "another currency's amount");
+  // Once: still on it, it is the next renewal's (Stripe takes it off as an invoice uses it).
+  assert.deepEqual(providerSubscriptionOf(discounted({ percent_off: 50, duration: "once" }, OCT_20)).discount, { percentOff: 50, amountOffCents: null, until: "2026-12-14T12:00:00Z" });
+  // Repeating from checkout (dev's test clock): its months' invoices, the first included; the renewal at its end is charged in full.
+  assert.deepEqual(providerSubscriptionOf(discounted({ percent_off: 20, duration: "repeating", duration_in_months: 3 }, 1_791_979_200, 1_799_928_000)).discount?.until, "2027-01-14T12:00:00Z");
+  // Put on a moment after a renewal (dev's free year, 44 s after): the renewal its months on, a moment before its end, is still free.
+  assert.deepEqual(providerSubscriptionOf(discounted({ percent_off: 100, duration: "repeating", duration_in_months: 12 }, 1_791_979_244, 1_823_515_244)).discount?.until, "2027-11-14T12:00:00Z");
+  assert.equal(providerSubscriptionOf(discounted({ percent_off: 20, duration: "repeating", duration_in_months: 1 }, OCT_20, 1_793_534_400)).discount, null, "ending before the next renewal: none left");
+  // Renewals follow the billing cycle's anchor: the 31st, on a month without one its last day.
+  const endOfMonth = { items: { object: "list", data: [{ id: "si_1", current_period_start: 1_793_448_000, current_period_end: 1_796_040_000, price: { id: "price_1", lookup_key: "oneprofile-pro-monthly-199", metadata: {}, recurring: { interval: "month", interval_count: 1 } } }] }, billing_cycle_anchor: 1_788_177_600 } as unknown as Partial<Stripe.Subscription>;
+  assert.equal(providerSubscriptionOf(discounted({ percent_off: 100, duration: "repeating", duration_in_months: 3 }, 1_793_880_000, 1_801_828_800, endOfMonth)).discount?.until, "2027-02-28T12:00:00Z", "renewing Nov 30, Dec 31 and Jan 31 free; Feb 28 in full");
+  assert.equal(providerSubscriptionOf(stripeSubscription({ discounts: ["di_1"] })).discount, null, "a discount read without its coupon says nothing");
+  assert.equal(providerSubscriptionOf(discounted({ percent_off: 20 }, OCT_20, null, { items: { object: "list", data: [{ id: "si_1", ...period, price: { id: "price_x", lookup_key: null, metadata: {} } }] } as unknown as Stripe.Subscription["items"] })).discount, null, "no renewals of ours to count");
+});
+
+test("a renewal comes on the billing cycle anchor's day, or the month's last, a month or a year on", () => {
+  const at = (iso: string) => new Date(iso);
+  const jan31 = at("2027-01-31T09:30:15Z");
+  assert.equal(renewalAfter(jan31, "month", jan31).toISOString(), "2027-02-28T09:30:15.000Z");
+  assert.equal(renewalAfter(at("2027-02-28T09:30:15Z"), "month", jan31).toISOString(), "2027-03-31T09:30:15.000Z");
+  assert.equal(renewalAfter(at("2027-12-31T09:30:15Z"), "month", jan31).toISOString(), "2028-01-31T09:30:15.000Z");
+  assert.equal(renewalAfter(at("2028-02-29T00:00:00Z"), "year", at("2028-02-29T00:00:00Z")).toISOString(), "2029-02-28T00:00:00.000Z");
 });
 
 test("each event says which subscription, customer and account it is about", () => {
@@ -79,6 +118,9 @@ test("each event says which subscription, customer and account it is about", () 
   // An invoice names its subscription under parent.subscription_details (since 2025-03-31.basil).
   assert.equal(event("invoice.payment_failed", { customer: "cus_1", parent: { type: "subscription_details", subscription_details: { subscription: "sub_3" } } }).subscriptionId, "sub_3");
   assert.equal(event("invoice.paid", { customer: "cus_1", parent: null }).subscriptionId, null);
+  // A discount names its subscription; a customer's own discount has none.
+  assert.deepEqual([event("customer.discount.deleted", { id: "di_1", customer: "cus_1", subscription: "sub_4" })].map((e) => [e.subscriptionId, e.customerId, e.userId]), [["sub_4", "cus_1", null]]);
+  assert.equal(event("customer.discount.created", { id: "di_2", customer: "cus_1", subscription: null }).subscriptionId, null);
 });
 
 test("the webhook's signature is checked over the exact bytes with the endpoint's secret: forged, tampered, replayed and unsigned ones are refused", async () => {
@@ -195,8 +237,9 @@ function fakeStripe() {
     },
     subscriptions: {
       list: (params: unknown) => (asked.push(["subscriptions.list", params]), list([stripeSubscription({ id: "sub_a", status: "canceled" }), stripeSubscription({ id: "sub_b", status: "past_due" })])),
-      retrieve: async (id: string) => {
+      retrieve: async (id: string, params?: unknown) => {
         asked.push(["subscriptions.retrieve", id]);
+        if (id === "sub_expanded") asked.push(["subscriptions.retrieve params", params]);
         if (id === "sub_gone") throw invalid("No such subscription", "resource_missing");
         return stripeSubscription({ id, ...(id === "sub_cancelling" ? { cancel_at: 1_794_657_600 } : {}) });
       },
@@ -288,6 +331,8 @@ test("a customer is made once an account (an idempotency key), and the portal op
   assert.deepEqual(live, ["sub_b"], "an ended one isn't live");
   assert.equal((await stripe.subscription("sub_c"))?.id, "sub_c");
   assert.equal(await stripe.subscription("sub_gone"), null);
+  await stripe.subscription("sub_expanded");
+  assert.deepEqual(asked.at(-1), ["subscriptions.retrieve params", { expand: ["discounts.source.coupon"] }], "its discounts' coupons, for what its renewals take off");
 });
 
 test("a move between monthly and yearly is quoted from Stripe's preview of it as the portal makes it: at once, a new period from now, the unused part credited", async () => {
@@ -305,6 +350,12 @@ test("a move between monthly and yearly is quoted from Stripe's preview of it as
   // Credit on the balance before (a referral's) comes off what is due, and leaves the move's own credit at none.
   assert.deepEqual([switchQuoteOf({ total: 56419, amount_due: 51419, lines: { data: [line(-13481, true, 1), line(69900, false, 1_826_000_000)] } }, "year")].map((q) => [q.dueCents, q.creditCents, q.priceCents]), [[51419, 0, 69900]]);
   assert.throws(() => switchQuoteOf({ total: -100, amount_due: 0, lines: { data: [line(-100, true, 1)] } }, "year"), /no line for the new price/);
+});
+
+test("a subscription's next charge is its next invoice's amount due, as Stripe previews it", async () => {
+  const { asked, stripe } = fakeStripe();
+  assert.equal(await stripe.nextChargeCents({ customerId: "cus_1", subscriptionId: "sub_b" }), 56419);
+  assert.deepEqual(asked.at(-1), ["invoices.createPreview", { customer: "cus_1", subscription: "sub_b" }]);
 });
 
 test("a card saved for Run is read from its setup session and made the customer's default; a move to Run sets Pro to end at its period's end, nothing prorated", async () => {

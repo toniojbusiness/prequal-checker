@@ -96,6 +96,20 @@ export interface ProviderSubscription {
   runFrom: string | null;
   /** The account its price was made for: a Business price's (its metadata's userId), each made for one invited account; null for any other. */
   priceAccount: string | null;
+  /** What its renewals from the next one take off (ProviderDiscount); null with no discount, or none left for them. */
+  discount: ProviderDiscount | null;
+}
+
+/**
+ * A subscription's discount, a coupon on it (a promo code taken at checkout, or one the owner put
+ * on it in Stripe's Dashboard), as it comes to on its renewals from the next one: a percent off (1
+ * to 100), or an amount off in US cents; and `until`, the first renewal charged in full again, null
+ * for a discount that never ends.
+ */
+export interface ProviderDiscount {
+  percentOff: number | null;
+  amountOffCents: number | null;
+  until: string | null;
 }
 
 /** A webhook's event, its signature checked: which subscription, Checkout session and account it is about, for the handler to read them again. */
@@ -132,6 +146,10 @@ export const WEBHOOK_EVENTS = [
   "customer.subscription.created",
   "customer.subscription.updated",
   "customer.subscription.deleted",
+  // A discount put on a subscription, changed, taken off or ended: what its renewals charge.
+  "customer.discount.created",
+  "customer.discount.updated",
+  "customer.discount.deleted",
   // A renewal's invoice, a draft for an hour: the account's referral credits are put on it then.
   "invoice.created",
   "invoice.paid",
@@ -256,6 +274,8 @@ export interface PaymentProvider {
   verifyWebhook(body: Buffer, signature: string | undefined): Promise<WebhookEvent>;
   /** The subscription `id` as the provider has it now; null where it has none. */
   subscription(id: string): Promise<ProviderSubscription | null>;
+  /** What the customer's subscription `subscriptionId` charges at its next renewal, in US cents, as the provider's preview of that invoice says: after its discount, and any credit on the balance. */
+  nextChargeCents(request: { customerId: string; subscriptionId: string }): Promise<number>;
   /** The Checkout session `id` as the provider has it now, where it saved a card for Run (setup mode); null for none, or another kind. */
   runCardSession(id: string): Promise<RunCardSession | null>;
   /** Makes the card `paymentMethodId` the customer's default, which each run is charged on. */
@@ -326,9 +346,11 @@ const RUN_FROM_SLACK_MS = 60_000;
  * The account's SUBSCRIPTION item for `subscription` as the provider has it now, from the item
  * there was (`previous`), for an event made at `eventAt`; or null to leave it as it is.
  *
- * - active (or trialing): ACTIVE, renewing at `currentPeriodEnd`; or CANCELLED, on until it ends,
- *   when it is set to end there rather than renew; and where a move to Run set it so (`runFrom`
- *   its end), followed by Run then (`followedBy`);
+ * - active (or trialing): ACTIVE, renewing at `currentPeriodEnd`, with its discount on its renewals
+ *   (`discount`, null for none) and what the next charges (`nextChargeCents`, the caller's,
+ *   read from the provider for a discounted one); or CANCELLED, on until it ends, when it is set
+ *   to end there rather than renew; and where a move to Run set it so (`runFrom` its end),
+ *   followed by Run then (`followedBy`);
  * - past_due: PAST_DUE, its grace counted from the first failed payment (`pastDueSince`, kept from
  *   the item while it stays past due, else this event's time);
  * - canceled: CANCELLED, on until it ended (the period's end, for one cancelled at it); or, where it
@@ -340,7 +362,7 @@ const RUN_FROM_SLACK_MS = 60_000;
  * Another subscription than the item's doesn't replace one still on, unless it is on itself (a
  * new one bought after the other ended): a late event about an old one changes nothing.
  */
-export function subscriptionItemFor(subscription: ProviderSubscription, previous: SubscriptionItem | null, eventAt: string, now: Date): SubscriptionItem | null {
+export function subscriptionItemFor(subscription: ProviderSubscription, previous: SubscriptionItem | null, eventAt: string, now: Date, nextChargeCents: number | null = null): SubscriptionItem | null {
   if (!isPlan(subscription.plan)) throw new Error(`Subscription ${subscription.id}'s price isn't a plan's (no known lookup key)`);
   const base = {
     provider: "stripe",
@@ -359,7 +381,7 @@ export function subscriptionItemFor(subscription: ProviderSubscription, previous
     case "trialing":
       next = subscription.cancelsAt
         ? { ...base, status: "CANCELLED", currentPeriodEnd: subscription.cancelsAt, cancelAtPeriodEnd: true, ...(Date.parse(subscription.cancelsAt) === runFrom ? { followedBy: RUN_PLAN } : {}) }
-        : { ...base, status: "ACTIVE" };
+        : { ...base, status: "ACTIVE", discount: subscription.discount, ...(nextChargeCents !== null ? { nextChargeCents } : {}) };
       break;
     case "past_due":
       next = { ...base, status: "PAST_DUE", cancelAtPeriodEnd: subscription.cancelsAt !== null, pastDueSince: same && previous?.status === "PAST_DUE" && previous.pastDueSince ? previous.pastDueSince : eventAt };
@@ -389,6 +411,11 @@ export function subscriptionItemFor(subscription: ProviderSubscription, previous
   if (!next) return null;
   if (previous && !same && previous.provider === "stripe" && stillOn(previous, now) && !stillOn(next, now)) return null;
   return next;
+}
+
+/** Whether the subscription's next renewal is discounted and comes: on (active or trialing), not set to end, with a discount on it. Its charge is worth reading then. */
+export function discountedRenewal(subscription: ProviderSubscription): boolean {
+  return !!subscription.discount && (subscription.status === "active" || subscription.status === "trialing") && !subscription.cancelsAt;
 }
 
 /** A provider's time (seconds since 1970) as the API writes times; null for none. */

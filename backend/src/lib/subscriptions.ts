@@ -1,11 +1,12 @@
-import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { accountKey, type SubscriptionItem, userKey } from "./accounts.ts";
 
 /**
  * What the payment routes read and write of the table (docs/aws-architecture.md, "DynamoDB design",
  * access patterns 6 and 7): the account's payment customer, which GSI1 finds the account by, and its
- * SUBSCRIPTION item, which the provider's webhook alone writes, each event once.
+ * SUBSCRIPTION item, which the provider's webhook alone writes, each event once; but for the
+ * discount GET /me fills in on an item written before discounts were (fillDiscount).
  */
 
 /** How long a webhook event's id is kept, to know it again: Stripe retries one for 3 days at most. */
@@ -46,6 +47,13 @@ export interface Subscriptions {
    * written), "conflict" when the item changed since it was read (read again and decide again).
    */
   record(event: HandledEvent, change: SubscriptionChange | null): Promise<"recorded" | "duplicate" | "conflict">;
+  /**
+   * Fills in the discount of an item written before discounts were (billing.ts, withDiscount):
+   * `discount` (null for none) and `nextChargeCents` (where read), on condition that the item still
+   * has none and is the one read (`seen`, its last event), so an event's newer item is never undone.
+   * Resolves to whether it wrote.
+   */
+  fillDiscount(userId: string, seen: SubscriptionItem, discount: NonNullable<SubscriptionItem["discount"]> | null, nextChargeCents: number | null): Promise<boolean>;
 }
 
 /** What the table is sent through: the document client, or a test's stand-in. */
@@ -127,6 +135,23 @@ export function tableSubscriptions(tableName: string, client: Sender = DynamoDBD
         const reasons = err.CancellationReasons ?? [];
         if (reasons[0]?.Code === "ConditionalCheckFailed") return "duplicate";
         if (reasons[1]?.Code === "ConditionalCheckFailed" || reasons.some((reason) => reason.Code === "TransactionConflict")) return "conflict";
+        throw err;
+      }
+    },
+    async fillDiscount(userId, seen, discount, nextChargeCents) {
+      try {
+        await client.send(
+          new UpdateCommand({
+            TableName: tableName,
+            Key: subscriptionKey(userId),
+            UpdateExpression: nextChargeCents === null ? "SET discount = :discount" : "SET discount = :discount, nextChargeCents = :next",
+            ConditionExpression: seen.lastEventAt ? "attribute_not_exists(discount) AND lastEventAt = :seen" : "attribute_exists(PK) AND attribute_not_exists(discount) AND attribute_not_exists(lastEventAt)",
+            ExpressionAttributeValues: { ":discount": discount, ...(nextChargeCents === null ? {} : { ":next": nextChargeCents }), ...(seen.lastEventAt ? { ":seen": seen.lastEventAt } : {}) },
+          }),
+        );
+        return true;
+      } catch (err) {
+        if (err instanceof ConditionalCheckFailedException) return false;
         throw err;
       }
     },

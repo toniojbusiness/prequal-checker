@@ -117,7 +117,20 @@ function viewOf(me: Me | undefined): PlanView {
     graceEndsAt: time(account.subscription?.graceEndsAt),
     followedBy: account.subscription?.followedBy === "run" ? "run" : null,
     interval: account.subscription?.interval === "month" || account.subscription?.interval === "year" ? account.subscription.interval : null,
+    ...discountOf(account.subscription),
   };
+}
+
+/**
+ * The subscription's discount as the backend gave it, a percent off (above 0, to 100) or an amount
+ * off, and its end, with what the next renewal charges; nothing for none, or one the app can't say.
+ */
+function discountOf(subscription: { discount?: unknown; nextChargeCents?: unknown } | null | undefined): Pick<PlanView, "discount" | "nextChargeCents"> {
+  const discount = subscription?.discount as { percentOff?: unknown; amountOffCents?: unknown; until?: unknown } | null | undefined;
+  const percentOff = typeof discount?.percentOff === "number" && discount.percentOff > 0 && discount.percentOff <= 100 ? discount.percentOff : null;
+  const amountOffCents = count(discount?.amountOffCents) && discount.amountOffCents > 0 ? discount.amountOffCents : null;
+  if (percentOff === null && amountOffCents === null) return {};
+  return { discount: { percentOff, amountOffCents, until: time(discount?.until) }, nextChargeCents: count(subscription?.nextChargeCents) ? subscription.nextChargeCents : null };
 }
 
 /** Whether the backend gave a count: a whole number of 0 or more. */

@@ -148,6 +148,40 @@ test("the countdown: days and hours, hours and minutes, minutes and seconds, the
   assert.equal(countdown(NOW - 5000, NOW), "Ending now");
 });
 
+test("a discounted renewal says what will happen: free or what's off until when, and the next charge; none left, or cancelled, as before", () => {
+  const pro = { state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: "2026-11-17T08:00:00Z", interval: "month" } as const;
+  const text = (view: Partial<PlanView>) => status({ ...pro, ...view })?.text;
+  // The captain's customer: a free year.
+  const freeYear = { percentOff: 100, amountOffCents: null, until: "2027-11-17T08:00:00Z" };
+  assert.equal(text({ discount: freeYear, nextChargeCents: 0 }), "free until Nov 17, 2027 · next charge $0 on Nov 17");
+  assert.equal(`${status({ ...pro, discount: freeYear, nextChargeCents: 0 })?.title} · ${text({ discount: freeYear, nextChargeCents: 0 })}`, "Pro plan · free until Nov 17, 2027 · next charge $0 on Nov 17", "the line beside Manage");
+  assert.equal(text({ discount: { percentOff: 20, amountOffCents: null, until: "2027-01-17T08:00:00Z" }, nextChargeCents: 15920 }), "20% off until Jan 17, 2027 · next charge $159.20 on Nov 17");
+  assert.equal(text({ discount: { percentOff: 20, amountOffCents: null, until: "2026-12-17T08:00:00Z" }, nextChargeCents: 15920 }), "20% off until Dec 17 · next charge $159.20 on Nov 17", "this year's end, without its year");
+  assert.equal(text({ discount: { percentOff: null, amountOffCents: 5000, until: null }, nextChargeCents: 14900 }), "$50 off · next charge $149 on Nov 17", "for good: no end");
+  assert.equal(text({ discount: { percentOff: 100, amountOffCents: null, until: null }, nextChargeCents: 0 }), "free · next charge $0 on Nov 17");
+  assert.equal(text({ discount: { percentOff: 20, amountOffCents: null, until: null }, nextChargeCents: null }), "20% off · renews Nov 17", "Stripe's charge not read: the renewal alone");
+  // None left: the next renewal is charged in full already, or the subscription ends.
+  assert.equal(text({ discount: { percentOff: 100, amountOffCents: null, until: "2026-11-17T08:00:00Z" }, nextChargeCents: 0 }), "renews Nov 17");
+  assert.equal(text({ discount: freeYear, nextChargeCents: 0, cancelAtPeriodEnd: true }), "ends Nov 17");
+  assert.equal(text({ discount: null, nextChargeCents: null }), "renews Nov 17");
+  // Yearly: its title says so, the renewal a year ahead with its year.
+  const yearly = status({ ...pro, interval: "year", periodEnd: "2027-10-14T12:00:00Z", discount: { percentOff: 20, amountOffCents: null, until: "2028-10-14T12:00:00Z" }, nextChargeCents: 55920 });
+  assert.equal(`${yearly?.title} · ${yearly?.text}`, "Pro yearly · 20% off until Oct 14, 2028 · next charge $559.20 on Oct 14, 2027");
+});
+
+test("a switch quoted with a discount on the subscription says so: the period free, and the credit left", () => {
+  // Dev's preview: a free year put on a monthly Pro paid for, then the switch to yearly asked.
+  const yearly = intervalSwitch("year", { interval: "year", priceCents: 0, unusedCents: 19895, dueCents: 0, creditCents: 19895, renewsAt: "2027-10-21T23:04:21Z", at: "2026-10-21T23:20:00Z" }, () => "Oct 21, 2027");
+  assert.deepEqual([yearly.label, yearly.detail], [
+    "Switch to yearly · nothing to pay today",
+    "Pro yearly from today, instead of $199 a month: the year free with your discount, less $198.95 for the unused part of this month, so nothing is charged now, and the $198.95 left is credit that pays your next charges (it isn't paid back as money). Your year starts today and renews Oct 21, 2027.",
+  ]);
+  // 20% off the year: still less than the month's unused part? Then credit is left too.
+  assert.match(intervalSwitch("year", { interval: "year", priceCents: 55920, unusedCents: 19000, dueCents: 36920, creditCents: 0, renewsAt: "2027-10-21T23:04:21Z", at: "2026-10-21T23:20:00Z" }).detail ?? "", /: \$559\.20 for the year, less \$190\.00 for the unused part of this month, so \$369\.20 is charged now\. Your year/);
+  const monthly = intervalSwitch("month", { interval: "month", priceCents: 0, unusedCents: 60000, dueCents: 0, creditCents: 60000, renewsAt: "2026-11-21T23:04:21Z", at: "2026-10-21T23:20:00Z" });
+  assert.match(monthly.detail ?? "", /the unused part of your year, \$600\.00, becomes credit that pays the months after, this month free with your discount, so nothing is charged now/);
+});
+
 test("a paid plan is a line: Pro's renewal, a switch to Run, Pro the other way (monthly or yearly), and Manage (Stripe's billing page)", () => {
   assert.deepEqual(status({ state: "ACTIVE", plan: "pro", reason: "subscription_active", periodEnd: "2026-11-13T00:00:00Z" }), {
     kind: "active",

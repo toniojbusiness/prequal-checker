@@ -306,6 +306,16 @@ test("signed in, the subscription is GET /me's account: its state, plan, access,
   // Pro yearly: how often it bills, as GET /me says it.
   answers = [json(200, { userId: "u", account: { state: "ACTIVE", plan: "pro", access: { allowed: true, reason: "subscription_active" }, trial: null, subscription: { status: "ACTIVE", plan: "pro", interval: "year", currentPeriodEnd: "2027-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null } } })];
   assert.deepEqual([(await subscription.current()).interval, (await subscription.current()).periodEnd], ["year", "2027-10-14T00:00:00Z"]);
+  // A discount on its renewals, and what the next charges, as GET /me says them; one it can't say is none, and no answer has either without one.
+  const freeYear = { status: "ACTIVE", plan: "pro", interval: "month", currentPeriodEnd: "2026-11-17T08:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, discount: { percentOff: 100, amountOffCents: null, until: "2027-11-17T08:00:00Z" }, nextChargeCents: 0 };
+  answers = [json(200, { userId: "u", account: { state: "ACTIVE", plan: "pro", access: { allowed: true, reason: "subscription_active" }, trial: null, subscription: freeYear } })];
+  assert.deepEqual([(await subscription.current()).discount, (await subscription.current()).nextChargeCents], [{ percentOff: 100, amountOffCents: null, until: "2027-11-17T08:00:00Z" }, 0]);
+  for (const odd of [{ percentOff: 0 }, { percentOff: 120 }, { amountOffCents: -5 }, { percentOff: "20" }, "20%"]) {
+    answers = [json(200, { userId: "u", account: { state: "ACTIVE", plan: "pro", access: { allowed: true, reason: "subscription_active" }, trial: null, subscription: { ...freeYear, discount: odd, nextChargeCents: -1 } } })];
+    assert.deepEqual([(await subscription.current()).discount, (await subscription.current()).nextChargeCents], [undefined, undefined], JSON.stringify(odd));
+  }
+  answers = [json(200, { userId: "u", account: { state: "ACTIVE", plan: "pro", access: { allowed: true, reason: "subscription_active" }, trial: null, subscription: { ...freeYear, discount: { amountOffCents: 1000, until: "soon" }, nextChargeCents: "0" } } })];
+  assert.deepEqual([(await subscription.current()).discount, (await subscription.current()).nextChargeCents], [{ percentOff: null, amountOffCents: 1000, until: null }, null]);
   const pastDue = { status: "PAST_DUE", plan: "pro", currentPeriodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z" };
   answers = [json(200, { userId: "u", account: { state: "PAST_DUE", plan: "pro", access: { allowed: true, reason: "past_due_grace" }, trial: null, subscription: pastDue } })];
   assert.deepEqual(await subscription.current(), { state: "PAST_DUE", plan: "pro", maxProfiles: null, profilesUsed: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "past_due_grace", trialSignupsLeft: null, trialSignups: null, periodEnd: "2026-10-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: "2026-10-16T09:00:00Z", followedBy: null, interval: null });

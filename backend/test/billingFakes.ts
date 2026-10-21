@@ -48,6 +48,12 @@ export function memorySubscriptions(memory: ReturnType<typeof memoryAccounts>) {
       put(`WEBHOOK#stripe#${event.id}`, "EVENT", { created: event.created, receivedAt: event.receivedAt });
       return "recorded";
     },
+    async fillDiscount(userId, seen, discount, nextChargeCents) {
+      const current = item(`USER#${userId}`, "SUBSCRIPTION") as SubscriptionItem | undefined;
+      if (!current || current.discount !== undefined || current.lastEventAt !== seen.lastEventAt) return false;
+      put(`USER#${userId}`, "SUBSCRIPTION", { discount, ...(nextChargeCents === null ? {} : { nextChargeCents }) });
+      return true;
+    },
   };
   return { subscriptions, before };
 }
@@ -81,6 +87,8 @@ export function fakeProvider() {
   const fingerprints = new Map<string, string[]>();
   /** The invoices, by id. */
   const invoices = new Map<string, ProviderInvoice>();
+  /** What each subscription's next renewal charges, by its id, as Stripe's preview would say: Pro's month in full where a test says nothing. */
+  const nextCharges = new Map<string, number>();
   /** The credits put on each customer's balance: for which invoice, how much. */
   const balances = new Map<string, Array<{ id: string; invoiceId: string; cents: number }>>();
   /** Makes the next calls of `call` fail, as Stripe not answering would. */
@@ -176,7 +184,13 @@ export function fakeProvider() {
     },
     async subscription(id) {
       calls.push({ call: "subscription", id });
+      fail("subscription");
       return subscriptions.get(id) ?? null;
+    },
+    async nextChargeCents(request) {
+      calls.push({ call: "nextChargeCents", ...request });
+      fail("nextChargeCents");
+      return nextCharges.get(request.subscriptionId) ?? 19900;
     },
     async runCardSession(id) {
       calls.push({ call: "runCardSession", id });
@@ -339,6 +353,7 @@ export function fakeProvider() {
     invoices,
     balances,
     failing,
+    nextCharges,
     /** Saves a card on the customer as its default, behaving as `behaves`. */
     card(customerId: string, behaves: FakeCard = "pays", id = `pm_${behaves}_${++made}`) {
       cards.set(id, behaves);

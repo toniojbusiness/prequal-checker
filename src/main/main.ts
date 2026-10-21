@@ -4564,6 +4564,13 @@ async function snapshotAccount(both: (name: string) => Promise<void>): Promise<v
   quoted({ interval: "month", priceCents: 19900, unusedCents: 64155, dueCents: 0, creditCents: 44255, renewsAt: new Date(Date.now() + 30 * 24 * hour).toISOString(), at: new Date().toISOString() }, { interval: "year", periodEnd: new Date(Date.now() + 335 * 24 * hour).toISOString() });
   await both("account-status-active-yearly-switch-quoted");
   if (snapshotAnswers) snapshotAnswers.quote = null;
+  // A discount on Pro's renewals: a free year the owner gave, and a promo code's 20% off for three months.
+  const renews = new Date(Date.now() + 27 * 24 * hour);
+  const later = (months: number) => new Date(Date.UTC(renews.getUTCFullYear(), renews.getUTCMonth() + months, renews.getUTCDate(), renews.getUTCHours())).toISOString();
+  plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", interval: "month", periodEnd: renews.toISOString(), discount: { percentOff: 100, amountOffCents: null, until: later(12) }, nextChargeCents: 0 });
+  await both("account-status-active-free-year");
+  plan({ ...paid, state: "ACTIVE", plan: "pro", reason: "subscription_active", interval: "month", periodEnd: renews.toISOString(), discount: { percentOff: 20, amountOffCents: null, until: later(3) }, nextChargeCents: 15920 });
+  await both("account-status-active-discounted");
   // The account's data: Download and Delete account, deleting asked first, the profiles kept or not.
   await click("Delete account");
   await js(`document.querySelector("#account-card [name=delete-password]").value = "correct-horse-battery"`);

@@ -171,6 +171,10 @@ export interface SubscriptionItem {
   lastEventAt?: string;
   /** For a CANCELLED subscription, the plan that follows it once it ends: OneProfile Run, where the account moved to it (payments.ts, subscriptionItemFor). */
   followedBy?: string;
+  /** For an ACTIVE one, the discount on its renewals from the next (payments.ts, ProviderDiscount), null for none; absent on an item written before discounts were, which GET /me fills in (billing.ts, withDiscount). */
+  discount?: { percentOff: number | null; amountOffCents: number | null; until: string | null } | null;
+  /** For an ACTIVE one with a discount, what its next renewal (at `currentPeriodEnd`) charges, in US cents, as Stripe previewed it; none where it couldn't be read. */
+  nextChargeCents?: number;
 }
 
 /**
