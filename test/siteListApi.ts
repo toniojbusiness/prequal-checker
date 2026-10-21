@@ -12,7 +12,7 @@ const on = (channel: string) => (callback: (...args: never[]) => void) => {
   listeners.set(channel, [...(listeners.get(channel) ?? []), callback as (...args: unknown[]) => void]);
 };
 const ran: string[] = [];
-/** The sections whose YOLO run the sidebar planned, in order. */
+/** The sections whose YOLO run the sidebar planned for the profile in use, in order (the other profiles' plans, for a run of several, aren't counted). */
 const planned: string[] = [];
 /** What the update banner asked for: "install", "download". */
 const updateActions: string[] = [];
@@ -110,8 +110,8 @@ const api: Api = {
   cancel: none,
   onStatus: on("status"),
   maxParallel: async () => 8,
-  planYolo: async (section) => {
-    planned.push(section);
+  planYolo: async (section, profile) => {
+    if (profile == null) planned.push(section);
     return { kind: section, count: 0, done: 0, test: true };
   },
   startYolo: async () => {},
