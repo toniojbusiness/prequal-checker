@@ -21,6 +21,7 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
       "Run several profiles at once: a YOLO run, a scheduled run or your phone can take more than one profile, each with its share of Sites at once.",
       "A site that already has your account now shows Account exists, counted with your accounts instead of under Needs you.",
       "Mark all done: clear Needs you in one go, with Undo, or take a site back later from Marked done by you.",
+      "Your account card now shows free months and discounts clearly.",
     ],
   },
   {
