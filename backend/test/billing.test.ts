@@ -35,7 +35,7 @@ async function setup(options: { terms?: string | null; more?: BillingOptions; ow
   const checkout = (plan: unknown, interval?: unknown) => checkoutHandler(() => memory.accounts, deps)(request("POST /billing/checkout", { body: interval === undefined ? { plan } : { plan, interval } }));
   const portal = () => portalHandler(() => memory.accounts, deps)(request("POST /billing/portal", { body: {} }));
   const quote = () => switchHandler(() => memory.accounts, deps)(request("GET /billing/switch"));
-  const me = async () => body(await meHandler(() => memory.accounts, { now: () => now, computerKey: async (key) => computerKeyOf(key, "secret-of-the-tests-0123456789abcdef"), log: quiet })(request("GET /me")));
+  const me = async () => body(await meHandler(() => memory.accounts, { now: () => now, computerKey: async (key) => computerKeyOf(key, "secret-of-the-tests-0123456789abcdef"), provider: stripe.provider, subscriptions, log: quiet })(request("GET /me")));
   const webhook = (delivery: { body: string; isBase64Encoded: boolean; headers: Record<string, string | undefined> }) =>
     webhookHandler(() => memory.accounts, deps)({ ...event("POST /webhooks/stripe"), body: delivery.body, isBase64Encoded: delivery.isBase64Encoded, headers: delivery.headers });
   return { memory, stripe, subscriptions, before, checkout, portal, quote, me, webhook, at: (iso: string) => (now = new Date(iso)) };
@@ -55,6 +55,7 @@ const subscription = (more: Partial<ProviderSubscription> = {}): ProviderSubscri
   itemId: "si_1",
   runFrom: null,
   priceAccount: null,
+  discount: null,
   ...more,
 });
 
@@ -178,7 +179,7 @@ test("Pro yearly: its checkout from a trial or Run; a monthly Pro's move to it, 
   // Paid: the webhook writes Pro, yearly, renewing in a year.
   stripe.subscriptions.set("sub_1", subscription({ interval: "year", currentPeriodEnd: "2027-10-14T12:00:00Z" }));
   await webhook(stripe.deliver({ type: "checkout.session.completed", subscriptionId: "sub_1", customerId: "cus_1", userId: "user-123" }));
-  assert.deepEqual([memory.item("USER#user-123", "SUBSCRIPTION")?.interval, (await me()).account.subscription], ["year", { status: "ACTIVE", plan: "pro", interval: "year", currentPeriodEnd: "2027-10-14T12:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }]);
+  assert.deepEqual([memory.item("USER#user-123", "SUBSCRIPTION")?.interval, (await me()).account.subscription], ["year", { status: "ACTIVE", plan: "pro", interval: "year", currentPeriodEnd: "2027-10-14T12:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, discount: null, nextChargeCents: null }]);
   // Yearly already, yearly again: the portal, as for any plan the account is on.
   stripe.calls.length = 0;
   assert.equal(body(await checkout("pro", "year")).opens, "portal");
@@ -253,10 +254,92 @@ test("a trial account checks out Pro and turns ACTIVE through the webhook alone"
     "ACTIVE",
     "pro",
     { allowed: true, reason: "subscription_active" },
-    { status: "ACTIVE", plan: "pro", interval: "month", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null },
+    { status: "ACTIVE", plan: "pro", interval: "month", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, discount: null, nextChargeCents: null },
   ]);
-  assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { provider: "stripe", providerSubscriptionId: "sub_1", plan: "pro", interval: "month", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: false, lastEventAt: "2026-10-14T12:00:00Z", status: "ACTIVE" });
+  assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { provider: "stripe", providerSubscriptionId: "sub_1", plan: "pro", interval: "month", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: false, lastEventAt: "2026-10-14T12:00:00Z", status: "ACTIVE", discount: null });
   assert.ok(memory.item("WEBHOOK#stripe#evt_1", "EVENT"), "the event is kept, to know it again");
+});
+
+test("a discounted Pro is written with its discount and what its next renewal charges, read again on the discount's own events", async () => {
+  const { checkout, stripe, me, webhook, memory } = await setup();
+  await checkout("pro");
+  const freeYear = { percentOff: 100, amountOffCents: null, until: "2027-11-14T12:00:00Z" };
+  stripe.subscriptions.set("sub_1", subscription({ discount: freeYear }));
+  stripe.nextCharges.set("sub_1", 0);
+  await webhook(stripe.deliver({ type: "customer.subscription.updated", subscriptionId: "sub_1", customerId: "cus_1", created: "2026-10-20T12:00:00Z" }));
+  assert.deepEqual(stripe.calls.at(-1), { call: "nextChargeCents", customerId: "cus_1", subscriptionId: "sub_1" });
+  assert.deepEqual([memory.item("USER#user-123", "SUBSCRIPTION")?.discount, memory.item("USER#user-123", "SUBSCRIPTION")?.nextChargeCents], [freeYear, 0]);
+  let view = (await me()).account.subscription;
+  assert.deepEqual([view.status, view.currentPeriodEnd, view.discount, view.nextChargeCents], ["ACTIVE", "2026-11-14T12:00:00Z", freeYear, 0]);
+
+  // Taken off in Stripe's Dashboard: its own event reads the subscription again, with no discount and no preview.
+  stripe.subscriptions.set("sub_1", subscription());
+  stripe.calls.length = 0;
+  const deleted = await webhook(stripe.deliver({ type: "customer.discount.deleted", subscriptionId: "sub_1", customerId: "cus_1", created: "2026-10-21T12:00:00Z" }));
+  assert.equal(deleted.statusCode, 200);
+  assert.deepEqual(stripe.calls.map((c) => c.call), ["subscription"]);
+  view = (await me()).account.subscription;
+  assert.deepEqual([view.discount, view.nextChargeCents, memory.item("USER#user-123", "SUBSCRIPTION")?.lastEventAt], [null, null, "2026-10-21T12:00:00Z"]);
+
+  // 20% off, its preview failing: the discount is written still, without the charge.
+  const fifth = { percentOff: 20, amountOffCents: null, until: null };
+  stripe.subscriptions.set("sub_1", subscription({ discount: fifth }));
+  stripe.failing.add("nextChargeCents");
+  await webhook(stripe.deliver({ type: "customer.discount.created", subscriptionId: "sub_1", customerId: "cus_1", created: "2026-10-22T12:00:00Z" }));
+  view = (await me()).account.subscription;
+  assert.deepEqual([view.discount, view.nextChargeCents], [fifth, null]);
+  stripe.failing.delete("nextChargeCents");
+
+  // Cancelled at the period's end: nothing more charged, so no preview, and the card says it ends.
+  stripe.subscriptions.set("sub_1", subscription({ discount: fifth, cancelsAt: "2026-11-14T12:00:00Z" }));
+  stripe.calls.length = 0;
+  await webhook(stripe.deliver({ type: "customer.subscription.updated", subscriptionId: "sub_1", customerId: "cus_1", created: "2026-10-23T12:00:00Z" }));
+  assert.deepEqual(stripe.calls.map((c) => c.call), ["subscription"]);
+  view = (await me()).account.subscription;
+  assert.deepEqual([view.status, view.discount, view.nextChargeCents], ["CANCELLED", null, null]);
+});
+
+test("a Pro written before discounts has its discount read from Stripe at GET /me, once, nothing changed in Stripe; one Stripe can't say is left for the next", async () => {
+  const { stripe, me, memory } = await setup();
+  // The captain's customer: Pro since before the release, a free year put on it in the Dashboard.
+  const old = { provider: "stripe", providerSubscriptionId: "sub_1", plan: "pro", interval: "month", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: false, lastEventAt: "2026-10-01T12:00:00Z", status: "ACTIVE" };
+  memory.put("USER#user-123", "SUBSCRIPTION", old);
+  const freeYear = { percentOff: 100, amountOffCents: null, until: "2027-11-14T12:00:00Z" };
+  stripe.subscriptions.set("sub_1", subscription({ discount: freeYear }));
+  stripe.nextCharges.set("sub_1", 0);
+  stripe.failing.add("subscription");
+  let view = (await me()).account.subscription;
+  assert.deepEqual([view.status, view.discount, view.nextChargeCents, memory.item("USER#user-123", "SUBSCRIPTION")?.discount], ["ACTIVE", null, null, undefined], "Stripe not answering: as it was, to be read again");
+  stripe.failing.delete("subscription");
+  stripe.calls.length = 0;
+  view = (await me()).account.subscription;
+  assert.deepEqual([view.discount, view.nextChargeCents], [freeYear, 0]);
+  assert.deepEqual(stripe.calls.map((c) => c.call), ["subscription", "nextChargeCents"], "only read");
+  assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { ...old, discount: freeYear, nextChargeCents: 0 }, "filled in, its last event the same");
+  stripe.calls.length = 0;
+  assert.deepEqual((await me()).account.subscription.discount, freeYear);
+  assert.equal(stripe.calls.length, 0, "once");
+
+  // One without a discount is said so once; one set to end in Stripe has none to say; Run's and a cancelled one are never read.
+  memory.remove("USER#user-123", "SUBSCRIPTION");
+  memory.put("USER#user-123", "SUBSCRIPTION", old);
+  stripe.subscriptions.set("sub_1", subscription({ discount: freeYear, cancelsAt: "2026-11-14T12:00:00Z" }));
+  stripe.calls.length = 0;
+  assert.equal((await me()).account.subscription.discount, null);
+  assert.deepEqual([stripe.calls.map((c) => c.call), memory.item("USER#user-123", "SUBSCRIPTION")?.discount], [["subscription"], null]);
+  memory.remove("USER#user-123", "SUBSCRIPTION");
+  memory.put("USER#user-123", "SUBSCRIPTION", { ...old, status: "CANCELLED", cancelAtPeriodEnd: true });
+  stripe.calls.length = 0;
+  await me();
+  assert.equal(stripe.calls.length, 0);
+});
+
+test("GET /me's discount never undoes a newer event's item: written only on the item it read", async () => {
+  const { memory, subscriptions } = await setup();
+  const old = { provider: "stripe", providerSubscriptionId: "sub_1", plan: "pro", status: "ACTIVE", lastEventAt: "2026-10-01T12:00:00Z" };
+  memory.put("USER#user-123", "SUBSCRIPTION", { ...old, lastEventAt: "2026-10-20T12:00:00Z", discount: null });
+  assert.equal(await subscriptions.fillDiscount("user-123", old, { percentOff: 100, amountOffCents: null, until: null }, 0), false);
+  assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.discount, null);
 });
 
 test("the webhook refuses a forged, tampered or unsigned request, and writes nothing", async () => {
@@ -354,7 +437,7 @@ test("Run: the card saved through Checkout is the customer's default, and the ac
   ]);
   assert.deepEqual(memory.item("USER#user-123", "SUBSCRIPTION"), { provider: "stripe", plan: "run", status: "ACTIVE", cancelAtPeriodEnd: false, lastEventAt: "2026-10-14T12:05:00Z" });
   const account = (await me()).account;
-  assert.deepEqual([account.state, account.plan, account.subscription, account.usage], ["ACTIVE", "run", { status: "ACTIVE", plan: "run", interval: null, currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null }, { runs: 0, centsPerRun: 5000, chargedCents: 0 }]);
+  assert.deepEqual([account.state, account.plan, account.subscription, account.usage], ["ACTIVE", "run", { status: "ACTIVE", plan: "run", interval: null, currentPeriodEnd: null, cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, discount: null, nextChargeCents: null }, { runs: 0, centsPerRun: 5000, chargedCents: 0 }]);
   assert.equal((await me()).entitlements.maxDevices, 1);
   assert.deepEqual(stripe.kept(), [], "nothing charged");
   // A session not complete, or no card saved: nothing written. A run's own payment page: not the webhook's.
@@ -380,7 +463,7 @@ test("Pro to Run: the card is saved at the switch, Pro runs to the end of the mo
   assert.equal(memory.item("USER#user-123", "SUBSCRIPTION")?.plan, "pro", "Pro until Pro's own event says it ends");
   await webhook(stripe.deliver({ type: "customer.subscription.updated", subscriptionId: "sub_1", created: "2026-10-14T12:10:01Z" }));
   let account = (await me()).account;
-  assert.deepEqual([account.state, account.plan, account.subscription], ["CANCELLED", "pro", { status: "CANCELLED", plan: "pro", interval: "month", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null, followedBy: "run" }]);
+  assert.deepEqual([account.state, account.plan, account.subscription], ["CANCELLED", "pro", { status: "CANCELLED", plan: "pro", interval: "month", currentPeriodEnd: "2026-11-14T12:00:00Z", cancelAtPeriodEnd: true, graceEndsAt: null, followedBy: "run", discount: null, nextChargeCents: null }]);
   assert.deepEqual([(await me()).entitlements.maxDevices, (await me()).entitlements.maxProfiles], [2, null], "Pro's, for the month paid for");
   // Its end passed, before Stripe's event about it came: Run already, by the server's clock.
   at("2026-11-14T12:00:01Z");

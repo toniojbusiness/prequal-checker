@@ -1,10 +1,10 @@
-import type { AccountRecord, Accounts } from "./accounts.ts";
+import type { AccountRecord, Accounts, SubscriptionItem } from "./accounts.ts";
 import { accountStatus, neverBilled } from "./accountState.ts";
 import { removed, standingOf } from "./devices.ts";
 import { type Caller, signedOutRefusal } from "./caller.ts";
 import { json, type Response } from "./http.ts";
 import { log as defaultLog, type Log } from "./log.ts";
-import { type Interval, type PaymentProvider, type ProviderSubscription } from "./payments.ts";
+import { discountedRenewal, type Interval, type PaymentProvider, type ProviderSubscription } from "./payments.ts";
 import { entitlementsOf, type PlanId } from "./plans.ts";
 import { type Rewards, rewardsFromEnvironment } from "./rewards.ts";
 import { stripeFromEnvironment } from "./stripe.ts";
@@ -88,4 +88,41 @@ export function billingDeps(options: BillingOptions) {
     now: options.now ?? (() => new Date()),
     log: options.log ?? defaultLog,
   };
+}
+
+/** What the discounted subscription's next renewal charges (Stripe's preview of it); null where the preview failed, logged, so the subscription is written without it. */
+export async function nextCharge(provider: PaymentProvider, subscription: ProviderSubscription, log: Log, about: Record<string, string> = {}): Promise<number | null> {
+  try {
+    return await provider.nextChargeCents({ customerId: subscription.customerId, subscriptionId: subscription.id });
+  } catch (err) {
+    log.warn("next charge not read", { ...about, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) });
+    return null;
+  }
+}
+
+/**
+ * The account's SUBSCRIPTION item `item`, with its discount where it is an ACTIVE Stripe one written
+ * before discounts were (no `discount` at all, not even null): read once from Stripe, as the
+ * webhook reads it (its discount on the renewals from the next, and the next one's charge, Stripe's
+ * preview of it), and filled in on the item, on condition that it is still the one read, so the
+ * card says it from the first GET /me after the release. Nothing is changed in Stripe. Where Stripe
+ * can't be read, the item as it was, logged, to be read again at the next request.
+ */
+export async function withDiscount(userId: string, item: SubscriptionItem | null, deps: { provider: () => PaymentProvider; subscriptions: () => Subscriptions; log: Log }): Promise<SubscriptionItem | null> {
+  if (!item || item.status !== "ACTIVE" || item.provider !== "stripe" || !item.providerSubscriptionId || item.discount !== undefined) return item;
+  let subscription: ProviderSubscription | null;
+  try {
+    subscription = await deps.provider().subscription(item.providerSubscriptionId);
+  } catch (err) {
+    deps.log.warn("discount not read", { error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) });
+    return item;
+  }
+  // One Stripe has no more, or ended: the webhook's events say what it is now.
+  if (!subscription || (subscription.status !== "active" && subscription.status !== "trialing")) return item;
+  // Set to end, its discount is none of the card's: the webhook writes it CANCELLED.
+  const discount = discountedRenewal(subscription) ? subscription.discount : null;
+  const nextChargeCents = discount ? await nextCharge(deps.provider(), subscription, deps.log) : null;
+  const filled = await deps.subscriptions().fillDiscount(userId, item, discount, nextChargeCents);
+  deps.log.info("discount read", { written: filled, discounted: !!discount });
+  return { ...item, discount, ...(nextChargeCents === null ? {} : { nextChargeCents }) };
 }

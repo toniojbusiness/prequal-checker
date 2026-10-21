@@ -185,14 +185,17 @@ export function intervalSwitch(to: "month" | "year", quote: SwitchQuoteView | nu
   const andBalance = balance ? ` and ${dollars(balance)} of your account's credit` : "";
   const charged = quote.dueCents ? `${dollars(quote.dueCents)} is charged now` : "nothing is charged now";
   if (to === "year") {
+    // A discount on the subscription comes off the year too: free, or less than the month's unused part, which leaves credit.
+    const year = quote.priceCents ? `${price} for the year` : "the year free with your discount";
+    const left = quote.creditCents ? `, and the ${dollars(quote.creditCents)} left is credit that pays your next charges (it isn't paid back as money)` : "";
     return {
       ...plain,
       label: `Switch to yearly · ${quote.dueCents ? `pay ${dollars(quote.dueCents)} today` : "nothing to pay today"}`,
-      detail: `Pro yearly from today, instead of ${PLAN_PRICES.pro} a month: ${price} for the year, less ${unused} for the unused part of this month${andBalance}, so ${charged}. Your year starts today${renews ? ` and renews ${renews}` : ""}.`,
+      detail: `Pro yearly from today, instead of ${PLAN_PRICES.pro} a month: ${year}, less ${unused} for the unused part of this month${andBalance}, so ${charged}${left}. Your year starts today${renews ? ` and renews ${renews}` : ""}.`,
     };
   }
-  // The year's unused part pays the first month, from today; what is left of it pays the months after.
-  const pays = quote.creditCents ? `pays this month's ${price}, and the ${dollars(quote.creditCents)} left pays the months after` : `pays ${unused} of this month's ${price}${andBalance}`;
+  // The year's unused part pays the first month, from today (free with a discount); what is left of it pays the months after.
+  const pays = quote.creditCents ? (quote.priceCents ? `pays this month's ${price}, and the ${dollars(quote.creditCents)} left pays the months after` : `pays the months after, this month free with your discount`) : `pays ${unused} of this month's ${price}${andBalance}`;
   return {
     ...plain,
     label: quote.creditCents ? `Switch to monthly · ${unused} credit` : `Switch to monthly · ${quote.dueCents ? `pay ${dollars(quote.dueCents)} today` : "nothing to pay today"}`,
@@ -227,6 +230,19 @@ export function runsSoFar(usage: PlanView["usage"]): string | null {
   return `${usage.runs} run${usage.runs === 1 ? "" : "s"} this month · ${dollars(usage.chargedCents ?? usage.runs * usage.centsPerRun, true)} charged`;
 }
 
+/**
+ * A renewal with a discount on it, in words, for the plan's line: "free until Nov 13, 2027 · next
+ * charge $0 on Nov 13", "20% off until Jan 13 · next charge $159.20 on Nov 13", "20% off · renews
+ * Nov 13" (Stripe's charge unknown); null where the renewal on `renews` has none (or none left).
+ */
+function discountedRenewal(view: PlanView, renews: string, day: (iso: string | null) => string | null): string | null {
+  const discount = view.discount;
+  if (!discount || (discount.until && view.periodEnd && Date.parse(discount.until) <= Date.parse(view.periodEnd))) return null;
+  const off = discount.percentOff === 100 ? "free" : discountWords(discount);
+  const charge = typeof view.nextChargeCents === "number" ? `next charge ${dollars(view.nextChargeCents, true)} on ${renews}` : `renews ${renews}`;
+  return `${off}${discount.until ? ` until ${day(discount.until)}` : ""} · ${charge}`;
+}
+
 /** A promo code's discount, in words: "20% off", "$10 off". */
 export function discountWords(promotion: { percentOff: number | null; amountOffCents: number | null }): string {
   return promotion.percentOff !== null ? `${promotion.percentOff}% off` : `${dollars(promotion.amountOffCents ?? 0, true)} off`;
@@ -243,9 +259,9 @@ export function promotionWords(promotion: { percentOff: number | null; amountOff
  * with a title, what it means and what to do, a time counted down to, and the buttons that help
  * (a plan to subscribe to, Resubscribe, Fix payment); or, for a paid plan in good standing (with
  * Manage, and a switch to the other plan, or Pro the other way), the owner's account or a
- * tester's, a line ("Pro plan · renews Nov 13", "Pro yearly · renews Oct 17, 2027", "Run
- * plan · $50 a run", "Pro plan · Run from Nov 13", "Owner · unrestricted, never billed", "Pro
- * tester · through Nov 30"). An explanation only: the backend decides what the
+ * tester's, a line ("Pro plan · renews Nov 13", "Pro yearly · renews Oct 17, 2027", "Pro plan ·
+ * free until Nov 13, 2027 · next charge $0 on Nov 13", "Run plan · $50 a run", "Pro plan · Run
+ * from Nov 13", "Owner · unrestricted, never billed", "Pro tester · through Nov 30"). An explanation only: the backend decides what the
  * account may do, at every request.
  */
 export interface PlanStatus {
@@ -308,7 +324,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
     case "ACTIVE": {
       const renews = day(view.periodEnd);
       // Run's runs are each charged as they start, nothing renewing; Pro renews, paid ahead.
-      const renewal = renews ? (view.cancelAtPeriodEnd ? `ends ${renews}` : `renews ${renews}`) : "active";
+      const renewal = renews ? (view.cancelAtPeriodEnd ? `ends ${renews}` : (discountedRenewal(view, renews, day) ?? `renews ${renews}`)) : "active";
       const when = view.plan === "run" ? `${PLAN_PRICES.run} a run` : renewal;
       // From Run, Pro either way; from Pro, Run (once its period paid for ends), and Pro the other way.
       const toRun = yearly ? { ...SWITCH_ACTIONS.run, detail: SWITCH_ACTIONS.run.detail?.replace("Pro month", "Pro year") } : SWITCH_ACTIONS.run;

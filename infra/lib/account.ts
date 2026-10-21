@@ -1,3 +1,5 @@
+import { Duration } from "aws-cdk-lib";
+import { Secret } from "aws-cdk-lib/aws-secretsmanager";
 import { Construct } from "constructs";
 import type { Api } from "./api.ts";
 import type { Data } from "./data.ts";
@@ -19,14 +21,18 @@ export class Account extends Construct {
     // Queries the account's partition and reads its plan; seeds a plan's item the first time,
     // starts the trial (its TRIAL item and the computer's claim, one transaction of two puts), with
     // the computer keyed by the fingerprint secret, and sets the account's profile salt (an update).
+    // Reads a subscription written before discounts were from Stripe, with the environment's key,
+    // and fills its discount in (an update): time for Stripe's calls, as the payment functions have.
     const me = new BackendFunction(this, "Me", {
       ...props,
       handler: "me",
+      timeout: Duration.seconds(25),
       description: "GET /me: the signed-in caller and their account",
-      environment: { ...environment, DOWNLOADS_URL: props.downloadsUrl, FINGERPRINT_SECRET_ARN: data.fingerprintSecret.secretArn },
+      environment: { ...environment, DOWNLOADS_URL: props.downloadsUrl, FINGERPRINT_SECRET_ARN: data.fingerprintSecret.secretArn, STRIPE_SECRET_KEY_NAME: props.config.stripeSecretKey },
     });
     data.grant(me.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
     data.fingerprintSecret.grantRead(me.role);
+    Secret.fromSecretNameV2(this, "StripeSecretKey", props.config.stripeSecretKey).grantRead(me.role);
     api.route("GET", "/me", me.function);
 
     // Queries the account's partition; keys the sign-up's person with the fingerprint secret, to

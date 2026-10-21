@@ -163,7 +163,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   function statusElement(screen: PlanStatus): HTMLElement {
     if (screen.line) {
       const links = screen.actions.filter((action) => action.kind !== "switch").map((action) => upgradeButton(action, "link"));
-      const row = h("div", { className: "account-plan-row" }, h("p", { className: "account-plan", textContent: `${screen.title} · ${screen.text}` }), ...links);
+      // Each part kept whole, so a long line ("Pro plan · free until Nov 17, 2027 · next charge $0 on Nov 17") wraps between them.
+      const line = [screen.title, ...screen.text.split(" · ")].map((part) => part.replaceAll(" ", "\u00a0")).join(" · ");
+      const row = h("div", { className: "account-plan-row" }, h("p", { className: "account-plan", textContent: line }), ...links);
       // Under it, a Run plan's runs this month and what they come to, and the switch to the other
       // plan; but at the computer limit, whose panel below offers the switch to Pro, not twice.
       const switches = devices?.state === "limit" ? [] : screen.actions.filter((action) => action.kind === "switch").map((action) => upgradeButton(action, "link"));

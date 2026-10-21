@@ -201,7 +201,7 @@ test("no trial starts for an account that is disabled or already has a subscript
     plan: "run",
     access: { allowed: true, reason: "subscription_active" },
     trial: null,
-    subscription: { status: "ACTIVE", plan: "run", interval: null, currentPeriodEnd: "2026-11-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null },
+    subscription: { status: "ACTIVE", plan: "run", interval: null, currentPeriodEnd: "2026-11-14T00:00:00Z", cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, discount: null, nextChargeCents: null },
     // A subscription the admin script set for a test, not Stripe's: its runs aren't charged.
     usage: null,
     role: null,

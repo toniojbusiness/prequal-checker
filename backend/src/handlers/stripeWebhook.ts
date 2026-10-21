@@ -1,12 +1,12 @@
 import type { APIGatewayProxyEventV2 } from "aws-lambda";
 import { type Accounts, accountsFromEnvironment, type BusinessItem } from "../lib/accounts.ts";
-import { type BillingOptions, billingDeps } from "../lib/billing.ts";
+import { type BillingOptions, billingDeps, nextCharge } from "../lib/billing.ts";
 import { settled } from "../lib/deviceRoutes.ts";
 import { json, route, timestamp } from "../lib/http.ts";
 import type { Log } from "../lib/log.ts";
 import { BUSINESS_PLAN } from "../lib/plans.ts";
 import { creditInvoice, referralPaid } from "../lib/referrals.ts";
-import { KNOWN_STATUSES, type PaymentProvider, type ProviderSubscription, runItem, SignatureInvalid, subscriptionItemFor, WEBHOOK_EVENTS, type WebhookEvent } from "../lib/payments.ts";
+import { discountedRenewal, KNOWN_STATUSES, type PaymentProvider, type ProviderSubscription, runItem, SignatureInvalid, subscriptionItemFor, WEBHOOK_EVENTS, type WebhookEvent } from "../lib/payments.ts";
 import type { HandledEvent, Subscriptions } from "../lib/subscriptions.ts";
 
 /**
@@ -22,6 +22,11 @@ import type { HandledEvent, Subscriptions } from "../lib/subscriptions.ts";
  * item's last is only recorded. The account is the one the customer is linked to (GSI1, access
  * pattern 6), or for one linked to none, the user id the checkout carried (its client_reference_id,
  * the subscription's metadata).
+ *
+ * A subscription with a discount on its next renewal (a promo code's, or a coupon the owner put on
+ * it) is written with it, and with what that renewal charges, from Stripe's preview of its invoice,
+ * so the Account card can say so; a preview that fails leaves the charge out, and the rest is
+ * written still. A discount's own events (put on, changed, taken off, ended) read it again too.
  *
  * A Checkout session that saved a card for OneProfile Run (setup mode) makes the card the
  * customer's default, which every run is charged on; with no subscription on, the account is on
@@ -96,6 +101,7 @@ export function webhookHandler(accounts: () => Accounts, options: BillingOptions
       return ok();
     }
 
+    const nextChargeCents = discountedRenewal(subscription) ? await nextCharge(deps.provider(), subscription, deps.log, about) : null;
     const outcome = await settled(async () => {
       const previous = await subscriptions.subscription(userId);
       // Out of order: a later event was written already, from what Stripe said then or later.
@@ -103,7 +109,7 @@ export function webhookHandler(accounts: () => Accounts, options: BillingOptions
         const recorded = await subscriptions.record(handled, null);
         return recorded === "conflict" ? "conflict" : { outcome: recorded === "duplicate" ? "duplicate" : "older", status: previous.status };
       }
-      const item = subscriptionItemFor(subscription, previous, received.created, deps.now());
+      const item = subscriptionItemFor(subscription, previous, received.created, deps.now(), nextChargeCents);
       // Nothing to write is a rule's answer for a known status (one ended that another, still on, replaced); only an unknown status is an error.
       if (!item && !KNOWN_STATUSES.has(subscription.status)) deps.log.error("subscription status unknown", { ...about, status: subscription.status });
       const recorded = await subscriptions.record(handled, item ? { userId, item, seen: previous } : null);

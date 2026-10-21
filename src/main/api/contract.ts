@@ -162,8 +162,23 @@ export interface Me {
     access: { allowed: boolean; reason: AccessReason };
     /** The free trial's sign-ups: how many it has, has taken and has left. */
     trial: TrialSignups | null;
-    /** `interval`: how often it bills (Pro monthly or yearly; null on Run); `followedBy`: the plan that follows a cancelled one at its end (Run, where the account switched to it). */
-    subscription: { status: string; plan: Plan | null; interval?: "month" | "year" | null; currentPeriodEnd: string | null; cancelAtPeriodEnd: boolean; graceEndsAt: string | null; followedBy?: Plan | null } | null;
+    /**
+     * `interval`: how often it bills (Pro monthly or yearly; null on Run); `followedBy`: the plan that
+     * follows a cancelled one at its end (Run, where the account switched to it); `discount`: what an
+     * active one's renewals take off from the next, until when; `nextChargeCents`: what its next
+     * renewal charges, where it has a discount (none from a backend before discounts).
+     */
+    subscription: {
+      status: string;
+      plan: Plan | null;
+      interval?: "month" | "year" | null;
+      currentPeriodEnd: string | null;
+      cancelAtPeriodEnd: boolean;
+      graceEndsAt: string | null;
+      followedBy?: Plan | null;
+      discount?: { percentOff: number | null; amountOffCents: number | null; until: string | null } | null;
+      nextChargeCents?: number | null;
+    } | null;
     /** On OneProfile Run, the runs charged this month (UTC) that started, and what each costs, in US cents; null on any other plan. */
     usage?: RunUsage | null;
     /** The owner's account, or a tester's while its grant runs; null for a customer's. */

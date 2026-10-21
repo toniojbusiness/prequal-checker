@@ -114,7 +114,7 @@ pool and the table.
 | Lambda function | `prequal-checker-<env>-postConfirmation` | Cognito's post confirmation trigger: a forgotten password reset signs out every computer on the account (`AdminUserGlobalSignOut`) and records when (`signedOutAt`), so older access tokens are refused |
 | Lambda function | `prequal-checker-<env>-preSignUp` | Cognito's pre sign-up trigger: checks a new account's email (its shape, and that its domain takes email, by DNS) and confirms the account and its email at once, so no sign-up code is emailed |
 | Lambda function | `prequal-checker-<env>-health` | `GET /health`: `{"status":"ok","environment":...,"version":...}` |
-| Lambda function | `prequal-checker-<env>-me` | `GET /me`: the signed-in caller, their terms, and their account's state, trial, plan and entitlements; starts the trial |
+| Lambda function | `prequal-checker-<env>-me` | `GET /me`: the signed-in caller, their terms, and their account's state, trial, plan and entitlements; starts the trial; reads from Stripe the discount of a subscription written before discounts were (25 seconds) |
 | Lambda function | `prequal-checker-<env>-trialSignups` | `POST /trial/signups`: a sign-up starting on the free trial takes one of its 30 sign-ups, one a site and profile |
 | Lambda function | `prequal-checker-<env>-terms` | `POST /terms`: records an acceptance of the terms |
 | Lambda function | `prequal-checker-<env>-devicesRegister` | `POST /devices/register`: registers the installation within the plan's devices, ACTIVE at once for the sign-in that asked |
@@ -665,11 +665,13 @@ The desktop app is untrusted: a customer can read, change or rebuild it. So:
   backend letting the account have it.
 - **Backend secrets are in Secrets Manager**, read at run time by the functions that need each,
   granted that secret alone: `GET /me` and `POST /profiles/claim` read the fingerprint secret; the billing functions and the webhook read Stripe's key (the owner's
-  secret, by its name), and the webhook alone reads its signing secret. Stripe's two are kept 5
+  secret, by its name), as `GET /me` does to read a subscription's discount, and the webhook alone reads its signing secret. Stripe's two are kept 5
   minutes a container, so a rolled key or secret is used within that, with no deploy.
 - **Payment status is the webhook's alone.** Nothing the app says about a payment is believed: the
   billing routes only open Stripe's pages, and the webhook, every request's signature checked,
-  reads each subscription again from Stripe's API before writing it.
+  reads each subscription again from Stripe's API before writing it. `GET /me` only fills in the
+  discount of an active subscription written before discounts were, read from Stripe (which it
+  never changes), on the item as it read it.
 - **Least privilege.** Each function has its own role: its own logs, and only the calls it makes on
   the table and the user pool (the resources table above). No function may send email or call
   SES; only the device, tester and checkout routes may ask the user pool: for a user's email and

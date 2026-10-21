@@ -287,7 +287,8 @@ are. The Business functions read the environment's key as the billing functions 
    the two of the plans before, and makes the webhook endpoint for the
    environment's API, its events `WEBHOOK_EVENTS` (with `invoice.created`, which puts referral
    credits on a renewal's draft: an environment set up before promo codes and referrals gets it
-   at its next run), whose signing secret it puts in the stack's `PaymentWebhookSecret`. Run
+   at its next run; and `customer.discount.*`, which read a subscription again as its discount
+   changes or ends: one set up before discounts were shown gets them at its next run), whose signing secret it puts in the stack's `PaymentWebhookSecret`. Run
    again, it changes only what differs; it is how Pro's price change is made too (a new price
    takes the lookup key, the old is archived; or, as $199 was, a new lookup key in
    `PRICE_LOOKUP_KEYS` and the one before in `RETIRED_PRICE_LOOKUP_KEYS`, whose prices are archived

@@ -118,6 +118,7 @@ const subscription = (more: Partial<ProviderSubscription> = {}): ProviderSubscri
   itemId: "si_1",
   runFrom: null,
   priceAccount: null,
+  discount: null,
   ...more,
 });
 

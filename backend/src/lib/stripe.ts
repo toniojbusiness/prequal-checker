@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 import { timestamp } from "./http.ts";
-import { BUSINESS_PRODUCT, businessLookupKey, type Interval, type IntervalSwitchQuote, isInterval, LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
+import { BUSINESS_PRODUCT, businessLookupKey, type Interval, type IntervalSwitchQuote, isInterval, LIVE_STATUSES, type PaymentProvider, PLAN_PRICES_CENTS, planOfLookupKey, PRICE_LOOKUP_KEYS, type PricedPlan, type ProviderDiscount, type ProviderSubscription, providerTime, RUN_FROM_METADATA, RUN_PRODUCT, type RunConfirmation, type RunPayment, SignatureInvalid, type WebhookEvent } from "./payments.ts";
 import { BUSINESS_PLAN, isPlan, RUN_PLAN } from "./plans.ts";
 import { PROMOTION_METADATA_KEY, type ProviderPromotion } from "./promotions.ts";
 import { cachedSecret } from "./secrets.ts";
@@ -31,19 +31,23 @@ export function stripeClient(key: string): Stripe {
   return new Stripe(key, { maxNetworkRetries: 2, timeout: 6000, appInfo: { name: "OneProfile backend" } });
 }
 
-/** `subscription` as the backend reads it. */
+/** What a subscription is read with, expanded: its discounts' coupons (under `data.` for a list's). */
+const DISCOUNTS_EXPANDED = "discounts.source.coupon";
+
+/** `subscription` (its discounts' coupons expanded) as the backend reads it. */
 export function providerSubscriptionOf(subscription: Stripe.Subscription): ProviderSubscription {
   const item = subscription.items.data[0];
   const price = item?.price;
   const plan = planOfLookupKey(price?.lookup_key) ?? (isPlan(price?.metadata?.plan) ? price.metadata.plan : null);
   const periodEnd = providerTime(item?.current_period_end);
   const recurring = price?.recurring;
+  const interval = recurring?.interval_count === 1 && isInterval(recurring.interval) ? recurring.interval : null;
   return {
     id: subscription.id,
     customerId: typeof subscription.customer === "string" ? subscription.customer : subscription.customer.id,
     status: subscription.status,
     plan,
-    interval: recurring?.interval_count === 1 && isInterval(recurring.interval) ? recurring.interval : null,
+    interval,
     currentPeriodEnd: periodEnd,
     cancelsAt: providerTime(subscription.cancel_at) ?? (subscription.cancel_at_period_end ? periodEnd : null),
     endedAt: providerTime(subscription.ended_at),
@@ -51,7 +55,47 @@ export function providerSubscriptionOf(subscription: Stripe.Subscription): Provi
     itemId: item?.id ?? null,
     runFrom: subscription.metadata?.[RUN_FROM_METADATA] || null,
     priceAccount: plan === BUSINESS_PLAN ? price?.metadata?.userId || null : null,
+    discount: interval && item ? discountOf(subscription, item, interval) : null,
   };
+}
+
+/**
+ * What the subscription's renewals take off from the next one (ProviderDiscount), as its first
+ * discount's coupon says, as Stripe applies one (a test clock's renewals showed it): a coupon used
+ * once, still on it (Stripe takes one off as an invoice uses it), until the renewal after the next;
+ * a repeating one, on each renewal before its end, so until the first from its end on (one at its
+ * end, as a checkout's coupon's last month ends, is charged in full); and a forever one, for good.
+ * Null with none, a discount of another currency's, or none left for the next renewal.
+ */
+function discountOf(subscription: Stripe.Subscription, item: Stripe.SubscriptionItem, interval: Interval): ProviderDiscount | null {
+  const discount = (subscription.discounts ?? []).find((each): each is Stripe.Discount => typeof each === "object" && typeof each.source?.coupon === "object" && each.source.coupon !== null);
+  const coupon = discount?.source.coupon as Stripe.Coupon | undefined;
+  if (!discount || !coupon || !item.current_period_end) return null;
+  const amountOffCents = coupon.amount_off !== null && coupon.currency === "usd" ? coupon.amount_off : null;
+  if (coupon.percent_off === null && amountOffCents === null) return null;
+  const anchor = new Date((subscription.billing_cycle_anchor || item.current_period_end) * 1000);
+  const next = new Date(item.current_period_end * 1000);
+  let until: Date | null = null;
+  if (coupon.duration === "once") until = renewalAfter(next, interval, anchor);
+  else if (coupon.duration === "repeating") {
+    const end = (discount.end ?? 0) * 1000;
+    until = next;
+    // A hundred years of renewals at most: no coupon repeats longer.
+    for (let renewals = 0; until.getTime() < end && renewals < 1200; renewals++) until = renewalAfter(until, interval, anchor);
+  }
+  if (until && until.getTime() <= next.getTime()) return null;
+  return { percentOff: coupon.percent_off, amountOffCents, until: until ? timestamp(until) : null };
+}
+
+/**
+ * The renewal an `interval` after the renewal `at`, as Stripe bills: on the billing cycle anchor's
+ * day of the month (or the month's last, where it has fewer days) and time of day, in UTC.
+ */
+export function renewalAfter(at: Date, interval: Interval, anchor: Date): Date {
+  const year = at.getUTCFullYear() + (interval === "year" ? 1 : 0);
+  const month = at.getUTCMonth() + (interval === "month" ? 1 : 0);
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(anchor.getUTCDate(), last), anchor.getUTCHours(), anchor.getUTCMinutes(), anchor.getUTCSeconds()));
 }
 
 const idOf = (value: string | { id: string } | null | undefined): string | null => (typeof value === "string" ? value : (value?.id ?? null));
@@ -67,6 +111,11 @@ export function webhookEventOf(event: Stripe.Event): WebhookEvent {
   if (event.type.startsWith("customer.subscription.")) {
     const subscription = object as unknown as Stripe.Subscription;
     return { ...base, subscriptionId: subscription.id, customerId: idOf(subscription.customer), userId: subscription.metadata?.userId || null };
+  }
+  if (event.type.startsWith("customer.discount.")) {
+    // A subscription's discount (a customer's own has none): its subscription is what changed.
+    const discount = object as unknown as Stripe.Discount;
+    return { ...base, subscriptionId: discount.subscription ?? null, customerId: idOf(discount.customer), userId: null };
   }
   if (event.type.startsWith("invoice.")) {
     const invoice = object as unknown as Stripe.Invoice;
@@ -167,7 +216,7 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       return customer.id;
     },
     async liveSubscriptions(customerId) {
-      const { data } = await (await stripe()).subscriptions.list({ customer: customerId, status: "all", limit: 20 });
+      const { data } = await (await stripe()).subscriptions.list({ customer: customerId, status: "all", limit: 20, expand: [`data.${DISCOUNTS_EXPANDED}`] });
       return data.filter((subscription) => LIVE_STATUSES.has(subscription.status)).map(providerSubscriptionOf);
     },
     async deleteCustomer(customerId) {
@@ -289,11 +338,15 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
     },
     async subscription(id) {
       try {
-        return providerSubscriptionOf(await (await stripe()).subscriptions.retrieve(id));
+        return providerSubscriptionOf(await (await stripe()).subscriptions.retrieve(id, { expand: [DISCOUNTS_EXPANDED] }));
       } catch (err) {
         if (missing(err)) return null;
         throw err;
       }
+    },
+    async nextChargeCents({ customerId, subscriptionId }) {
+      // The next renewal's invoice, previewed: its discount taken off, and the balance's credit.
+      return (await (await stripe()).invoices.createPreview({ customer: customerId, subscription: subscriptionId })).amount_due;
     },
     async runCardSession(id) {
       let session: Stripe.Checkout.Session;
