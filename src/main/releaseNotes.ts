@@ -16,6 +16,12 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "1.3.5",
+    notes: [
+      "Reinstalling OneProfile on the same computer no longer counts as a second computer.",
+    ],
+  },
+  {
     version: "1.3.4",
     notes: [
       "Run several profiles at once: a YOLO run, a scheduled run or your phone can take more than one profile, each with its share of Sites at once.",
