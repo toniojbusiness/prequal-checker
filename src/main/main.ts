@@ -3269,7 +3269,7 @@ async function removeProfile(id: string): Promise<ProfilesView & { notice?: stri
  * A deleted account's profiles on this computer (DELETE /account), its sign-in here ended: the app
  * shut first, so none is in use, and what it kept of the account's backup forgotten; then with `remove` each deleted, its Gmail access revoked and its
  * browser storage cleared, as Delete profile does; or else kept, of no account, for the next one
- * signed in here. What became of them, in words.
+ * signed in here. What became of them, in words, or nothing when it had none here.
  */
 async function deletedAccountProfiles(owner: string, remove: boolean): Promise<string> {
   syncGate();
@@ -3278,11 +3278,16 @@ async function deletedAccountProfiles(owner: string, remove: boolean): Promise<s
   // So were its phones' pairs: their keys go too.
   remote?.forget(owner);
   try {
+    const stores = accountProfileStores(owner);
+    // An account with no profile here (one that never got past choosing a plan) has nothing to say of them.
+    if (!stores.length) {
+      forgetAccountProfiles(owner, remove);
+      return "";
+    }
     if (!remove) {
       forgetAccountProfiles(owner, false);
       return "Its profiles stay on this computer, encrypted: the next OneProfile account signed in here gets them.";
     }
-    const stores = accountProfileStores(owner);
     const failed = (await Promise.all(stores.map((store) => revokeGmailOf(store.dir)))).filter(Boolean);
     forgetAccountProfiles(owner, true);
     for (const { partition } of stores) {

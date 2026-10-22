@@ -317,7 +317,7 @@ export interface DataIpcDeps {
   canDelete(): void;
   /** The signed-in account's user id. */
   userId(): string | null;
-  /** A deleted account's profiles on this computer, once it is signed out: deleted with `remove`, or else kept for the next account. What became of them, in words. */
+  /** A deleted account's profiles on this computer, once it is signed out: deleted with `remove`, or else kept for the next account. What became of them, in words, or "" when it had none here. */
   profilesAfter(userId: string, remove: boolean): Promise<string>;
   /** Says `notice` on the card (AuthService.tell). */
   tell(notice: string): void;
@@ -351,7 +351,7 @@ export function registerDataIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMai
     const userId = deps.userId();
     if (!userId) throw new Error("Sign in first.");
     if ((await deps.data().deleteAccount(text(password), text(code))) === "code") return { state: "code" };
-    deps.tell(`${DELETED_NOTICE} ${await deps.profilesAfter(userId, removeProfiles === true)}`);
+    deps.tell([DELETED_NOTICE, await deps.profilesAfter(userId, removeProfiles === true)].filter(Boolean).join(" "));
     return { state: "deleted" };
   });
 }
