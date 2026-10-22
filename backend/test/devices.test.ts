@@ -8,7 +8,9 @@ import { claimHandler } from "../src/handlers/profilesClaim.ts";
 import { leaseHandler } from "../src/handlers/sessionsLease.ts";
 import { checkedAccount } from "../src/lib/accountCheck.ts";
 import type { DeviceRouteOptions } from "../src/lib/deviceRoutes.ts";
-import { standingOf, swapsLeft } from "../src/lib/devices.ts";
+import type { DeviceItem } from "../src/lib/accounts.ts";
+import { computerKeyOf } from "../src/lib/computers.ts";
+import { activeOn, computerOf, duplicatesOf, standingOf, swapsLeft } from "../src/lib/devices.ts";
 import { json, route } from "../src/lib/http.ts";
 import { logger } from "../src/lib/log.ts";
 import { CURRENT_TERMS } from "../src/lib/terms.ts";
@@ -51,13 +53,16 @@ async function setUp(plan: "run" | "pro" = "run") {
   const claim = claimHandler(() => memory.accounts, options);
   const lease = leaseHandler(() => memory.accounts, options);
   const me = meHandler(() => memory.accounts, { now: () => clock, computerKey: async () => "k", log: quiet });
-  const from = (installation: string | null, deviceKey: string | null, owner = false) => ({
+  const from = (installation: string | null, deviceKey: string | null, owner = false, machine?: string) => ({
     claims: { sub: USER, token_use: "access", username: USER, ...(deviceKey ? { device_key: deviceKey } : {}), ...(owner ? { "cognito:groups": "[owners]" } : {}) },
-    headers: (installation ? { "x-installation-id": installation } : {}) as Record<string, string>,
+    headers: { ...(installation ? { "x-installation-id": installation } : {}), ...(machine ? { "x-machine-key": machine } : {}) } as Record<string, string>,
   });
-  /** The routes as `installation` asks them, from the sign-in on `deviceKey`: the owner's account's, if `owner` (its token's group). */
-  const as = (installation: string | null, deviceKey: string | null, owner = false) => {
-    const { claims, headers } = from(installation, deviceKey, owner);
+  /**
+   * The routes as `installation` asks them, from the sign-in on `deviceKey`: the owner's account's,
+   * if `owner` (its token's group); from the computer whose machine key is `machine`, if given.
+   */
+  const as = (installation: string | null, deviceKey: string | null, owner = false, machine?: string) => {
+    const { claims, headers } = from(installation, deviceKey, owner, machine);
     return {
       register: (more: Record<string, unknown> = {}) => register(signedIn("POST /devices/register", claims, { headers, body: JSON.stringify({ ...DETAILS, ...more }) })),
       list: () => list(signedIn("GET /devices", claims, { headers })),
@@ -67,9 +72,9 @@ async function setUp(plan: "run" | "pro" = "run") {
       me: () => me(signedIn("GET /me", claims, { headers })),
     };
   };
-  /** Registers `installation` from the sign-in on `deviceKey`: an ACTIVE device. */
-  const activate = async (installation: string, deviceKey: string, owner = false) => {
-    const device = as(installation, deviceKey, owner);
+  /** Registers `installation` from the sign-in on `deviceKey` (on the computer `machine`, if given): an ACTIVE device. */
+  const activate = async (installation: string, deviceKey: string, owner = false, machine?: string) => {
+    const device = as(installation, deviceKey, owner, machine);
     const registered = await device.register();
     assert.equal(registered.statusCode, 200, registered.body);
     return device;
@@ -358,4 +363,146 @@ test("the owner's account has no computer, removal or people limits, but each co
   // The same account without the owner's group is held to its plan again: Run's 1 computer, at once.
   assert.equal(body(await t.as(A, KEY_A).list()).limits.maxDevices, 1);
   assert.equal(body(await t.as("5a0f9d2c-8b6c-4d7e-afd0-cb1c0d9e8f7a", "us-east-1_ffffffff-0000-4000-8000-000000000006").register()).error, "device_limit_reached");
+});
+
+// One computer, one of the plan's devices: an installation new to the account on a computer one of
+// its active devices is on (the app installed again, or its data deleted) replaces that device.
+
+/** Machine keys, as the app sends them (X-Machine-Key): two computers'. */
+const MACHINE = "m".repeat(43);
+const OTHER_MACHINE = "n".repeat(43);
+const SECRET = "backend-secret-of-the-tests-0123456789";
+
+test("an installation from a computer already registered replaces its device, in one write: no limit, no swap, the old one signed out", async () => {
+  const t = await setUp("run");
+  const first = await t.activate(A, KEY_A, false, MACHINE);
+  assert.equal((await first.lease()).statusCode, 200);
+  assert.equal(t.item(`USER#${USER}`, `DEVICE#${A}`)?.computer, computerKeyOf(MACHINE, SECRET), "the device keeps its computer, keyed with the backend's secret");
+  // The app's data deleted on the same computer: a new installation, signed in anew.
+  t.advance(DAY);
+  const writes: string[] = [];
+  t.before.write = (name) => void writes.push(name);
+  const again = await t.as(B, KEY_B, false, MACHINE).register();
+  assert.equal(again.statusCode, 200, again.body);
+  assert.deepEqual(writes.filter((name) => name !== "releaseLease"), ["registerDevice"], "one transaction");
+  assert.deepEqual([body(again).device.installationId, body(again).device.status], [B, "ACTIVE"]);
+  assert.deepEqual(t.item(`USER#${USER}`, `DEVICE#${A}`)?.status, "REMOVED");
+  assert.deepEqual([t.item(`USER#${USER}`, `DEVICE#${A}`)?.removedAt, t.item(`USER#${USER}`, `DEVICE#${A}`)?.replacedBy], ["2026-10-15T12:00:00Z", B]);
+  const account = t.item(`USER#${USER}`, "ACCOUNT");
+  assert.deepEqual([account?.activeDevices, account?.recentSwaps], [1, undefined], "the computer still holds its one device, and no swap was used");
+  // The old one is signed out, as a removal signs it out: Cognito forgets it, and its session is free.
+  assert.deepEqual(t.forgotten, [{ username: USER, deviceKey: KEY_A }]);
+  assert.equal(t.item(`USER#${USER}`, "LEASE"), undefined);
+  assert.equal(body(await first.register()).error, "device_removed");
+  // One entry for the computer.
+  const listed = body(await t.as(B, KEY_B, false, MACHINE).list());
+  assert.deepEqual(listed.devices.map((device: { installationId: string; current: boolean }) => [device.installationId, device.current]), [[B, true]]);
+  assert.deepEqual([listed.limits.used, listed.limits.swapsLeft], [1, 2]);
+});
+
+test("another computer is refused for the limit as before; so is one where either sends no machine key, or the old device's computer isn't known", async () => {
+  const t = await setUp("run");
+  await t.activate(A, KEY_A, false, MACHINE);
+  for (const machine of [OTHER_MACHINE, undefined]) {
+    const response = await t.as(B, KEY_B, false, machine).register();
+    assert.deepEqual([response.statusCode, body(response).error], [409, "device_limit_reached"], `machine ${machine}`);
+  }
+  // A device from before devices kept their computer: today's behaviour.
+  const before = await setUp("run");
+  await before.activate(A, KEY_A);
+  assert.equal(before.item(`USER#${USER}`, `DEVICE#${A}`)?.computer, undefined);
+  assert.equal((await before.as(B, KEY_B, false, MACHINE).register()).statusCode, 409);
+  assert.equal(before.item(`USER#${USER}`, `DEVICE#${A}`)?.status, "ACTIVE");
+});
+
+test("an active device learns its computer as it registers again; one from before is known by the trial it started", async () => {
+  const t = await setUp("pro");
+  await t.activate(A, KEY_A);
+  await t.as(A, KEY_A, false, MACHINE).register();
+  assert.equal(t.item(`USER#${USER}`, `DEVICE#${A}`)?.computer, computerKeyOf(MACHINE, SECRET));
+  // A device from before, which started the account's trial on its computer: the trial says which computer it is on.
+  const trial = await setUp("run");
+  await trial.activate(A, KEY_A);
+  trial.put(`USER#${USER}`, "TRIAL", { plan: "trial", startedAt: "2026-10-14T00:00:00Z", installationId: A, computer: computerKeyOf(MACHINE, SECRET) });
+  const replacing = await trial.as(B, KEY_B, false, MACHINE).register();
+  assert.equal(replacing.statusCode, 200, replacing.body);
+  assert.equal(trial.item(`USER#${USER}`, `DEVICE#${A}`)?.status, "REMOVED");
+  assert.equal(trial.item(`USER#${USER}`, "ACCOUNT")?.activeDevices, 1);
+  // Not another installation's trial: B's computer isn't A's.
+  const other = await setUp("run");
+  await other.activate(A, KEY_A);
+  other.put(`USER#${USER}`, "TRIAL", { plan: "trial", startedAt: "2026-10-14T00:00:00Z", installationId: C, computer: computerKeyOf(MACHINE, SECRET) });
+  assert.equal((await other.as(B, KEY_B, false, MACHINE).register()).statusCode, 409);
+});
+
+test("with the plan's computers all in use, one of them installed again still replaces its own device", async () => {
+  const t = await setUp("pro");
+  await t.activate(A, KEY_A, false, MACHINE);
+  await t.activate(B, KEY_B, false, OTHER_MACHINE);
+  assert.equal(body(await t.as(C, KEY_C).register()).error, "device_limit_reached");
+  const again = await t.as(C, KEY_C, false, OTHER_MACHINE).register();
+  assert.equal(again.statusCode, 200, again.body);
+  assert.deepEqual([t.item(`USER#${USER}`, `DEVICE#${A}`)?.status, t.item(`USER#${USER}`, `DEVICE#${B}`)?.status, t.item(`USER#${USER}`, `DEVICE#${C}`)?.status], ["ACTIVE", "REMOVED", "ACTIVE"]);
+  assert.equal(t.item(`USER#${USER}`, "ACCOUNT")?.activeDevices, 2);
+});
+
+test("a removed installation signed in anew on its computer, now another's, replaces that one", async () => {
+  const t = await setUp("pro");
+  const first = await t.activate(A, KEY_A, false, MACHINE);
+  await t.activate(B, KEY_B, false, OTHER_MACHINE);
+  assert.equal((await first.remove(B)).statusCode, 200);
+  // B's computer installs the app again (C), then B's old data comes back, signed in anew.
+  await t.activate(C, KEY_C, false, OTHER_MACHINE);
+  const back = await t.as(B, KEY_OTHER, false, OTHER_MACHINE).register();
+  assert.equal(back.statusCode, 200, back.body);
+  assert.deepEqual([t.item(`USER#${USER}`, `DEVICE#${B}`)?.status, t.item(`USER#${USER}`, `DEVICE#${C}`)?.status], ["ACTIVE", "REMOVED"]);
+  assert.equal(t.item(`USER#${USER}`, "ACCOUNT")?.activeDevices, 2);
+});
+
+test("active devices on one computer from before are tidied as any installation registers: the asking one kept, or else the one seen last", async () => {
+  const known = computerKeyOf(MACHINE, SECRET);
+  /** Pro with A and B active on one computer, A seen last, and the account's count at 2, as two registrations before this left them. */
+  const duplicated = async () => {
+    const t = await setUp("pro");
+    await t.activate(A, KEY_A);
+    t.advance(MINUTE);
+    await t.activate(B, KEY_B);
+    t.put(`USER#${USER}`, `DEVICE#${A}`, { computer: known, lastSeenAt: "2026-10-14T12:05:00Z" });
+    t.put(`USER#${USER}`, `DEVICE#${B}`, { computer: known, lastSeenAt: "2026-10-14T12:01:00Z" });
+    return t;
+  };
+  // Another computer registers: the one seen last (A) is kept, B removed, and the new computer fits.
+  const t = await duplicated();
+  t.advance(MINUTE);
+  const other = await t.as(C, KEY_C, false, OTHER_MACHINE).register();
+  assert.equal(other.statusCode, 200, other.body);
+  assert.deepEqual([t.item(`USER#${USER}`, `DEVICE#${A}`)?.status, t.item(`USER#${USER}`, `DEVICE#${B}`)?.status, t.item(`USER#${USER}`, `DEVICE#${B}`)?.replacedBy], ["ACTIVE", "REMOVED", A]);
+  assert.deepEqual([t.item(`USER#${USER}`, "ACCOUNT")?.activeDevices, t.item(`USER#${USER}`, "ACCOUNT")?.recentSwaps], [2, undefined]);
+  assert.deepEqual(t.forgotten, [{ username: USER, deviceKey: KEY_B }]);
+  // The one seen first checks in: it is the one kept, as it is the one in use.
+  const asking = await duplicated();
+  const checkIn = await asking.as(B, KEY_B).register();
+  assert.equal(checkIn.statusCode, 200, checkIn.body);
+  assert.deepEqual([asking.item(`USER#${USER}`, `DEVICE#${A}`)?.status, asking.item(`USER#${USER}`, `DEVICE#${B}`)?.status], ["REMOVED", "ACTIVE"]);
+  assert.equal(asking.item(`USER#${USER}`, "ACCOUNT")?.activeDevices, 1);
+  assert.deepEqual(body(await asking.as(B, KEY_B).list()).devices.map((device: { installationId: string }) => device.installationId), [B]);
+  // An active device checking in from the computer of another one, whose computer it hadn't kept: the other is tidied too.
+  const unknown = await setUp("pro");
+  await unknown.activate(A, KEY_A);
+  await unknown.activate(B, KEY_B, false, MACHINE);
+  await unknown.as(A, KEY_A, false, MACHINE).register();
+  assert.deepEqual([unknown.item(`USER#${USER}`, `DEVICE#${A}`)?.status, unknown.item(`USER#${USER}`, `DEVICE#${B}`)?.status], ["ACTIVE", "REMOVED"]);
+});
+
+test("the helpers: a device's computer, the active ones on a computer, and the duplicates to tidy", () => {
+  const device = (installationId: string, more: Partial<DeviceItem> = {}): DeviceItem => ({ installationId, status: "ACTIVE", ...more });
+  const record = { trial: { plan: "trial", startedAt: "t", installationId: C, computer: "k" }, devices: [device(A, { computer: "k", lastSeenAt: "2" }), device(B, { computer: "k", lastSeenAt: "3" }), device(C, { lastSeenAt: "1" }), device("d", { computer: "k", status: "REMOVED" })] };
+  assert.equal(computerOf(record, device(C)), "k", "by the trial it started");
+  assert.equal(computerOf(record, device(A, { computer: "j" }), { installationId: A, computer: "x" }), "x", "the asking one's, from its request");
+  assert.equal(computerOf({ trial: null }, device(C)), undefined);
+  assert.deepEqual(activeOn(record, "k", B).map((d) => d.installationId), [A, C]);
+  assert.deepEqual(activeOn(record, null, B), []);
+  assert.deepEqual(duplicatesOf(record, { installationId: "e", computer: null }).map(({ device: d, keptBy }) => [d.installationId, keptBy]), [[A, B], [C, B]]);
+  assert.deepEqual(duplicatesOf(record, { installationId: C, computer: "k" }).map(({ device: d, keptBy }) => [d.installationId, keptBy]), [[A, C], [B, C]]);
+  assert.deepEqual(duplicatesOf({ trial: null, devices: [device(A, { computer: "k" }), device(B)] }, { installationId: B, computer: null }), []);
 });

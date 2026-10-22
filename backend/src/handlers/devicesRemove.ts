@@ -2,10 +2,10 @@ import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { checkedAccount } from "../lib/accountCheck.ts";
 import { type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { INSTALLATION_ID } from "../lib/caller.ts";
-import { deviceDeps, type DeviceRouteOptions, forget, settled } from "../lib/deviceRoutes.ts";
+import { deviceDeps, type DeviceRouteOptions, settled, signOff } from "../lib/deviceRoutes.ts";
 import { deviceOf, deviceView, recentSwaps, swapsLeft } from "../lib/devices.ts";
 import { json, route, timestamp } from "../lib/http.ts";
-import { cutOffComputer, phoneDeps, type PhoneRouteOptions } from "../lib/phoneRoutes.ts";
+import { phoneDeps, type PhoneRouteOptions } from "../lib/phoneRoutes.ts";
 
 /**
  * DELETE /devices/{installationId} (docs/api-contract.md), behind the account checks: removes a
@@ -47,16 +47,7 @@ export function removeHandler(accounts: () => Accounts, options: DeviceRouteOpti
           const swaps = device.status === "ACTIVE" ? [...used, stamp] : used;
           const from = device.status === "ACTIVE" ? "ACTIVE" : "PENDING";
           if ((await table.removeDevice(caller.userId, { version: Number(current.account?.version ?? 0), installationId: target, from, at: stamp, recentSwaps: swaps })) === "conflict") return "conflict";
-          if (device.cognitoDeviceKey) await forget(users, caller.username, device.cognitoDeviceKey, log);
-          // Its lease, if it held the session, conditional on its holding it still: it could renew it no more.
-          if (current.lease?.installationId === target && (await table.releaseLease(caller.userId, target)) === "written") log.info("session released", { removedDevice: true });
-          // Never what fails the removal: the computer's routes refuse it already, and API Gateway closes a connection within 2 hours.
-          try {
-            const unpaired = await cutOffComputer({ phones: phones(), relay: relay(), log, now: at }, caller.userId, target);
-            if (unpaired) log.info("phones unpaired", { removedDevice: true, pairs: unpaired });
-          } catch (err) {
-            log.warn("phones not unpaired", { error: err instanceof Error ? err.message : String(err) });
-          }
+          await signOff({ table, users, phones, relay, log, now: at }, caller.username, caller.userId, current, device);
           const left = allowed === null ? null : Math.max(0, allowed - swaps.length);
           log.info("device removed", { was: from, swapsLeft: left });
           return json(200, { device: deviceView({ ...device, status: "REMOVED", removedAt: stamp }), swapsLeft: left });

@@ -1,5 +1,9 @@
+import type { AccountRecord, Accounts, DeviceItem } from "./accounts.ts";
 import { fingerprintSecret } from "./computers.ts";
 import { log as defaultLog, type Log } from "./log.ts";
+import { cutOffComputer } from "./phoneRoutes.ts";
+import type { Phones } from "./phones.ts";
+import type { Relay } from "./relay.ts";
 import { type Users, usersFromEnvironment } from "./users.ts";
 
 /** What the device, session and profile routes are given: the clock, the backend's secret, the user pool and the log. Tests give their own. */
@@ -32,6 +36,32 @@ export async function forget(users: Pick<Users, "forgetDevice">, username: strin
     await users.forgetDevice(username, deviceKey);
   } catch (err) {
     log.error("cognito device not forgotten", { error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) });
+  }
+}
+
+/**
+ * What follows a device's removal, once it is written: Cognito forgets its device, so its refresh
+ * token is refused; the session, if it held it, is free for another computer at once (conditional on
+ * its holding it still: it could renew it no more); and it is cut off from its paired phones
+ * (cutOffComputer): its pairs undone, each phone told, and its connections to the phone relay
+ * closed. None of it fails the removal: the computer's routes refuse it already, and API Gateway
+ * closes a connection within 2 hours.
+ */
+export async function signOff(
+  deps: { table: Accounts; users: Pick<Users, "forgetDevice">; phones: () => Phones; relay: () => Relay; log: Log; now: Date },
+  username: string,
+  userId: string,
+  record: Pick<AccountRecord, "lease">,
+  device: DeviceItem,
+): Promise<void> {
+  const { table, users, phones, relay, log, now } = deps;
+  if (device.cognitoDeviceKey) await forget(users, username, device.cognitoDeviceKey, log);
+  if (record.lease?.installationId === device.installationId && (await table.releaseLease(userId, device.installationId)) === "written") log.info("session released", { removedDevice: true });
+  try {
+    const unpaired = await cutOffComputer({ phones: phones(), relay: relay(), log, now }, userId, device.installationId);
+    if (unpaired) log.info("phones unpaired", { removedDevice: true, pairs: unpaired });
+  } catch (err) {
+    log.warn("phones not unpaired", { error: err instanceof Error ? err.message : String(err) });
   }
 }
 

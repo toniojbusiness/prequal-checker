@@ -12,8 +12,8 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
  * removes one within the plan's swaps and has Cognito forget it; and POST and DELETE
  * /sessions/lease, the account's one session at a time, which another of its computers may take
  * over. Each function is granted only the calls it makes: on the table and the user pool, and a
- * removal's on the phone relay's connections (`relay`, phones.ts), as it cuts the computer off from
- * its phones.
+ * removal's, and a registration's, on the phone relay's connections (`relay`, phones.ts), as each
+ * cuts a removed computer off from its phones.
  */
 export class Devices extends Construct {
   constructor(scope: Construct, id: string, props: FeatureProps & { api: Api; data: Data; auth: Auth; relay: WebSocketStage }) {
@@ -21,17 +21,22 @@ export class Devices extends Construct {
     const { api, data, auth, relay } = props;
     const environment = { TABLE_NAME: data.table.tableName };
 
-    // Reads the account's partition and its plan (seeding it the first time); registers a device
-    // (a transaction of a put and an update), binds one to a new sign-in (an update), and forgets the
-    // Cognito device of the sign-in that new one replaces.
+    // Reads the account's partition and its plan (seeding it the first time); keys the computer
+    // with the fingerprint secret; registers a device (a transaction of a put and updates, the
+    // device it replaces on the same computer among them), binds one to a new sign-in (an update),
+    // and forgets the Cognito device of the sign-in that new one replaces. A device it replaces, or
+    // tidies away (a transaction of updates), is signed out as a removal is: its Cognito device
+    // forgotten, its lease released (a delete) and its phones' pairs undone, as Remove's below.
     const register = new BackendFunction(this, "Register", {
       ...props,
       handler: "devicesRegister",
       description: "POST /devices/register: registers the installation, within the plan's devices",
-      environment: { ...environment, USER_POOL_ID: auth.userPool.userPoolId },
+      environment: { ...environment, USER_POOL_ID: auth.userPool.userPoolId, RELAY_ENDPOINT: relay.callbackUrl, FINGERPRINT_SECRET_ARN: data.fingerprintSecret.secretArn },
     });
-    data.grant(register.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem");
+    data.grant(register.role, "dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
+    data.fingerprintSecret.grantRead(register.role);
     register.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["cognito-idp:AdminForgetDevice"], resources: [auth.userPool.userPoolArn] }));
+    relay.grantManagementApiAccess(register.role);
     api.route("POST", "/devices/register", register.function);
 
     // Reads the account's partition and its plan (seeding it the first time).

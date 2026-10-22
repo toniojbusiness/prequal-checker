@@ -76,29 +76,40 @@ export function memoryAccounts() {
       items.set(key(user(userId), "ACCOUNT"), { createdAt: found?.createdAt ?? at, ...found, termsVersion: version, termsAcceptedAt: at, version: Number(found?.version ?? 0) + 1 });
       return at;
     },
-    async registerDevice(userId, { version, device: { installationId, ...attributes }, was, maxDevices }) {
+    async registerDevice(userId, { version, device: { installationId, ...attributes }, was, maxDevices, replacing = [] }) {
       writing("registerDevice");
       const existing = device(userId, installationId);
       if (was === null ? existing : existing?.status !== "REMOVED") return "conflict";
       const found = account(userId);
-      if (!pinned(userId, version) || (maxDevices !== null && Number(found?.activeDevices ?? 0) >= maxDevices)) return "conflict";
+      const active = Number(found?.activeDevices ?? 0);
+      if (!pinned(userId, version)) return "conflict";
+      if (replacing.length === 0 ? maxDevices !== null && active >= maxDevices : active < replacing.length || replacing.some((replaced) => device(userId, replaced)?.status !== "ACTIVE")) return "conflict";
       items.set(key(user(userId), `DEVICE#${installationId}`), { GSI1PK: `INSTALLATION#${installationId}`, GSI1SK: user(userId), installationId, ...attributes });
-      put(user(userId), "ACCOUNT", { activeDevices: Number(found?.activeDevices ?? 0) + 1, version: version + 1 });
+      for (const replaced of replacing) put(user(userId), `DEVICE#${replaced}`, { status: "REMOVED", removedAt: attributes.registeredAt, replacedBy: installationId });
+      put(user(userId), "ACCOUNT", { activeDevices: replacing.length === 0 ? active + 1 : active - (replacing.length - 1), version: version + 1 });
       return "written";
     },
-    async rebindDevice(userId, { installationId, from, cognitoDeviceKey, at, details }) {
+    async retireDevices(userId, { version, devices, at }) {
+      writing("retireDevices");
+      const active = Number(account(userId)?.activeDevices ?? 0);
+      if (!pinned(userId, version) || active < devices.length || devices.some(({ installationId }) => device(userId, installationId)?.status !== "ACTIVE")) return "conflict";
+      for (const { installationId, keptBy } of devices) put(user(userId), `DEVICE#${installationId}`, { status: "REMOVED", removedAt: at, replacedBy: keptBy });
+      put(user(userId), "ACCOUNT", { activeDevices: active - devices.length, version: version + 1 });
+      return "written";
+    },
+    async rebindDevice(userId, { installationId, from, cognitoDeviceKey, at, details, computer }) {
       writing("rebindDevice");
       const found = device(userId, installationId);
       const asRead = from.status === "PENDING" ? found?.status === "PENDING" : found?.status === "ACTIVE" && (found.cognitoDeviceKey ?? null) === from.cognitoDeviceKey;
       if (!asRead) return "conflict";
-      put(user(userId), `DEVICE#${installationId}`, { status: "ACTIVE", cognitoDeviceKey, verifiedAt: at, lastSeenAt: at, ...details });
+      put(user(userId), `DEVICE#${installationId}`, { status: "ACTIVE", cognitoDeviceKey, verifiedAt: at, lastSeenAt: at, ...details, ...(computer ? { computer } : {}) });
       return "written";
     },
-    async touchDevice(userId, installationId, { cognitoDeviceKey, at, details }) {
+    async touchDevice(userId, installationId, { cognitoDeviceKey, at, details, computer }) {
       writing("touchDevice");
       const found = device(userId, installationId);
       if (found?.status !== "ACTIVE" || found.cognitoDeviceKey !== cognitoDeviceKey) return "conflict";
-      put(user(userId), `DEVICE#${installationId}`, { lastSeenAt: at, ...details });
+      put(user(userId), `DEVICE#${installationId}`, { lastSeenAt: at, ...details, ...(computer ? { computer } : {}) });
       return "written";
     },
     async removeDevice(userId, { version, installationId, from, at, recentSwaps }) {

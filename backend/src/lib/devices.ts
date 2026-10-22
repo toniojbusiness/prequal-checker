@@ -63,6 +63,45 @@ export function removed(): Response {
   return json(403, { error: "device_removed", message: "This computer was removed from the account: sign in again to use it" });
 }
 
+/**
+ * The computer (DeviceItem.computer, a TRIALCOMPUTER# key) `device` is on, where known: the one it
+ * last registered from, or, for a device from before they were kept, the one the trial started on,
+ * where it started on that installation; `here`'s for the asking installation, from its request.
+ */
+export function computerOf(record: Pick<AccountRecord, "trial">, device: DeviceItem, here?: { installationId: string; computer: string | null }): string | undefined {
+  if (here?.computer && device.installationId === here.installationId) return here.computer;
+  if (device.computer) return device.computer;
+  return record.trial?.computer && record.trial.installationId === device.installationId ? record.trial.computer : undefined;
+}
+
+/** The account's ACTIVE devices on `computer`, other than the installation `except`. */
+export function activeOn(record: Pick<AccountRecord, "devices" | "trial">, computer: string | null, except: string): DeviceItem[] {
+  if (!computer) return [];
+  return record.devices.filter((device) => device.status === "ACTIVE" && device.installationId !== except && computerOf(record, device) === computer);
+}
+
+/**
+ * The account's ACTIVE devices that are on the same computer as another of them (computerOf, with
+ * the asking installation's from `here`): of each computer's, all but the one kept, which is the
+ * asking installation where it is one of them, and otherwise the one seen last. Each to remove,
+ * with the one kept instead. Devices whose computer isn't known are never among them.
+ */
+export function duplicatesOf(record: Pick<AccountRecord, "devices" | "trial">, here: { installationId: string; computer: string | null }): Array<{ device: DeviceItem; keptBy: string }> {
+  const byComputer = new Map<string, DeviceItem[]>();
+  for (const device of record.devices) {
+    const computer = device.status === "ACTIVE" ? computerOf(record, device, here) : undefined;
+    if (computer) byComputer.set(computer, [...(byComputer.get(computer) ?? []), device]);
+  }
+  const seen = (device: DeviceItem) => device.lastSeenAt ?? device.registeredAt ?? "";
+  return [...byComputer.values()].flatMap((devices) => {
+    if (devices.length < 2) return [];
+    const kept =
+      devices.find((device) => device.installationId === here.installationId) ??
+      devices.reduce((last, device) => (seen(device) > seen(last) || (seen(device) === seen(last) && device.installationId > last.installationId) ? device : last));
+    return devices.filter((device) => device !== kept).map((device) => ({ device, keptBy: kept.installationId }));
+  });
+}
+
 /** The account's removals of the last SWAP_DAYS days, oldest first: anything older, or not a time, falls away. */
 export function recentSwaps(account: Pick<AccountItem, "recentSwaps"> | null, now: Date): string[] {
   return recentOf(account?.recentSwaps, now);
