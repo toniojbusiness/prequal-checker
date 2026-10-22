@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import { needsYou, type ProfileInput } from "../src/shared/types";
-import { copyGmailClient, gmailStatus, saveGmailClient } from "../src/main/gmail/gmail";
+import { copyGmailClient, gmailConnection, gmailStatus, saveGmailClient } from "../src/main/gmail/gmail";
 import { isDone, isSkipped, SiteLedger } from "../src/main/ledger";
 import { loadProfile, recordSiteQuestions, rememberAnswer, saveProfile } from "../src/main/profile";
 import { accountProfileStores, addProfile, BACKUP, forgetAccountProfiles, cleanName, copyProfiles, deleteProfile, openProfiles, profileDir, profileId, profilesAccount, profilesView, profileStore, renameProfile, SIGNED_OUT, switchProfile, useAccount, withProfile, type Vault } from "../src/main/profiles";
@@ -335,18 +335,22 @@ test("each profile connects its own Gmail; one added later gets the client, not 
   // Connected, as a finished sign-in leaves it.
   writeFileSync(path.join(profileDir(), "gmail.bin"), vault.encrypt(JSON.stringify({ clientId: "123-abc.apps.googleusercontent.com", clientSecret: "secret", refreshToken: "token", account: "ann@example.com" })));
   const ann = profileId();
-  assert.equal((await gmailStatus()).connected, true);
+  assert.equal((await gmailConnection()).connected, true);
 
   addProfile("Bea", false, copyGmailClient);
-  const bea = await gmailStatus();
-  assert.deepEqual(bea, { clientId: "123-abc.apps.googleusercontent.com", connected: false, account: null, connecting: false });
+  const bea = await gmailConnection();
+  assert.deepEqual(bea, { clientId: "123-abc.apps.googleusercontent.com", connected: false, account: null, ended: false, address: "", mismatch: false });
   assert.ok(!vault.decrypt(readFileSync(path.join(profileDir(), "gmail.bin"))).includes("token"));
 
+  // One made without it takes the same client once asked: one Google app serves every profile.
   addProfile("Cy", false);
-  assert.equal((await gmailStatus()).clientId, "");
+  assert.equal(existsSync(path.join(profileDir(), "gmail.bin")), false);
+  assert.equal((await gmailConnection()).clientId, "123-abc.apps.googleusercontent.com");
+  assert.ok(!vault.decrypt(readFileSync(path.join(profileDir(), "gmail.bin"))).includes("token"));
 
   switchProfile(ann);
-  assert.deepEqual(await gmailStatus(), { clientId: "123-abc.apps.googleusercontent.com", connected: true, account: "ann@example.com", connecting: false });
+  assert.deepEqual(await gmailConnection(), { clientId: "123-abc.apps.googleusercontent.com", connected: true, account: "ann@example.com", ended: false, address: "", mismatch: false });
+  assert.deepEqual((await gmailStatus()).profiles.map((p) => [p.name, p.inUse, p.connected]), [[profilesView().profiles[0]!.name, true, true], ["Bea", false, false], ["Cy", false, false]]);
 });
 
 test("--isolated copies the profiles and their list, never their Gmail, ledgers or histories", () => {

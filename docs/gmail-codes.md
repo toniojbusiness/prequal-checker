@@ -8,6 +8,12 @@ before, and the hand-off says why.
 The app reads Gmail with your own Google Cloud OAuth client, so no one else's app ever gets access
 to your mail. Setting it up takes about ten minutes, once, and needs no billing.
 
+**One app for every profile.** Make the Google Cloud project and its client once, signed in to
+Google Cloud with one Google account (any of yours) for every step. That one app serves all your
+profiles: add each profile's Gmail to it as a test user (step 3), and then each profile connects
+its own Gmail (step 5). The client ID and secret are pasted once; a profile made later, or one
+that had none, uses the same client.
+
 The app walks through it too: **Set up** on the sidebar's **Gmail codes** card (or **How do I set
 this up?** once a client is saved) opens a guide, one step at a time, whose buttons open each
 Google Cloud page below in your browser. The guide's steps and wording are in
@@ -16,8 +22,8 @@ with them.
 
 ## 1. Create the Google Cloud project
 
-1. Open <https://console.cloud.google.com/projectcreate> and sign in with the Gmail account the
-   sign-ups use. If Google asks, agree to its terms of service.
+1. Open <https://console.cloud.google.com/projectcreate> and sign in with one Google account, your
+   own Gmail say. Keep using it for every step here. If Google asks, agree to its terms of service.
 2. For **Project name**, type "OneProfile". Leave **Location** as it is, and click **Create**.
 3. Check that the project picker at the top of the page says OneProfile. You don't need billing or
    a free trial; if Google offers one, close it.
@@ -29,7 +35,7 @@ with them.
 2. Check that the project picker says OneProfile and click **Enable**. If it says **Manage**, it's
    on already.
 
-## 3. Configure the consent screen, in testing mode
+## 3. Configure the consent screen, in testing mode, with each profile's Gmail as a test user
 
 1. Open <https://console.cloud.google.com/auth/overview> (**Google Auth Platform**; in older
    consoles, **APIs & Services > OAuth consent screen**) and click **Get started**. An overview page
@@ -40,7 +46,10 @@ with them.
    **Create**.
 5. On <https://console.cloud.google.com/auth/audience> (**Audience**), leave the publishing status
    as **Testing**: don't publish the app. Under **Test users**, click **Add users**, add the Gmail
-   address the sign-ups use and save. Only test users can sign in to an app in testing mode.
+   address of each profile whose codes the app should read (the guide lists your profiles'
+   addresses) and save. Only test users can sign in to an app in testing mode: any other Gmail
+   gets "Access blocked: OneProfile has not completed the Google verification process". Add a
+   profile made later here too.
 6. On <https://console.cloud.google.com/auth/scopes> (**Data access**), click **Add or remove
    scopes**, filter for `gmail.readonly`, tick `https://www.googleapis.com/auth/gmail.readonly`
    ("View your email messages and settings"), click **Update** and then **Save**. It is the only
@@ -56,39 +65,60 @@ with them.
    on <https://console.cloud.google.com/auth/clients>; if its secret is hidden, **Add secret** makes
    a new one.
 
-## 5. Connect Gmail in the app
+## 5. Connect each profile's Gmail in the app
 
-1. Paste the client ID and the client secret, each copied with the copy button next to it, and
-   click **Save**. The app explains a pasted mistake (the secret in the ID's box, a cut-off ID)
-   before anything is saved.
-2. Click **Connect**. Google's sign-in opens in your browser. Choose the account you added as a
-   test user.
+1. Paste the client ID and the client secret, each copied with the copy button next to it (the
+   guide's button opens <https://console.cloud.google.com/auth/clients>), and click **Save**. The
+   app explains a pasted mistake (the secret in the ID's box, a cut-off ID) before anything is
+   saved. Your other profiles use the same client: it is pasted once.
+2. Click **Connect**. Google's sign-in opens in your browser at its account chooser, the address
+   the profile signs up with named to Google (`login_hint`): choose that Gmail, or **Use another
+   account** to sign in to it. The app always asks for the chooser (`prompt=select_account`): a
+   browser signed in to one Google account (the one Google Cloud was set up with, say) would
+   otherwise connect that one without asking, and every profile would read the same Gmail.
 3. Google warns that it "hasn't verified this app": that is expected, it is your own app in testing
    mode. Click **Continue**, allow **View your email messages and settings**, and continue.
 4. The browser says you can close the tab, and the card folds to one row: your address and
    **Connected**. **Manage** opens it again, for **Edit client** and **Disconnect**.
+5. With several profiles, the card lists **Each profile's Gmail**: the Gmail each one reads, or
+   what it needs, with **Connect** (or **Reconnect**, or **Connect another**) by each other
+   profile, which signs that profile in without switching to it.
 
 **Disconnect** revokes the app's access with Google and forgets it; the client stays saved, so
 connecting again is one click. You can also remove the access at
-<https://myaccount.google.com/connections>.
+<https://myaccount.google.com/connections>. Google ends a Gmail's access to an app all at once, so
+where another profile here reads the same Gmail through the same app, Disconnect (and deleting
+the profile) only forgets it here, and that profile keeps reading.
 
-An app in testing mode gets sign-ins that last 7 days. Once one has expired, the card shows
-**Not connected** again (a run that needed it says so in its hand-off): click **Connect** again.
+**A Gmail that isn't the profile's address.** Sites email the address the profile signs up with.
+Where the Gmail connected isn't that address's inbox (compared in any case, without a `+tag`, and
+in gmail.com without dots), the card says so, unfolded, with the pill **Check Gmail**, and offers
+**Connect another**; the profile's row in the list says so too. A run whose code didn't come
+then says the email went to another inbox, and that is never counted as its platform sending no
+code (the code quotas below). An address that forwards to the connected Gmail still works: **Its
+mail forwards here** says so, and the warning goes until the address or the Gmail changes.
+
+**Testing mode's 7 days.** An app in testing mode gets sign-ins that last 7 days. Once Google has
+ended one, the card says so (pill **Reconnect**, and the Gmail it was), a run that needed it says
+so in its hand-off, and **Reconnect Gmail** goes straight back to Google's sign-in for it.
 
 ## Troubleshooting
 
 - **"Access blocked", or the app "has not completed the Google verification process":** the
-  account signed in isn't a test user. Add it under **Audience > Test users**, or sign in with the
-  account you added.
-- **The wrong account was connected:** **Manage**, **Disconnect**, then **Connect** again and
-  choose "Use another account".
+  Gmail signed in isn't a test user. Add it under **Audience > Test users** (each profile's Gmail
+  needs adding), then **Cancel** the sign-in in the app and **Connect** again. The card says this
+  while a sign-in waits.
+- **The wrong Gmail was connected:** the card says so where it isn't the profile's address. Click
+  **Connect another** and choose the right one, or "Use another account".
 - **"Gmail access wasn't allowed", or reading mail isn't offered:** allow "View your email messages
   and settings". If it isn't offered, add the `gmail.readonly` scope under **Data access**.
 - **"invalid_client", or the client wasn't found:** the ID or secret wasn't copied whole; paste
-  both again.
-- **Codes don't arrive:** the app looks in Spam too. Check that the site's email reached this
-  Gmail account, and that the profile uses this address.
-- **It worked, then stopped about a week later:** the 7-day testing-mode limit. Click **Connect**.
+  both again from the **Clients** page.
+- **Codes don't arrive:** check that the card lists the profile's own Gmail. The app looks in Spam
+  too, and waits 45 seconds for each code; a YOLO run looks once more at its end for those that came
+  later.
+- **It worked, then stopped about a week later:** the 7-day testing-mode limit. Click **Reconnect
+  Gmail**.
 
 ## What the app reads, and keeps
 
@@ -110,8 +140,10 @@ An app in testing mode gets sign-ins that last 7 days. Once one has expired, the
   with the operating system's key, as the profile is (`gmail.bin` in the profile's folder in the
   app's data folder), never in plain text. The short-lived access token is kept only in memory.
 - **One Gmail per profile.** Each saved profile connects its own Gmail, and a run reads only the
-  Gmail of the profile in use. A profile added later starts with the same OAuth client, not
-  connected: click **Connect** with that profile in use. Deleting a profile revokes its access.
+  Gmail of its own profile, also with several profiles in one run. A profile added later, or one
+  with no client saved, uses the same OAuth client, not connected: click **Connect** by it in the
+  card's list, or with it in use. Deleting a profile revokes its access, unless a profile staying
+  reads the same Gmail.
 - **Never in test runs.** `--test-run` and `--test-yolo` never read Gmail: typing a code there
   would create the account a test run must not create.
 

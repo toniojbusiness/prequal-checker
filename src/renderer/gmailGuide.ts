@@ -27,18 +27,19 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
     intro: "Many sites email a code to finish a sign-up. Once Gmail is connected, OneProfile finds the code in your inbox and types it in for you.",
     todo: [
       "It takes about 10 minutes, once, and costs nothing.",
-      "You'll make a Google Cloud project of your own, so no other company's app ever gets into your mail.",
+      "You make one Google Cloud app of your own, so no other company's app ever gets into your mail.",
+      "One app serves all your profiles: you add each profile's Gmail to it as a test user, then each profile connects its own Gmail.",
+      "Sign in to Google Cloud with one Google account, and keep using it for every step here.",
       "OneProfile can only read mail. It can't send, change or delete anything.",
-      "Sign in to Google with the Gmail account your sign-ups use.",
     ],
   },
   {
     id: "project",
     title: "Create a Google Cloud project",
-    intro: "A project is a free space in Google Cloud that holds your Gmail settings.",
-    link: { name: "newProject", label: "Open Google Cloud" },
+    intro: "A project is a free space in Google Cloud that holds your app.",
+    link: { name: "newProject", label: "Open Create a project" },
     todo: [
-      "Sign in with the Gmail account your sign-ups use. If Google asks, agree to its terms of service.",
+      "Sign in with one Google account, your own Gmail say. If Google asks, agree to its terms of service.",
       "For Project name, type OneProfile. Leave Location as it is.",
       "Click Create, and wait a few seconds for the project to be ready.",
       "Check that the project picker at the top of the page says OneProfile.",
@@ -48,7 +49,7 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
   {
     id: "gmailApi",
     title: "Turn on the Gmail API",
-    intro: "This lets your project ask Gmail for messages.",
+    intro: "This lets your app ask Gmail for messages.",
     link: { name: "gmailApi", label: "Open the Gmail API page" },
     todo: ["Check that the project picker at the top says OneProfile.", "Click Enable.", "The page then shows the API's details: it's on."],
     tip: "If the button says Manage instead of Enable, it's on already.",
@@ -69,10 +70,15 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
   },
   {
     id: "testUsers",
-    title: "Add yourself as a test user",
-    intro: "Your app stays in testing mode, private to you. Only the people added here can connect it.",
+    title: "Add each profile's Gmail as a test user",
+    intro: "Your app stays in testing mode, private to you. Only the Gmail accounts added here can connect to it.",
     link: { name: "testUsers", label: "Open the Audience page" },
-    todo: ["Leave Publishing status as Testing. Don't click Publish app.", "Under Test users, click Add users.", "Type the Gmail address your sign-ups use, and click Save."],
+    todo: [
+      "Leave Publishing status as Testing. Don't click Publish app.",
+      "Under Test users, click Add users.",
+      "Type the Gmail address of each profile that should get its codes read, and click Save.",
+    ],
+    tip: "Add a profile you make later here too. A Gmail that isn't on this list gets “Access blocked” when it connects.",
   },
   {
     id: "scopes",
@@ -98,15 +104,16 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
     id: "client",
     title: "Paste the client ID and secret",
     intro: "Copy each one with the copy button next to it on the Google Cloud page, and paste it here.",
+    link: { name: "clients", label: "Open the Clients page" },
     todo: [],
-    tip: "OneProfile keeps them encrypted on this computer and never shares them.",
+    tip: "Your other profiles use the same app, so you paste these once. OneProfile keeps them encrypted on this computer and never shares them.",
   },
   {
     id: "connect",
-    title: "Connect Gmail",
+    title: "Connect this profile's Gmail",
     intro: "Click Connect. Google's sign-in opens in your browser.",
     todo: [
-      "Choose the Gmail account you added as a test user.",
+      "Choose this profile's Gmail, the one you added as a test user. Not listed? Click Use another account and sign in to it.",
       "Google says “Google hasn't verified this app”. That's expected: it's your own app, in testing mode. Click Continue.",
       "Allow “View your email messages and settings”, and click Continue.",
       "When the browser says you can close the tab, come back here.",
@@ -115,11 +122,12 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
   {
     id: "done",
     title: "Gmail is connected",
-    intro: "Sign-ups that email a code or link now get it read from your inbox for you.",
+    intro: "Sign-ups that email a code or link now get it read from this profile's inbox for you.",
     todo: [
       "OneProfile reads only the site's own email, from the last few minutes, and keeps none of it.",
       "It looks in Spam too, so codes filed there are found.",
-      "Google ends a testing-mode connection after 7 days. When this card says Not connected, click Connect again: it takes a few seconds.",
+      "More profiles? The Gmail codes card lists each one: click Connect by it and choose its own Gmail.",
+      "Google ends a testing-mode connection 7 days after connecting. The card then says Reconnect Gmail: click it and choose the same Gmail.",
     ],
   },
 ];
@@ -128,12 +136,12 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
 export const GUIDE_TROUBLESHOOTING: ReadonlyArray<{ problem: string; fix: string; link?: { name: GmailGuideLink; label: string } }> = [
   {
     problem: "“Access blocked”, or the app “has not completed the Google verification process”",
-    fix: "The account you signed in with isn't a test user. Add it on the Audience page, or sign in with the account you added.",
+    fix: "The Gmail you chose isn't a test user of your app. Add it on the Audience page, then Cancel here and Connect again.",
     link: { name: "testUsers", label: "Open the Audience page" },
   },
   {
-    problem: "The wrong Google account was connected",
-    fix: "Close this guide, click Manage on the Gmail codes card, then Disconnect. Click Connect again, and choose “Use another account” in the browser.",
+    problem: "The wrong Gmail was connected",
+    fix: "The card says so when a profile's Gmail isn't the address it signs up with. Click Connect another, and choose the right one, or Use another account.",
   },
   {
     problem: "“Gmail access wasn't allowed”, or reading mail isn't offered",
@@ -142,15 +150,16 @@ export const GUIDE_TROUBLESHOOTING: ReadonlyArray<{ problem: string; fix: string
   },
   {
     problem: "“invalid_client”, or Google says the client wasn't found",
-    fix: "The client ID or secret wasn't copied whole. Go back a step and paste both again.",
+    fix: "The client ID or secret wasn't copied whole. Paste both again from the Clients page.",
+    link: { name: "clients", label: "Open the Clients page" },
   },
   {
     problem: "Codes don't arrive",
-    fix: "OneProfile looks in Spam too. Check that the site's email reached this Gmail account, and that your profile uses this address.",
+    fix: "Check that the card lists this profile's own Gmail. OneProfile looks in Spam too and waits 45 seconds for each code; a YOLO run looks once more at its end for codes that came later.",
   },
   {
     problem: "It worked, then stopped about a week later",
-    fix: "That's testing mode's 7-day limit. Click Connect again.",
+    fix: "That's testing mode's 7-day limit. Click Reconnect Gmail.",
   },
 ];
 
@@ -182,7 +191,10 @@ export function backStep(index: number, status: GmailStatus): number {
   return canGoBack(index, status) ? index - 1 : index;
 }
 
-/** The step to show once Gmail's status changes on step `index`: a finished sign-in moves on to done. */
+/**
+ * The step to show once Gmail's status changes on step `index`: a finished sign-in moves on to done,
+ * unless the Gmail connected isn't the profile's address (the connect step says so).
+ */
 export function stepOnStatus(index: number, status: GmailStatus): number {
-  return GUIDE_STEPS[index]?.id === "connect" && status.connected && !status.connecting ? stepIndex("done") : index;
+  return GUIDE_STEPS[index]?.id === "connect" && status.connected && !status.connecting && !status.mismatch ? stepIndex("done") : index;
 }

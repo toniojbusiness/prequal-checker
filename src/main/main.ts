@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type GmailProfile, type GmailStatus, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -44,8 +44,9 @@ import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
 import { scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { WAIT_MS as EMAIL_WAIT_MS } from "./gmail/poll";
-import { cleanupMessage, cleanupMessages, copyGmailClient, countMessagesFrom, forgetGmail, gmailReader, newestUnsubscribeLink, gmailSigningIn, gmailStatus, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { cleanupMessage, cleanupMessages, copyGmailClient, countMessagesFrom, forgetGmail, gmailChanged, gmailConnection, gmailReader, inboxKey, newestUnsubscribeLink, gmailSigningIn, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
 import { POLL_MS } from "./gmail/poll";
+import { NO_GMAIL } from "../shared/gmailClient";
 import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./inboxCleanup";
 import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
@@ -1665,7 +1666,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     if (outcome === "submitted" && (adapter.kind === "signup" || adapter.kind === "quote") && adapter.emailed && !testing) {
       // A link not opened, or a code Gmail couldn't read, leaves the account for the user to finish.
       if ("link" in adapter.emailed) result.emailed = linked === LINK_OPENED || linked === PASSWORD_SET ? "link opened" : "link unread";
-      else if (!(await gmailStatus().catch(() => null))?.connected) result.emailed = "code unread";
+      else if (!(await gmailConnection().catch(() => null))?.connected) result.emailed = "code unread";
     }
   } catch (err) {
     const code = (err as { code?: unknown } | null)?.code;
@@ -2370,6 +2371,16 @@ async function runEmail(): Promise<string> {
 }
 
 /**
+ * The inbox a run's sites' emails are read from, as a key (inboxKey): the Gmail connected, else the
+ * address it fills in. Two profiles' runs that read one inbox (a profile whose address forwards to
+ * another's Gmail, connected to it) never wait for an email from one sender at once.
+ */
+async function runInbox(): Promise<string> {
+  const { connected, account } = await gmailConnection().catch(() => ({ connected: false, account: null }));
+  return inboxKey(connected && account && !testEmail ? account : await runEmail());
+}
+
+/**
  * Runs a profile's part of a YOLO run (`part`, in its profile): its queued sites in order
  * (runQueue), as many at once as it takes (YoloRun.parallel). The profile the sidebar shows has
  * its first site in the site panel and the others each in a hidden window beside it; another
@@ -2407,7 +2418,7 @@ async function runYolo(part: YoloPart, charge: StartedRun, group: QueueGroup): P
       },
       lanes: [...(panel ? [panelLane()] : []), ...hidden],
       group,
-      address: await runEmail(),
+      inbox: await runInbox(),
       // A command-line run loads its sites no faster than one every --gap seconds.
       gapMs: cliYoloIds ? cliGapMs : 0,
       spacingMs: parallel > 1 || yolos.length > 1 ? Math.max(START_SPACING_MS, cliYoloIds ? cliGapMs : 0) : 0,
@@ -2481,7 +2492,7 @@ const inboxCleanup = new InboxCleanup({
   file: () => cleanupFile(profileDir()),
   vault: profileVault,
   account: async () => {
-    const status = await gmailStatus();
+    const status = await gmailConnection();
     return status.connected ? status.account ?? "connected" : null;
   },
   sites: async () => {
@@ -3234,7 +3245,8 @@ async function removeProfile(id: string): Promise<ProfilesView & { notice?: stri
   // What its person was, and its code: its drafts are given back once it is gone (releaseRemoved).
   const values = await loadProfile(path.join(dir, "profile.bin")).catch(() => null);
   const code = backendApi?.api ? backendApi.runs.profileCode(id) : null;
-  const failed = await revokeGmailOf(dir);
+  // Not where a profile staying reads the same Gmail: Google would end its access too.
+  const failed = await revokeGmailOf(dir, true);
   // Checked again: a run may have started while Google was asked.
   if (using) canChangeProfile();
   deleteProfile(id);
@@ -3495,7 +3507,10 @@ function registerIpc(): void {
     if (!saved.includes(active) && atProfileLimit(limit, saved.length)) throw new Error(profileLimitNote(limit));
     // The person the details are, claimed before they are written: another person past the plan's people isn't saved.
     await claimedForSave(await profileToSave(input));
-    return profileView(await saveProfile(input));
+    const profile = await saveProfile(input);
+    // Its address may now be, or no longer be, its Gmail's.
+    void gmailChanged();
+    return profileView(profile);
   });
   ipcMain.handle("profile:otherAnswers", async (event): Promise<OfferedAnswer[]> => {
     fromApp(event);
@@ -4042,7 +4057,7 @@ async function snapshotUi(dir: string): Promise<void> {
   await inSnapshotPage(`document.getElementById("gmail-card").scrollIntoView({ block: "start" }); document.querySelector("#gmail-card .gmail-actions button").click()`);
   await shot("7-gmail-setup");
   await inSnapshotPage(`document.querySelector("#gmail-card .guide .gmail-actions .link").click()`);
-  const gmail = { clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false };
+  const gmail = { ...NO_GMAIL, clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false };
   ui.send("gmail:status", gmail);
   await shot("7a-gmail-not-connected");
   ui.send("gmail:status", { ...gmail, connecting: true });
@@ -4432,7 +4447,12 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
   const ui = sidebar.webContents;
   const js = (code: string) => inSnapshotPage(code);
   const next = () => js(`document.querySelector("#gmail-card .guide > .gmail-actions .primary").click()`);
-  const none = { clientId: "", connected: false, account: null, connecting: false };
+  // Two profiles, the guide listing both addresses to add as test users.
+  const sam = "sam.sample@gmail.com";
+  const jr = "sam.sample.jr@gmail.com";
+  const row = (id: string, name: string, over: Partial<GmailProfile>): GmailProfile => ({ id, name, inUse: false, connecting: false, clientId: "", connected: false, account: null, ended: false, address: "", mismatch: false, ...over });
+  const two = [row("p1", "Sam Sample", { inUse: true, address: sam }), row("p2", "Sam Jr", { address: jr })];
+  const none: GmailStatus = { ...NO_GMAIL, address: sam, profiles: two };
   ui.send("gmail:status", none);
   await js(`document.getElementById("gmail-card").scrollIntoView({ block: "start" })`);
   await both("gmail-card-setup");
@@ -4445,7 +4465,8 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
   await both("gmail-guide-8-client");
   await js(`(() => { document.querySelector("#gmail-card [name=clientId]").value = "GOCSPX-sample"; document.querySelector("#gmail-card .gmail-form").requestSubmit(); })()`);
   await both("gmail-guide-8-client-errors");
-  const saved = { ...none, clientId: "123456789012-example.apps.googleusercontent.com" };
+  const client = "123456789012-example.apps.googleusercontent.com";
+  const saved: GmailStatus = { ...none, clientId: client, profiles: two.map((p) => ({ ...p, clientId: client })) };
   ui.send("gmail:status", saved);
   await both("gmail-guide-8-client-saved");
   await js(`document.querySelector("#gmail-card .gmail-form .gmail-actions .primary").click()`);
@@ -4455,13 +4476,36 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
   await js(`document.querySelector("#gmail-card .guide-help").open = false`);
   ui.send("gmail:status", { ...saved, connecting: true });
   await both("gmail-guide-9-signing-in");
-  ui.send("gmail:status", { ...saved, connected: true, account: "sam.sample@gmail.com" });
+  // Signed in to another address's Gmail: the step says so, and stays.
+  ui.send("gmail:status", { ...saved, connected: true, account: jr, mismatch: true });
+  await both("gmail-guide-9-mismatch");
+  const samConnected = row("p1", "Sam Sample", { inUse: true, clientId: client, connected: true, account: sam, address: sam });
+  ui.send("gmail:status", { ...saved, connected: true, account: sam, profiles: [samConnected, row("p2", "Sam Jr", { clientId: client, address: jr })] });
   await both("gmail-guide-10-done");
   await next();
   await both("gmail-card-connected");
+  // Each profile's Gmail: one connected, one not, one whose Gmail isn't its address, one Google ended.
+  const four = [
+    samConnected,
+    row("p2", "Sam Jr", { clientId: client, address: jr }),
+    row("p3", "Alex", { clientId: client, connected: true, account: sam, address: "alex.sample@example.com", mismatch: true }),
+    row("p4", "Riley", { clientId: client, account: "riley.sample@gmail.com", address: "riley.sample@gmail.com", ended: true }),
+  ];
+  ui.send("gmail:status", { ...saved, connected: true, account: sam, profiles: four });
+  await both("gmail-card-profiles");
+  ui.send("gmail:status", { ...saved, connected: true, account: sam, connecting: true, profiles: four.map((p) => (p.id === "p2" ? { ...p, connecting: true } : p)) });
+  await both("gmail-card-signing-in-other");
+  // The profile in use's own: its Gmail isn't the address it signs up with, then Google ended it.
+  const asJr = (over: Partial<GmailProfile>) => four.map((p) => ({ ...p, inUse: p.id === "p2", ...(p.id === "p2" ? over : {}) }));
+  ui.send("gmail:status", { ...saved, address: jr, connected: true, account: sam, mismatch: true, profiles: asJr({ connected: true, account: sam, mismatch: true }) });
+  await both("gmail-card-mismatch");
+  ui.send("gmail:status", { ...saved, address: jr, account: jr, ended: true, profiles: asJr({ account: jr, ended: true }) });
+  await both("gmail-card-ended");
   ui.send("gmail:status", saved);
   await both("gmail-card-not-connected");
-  ui.send("gmail:status", none);
+  ui.send("gmail:status", { ...NO_GMAIL, clientId: client });
+  await both("gmail-card-not-connected-one");
+  ui.send("gmail:status", NO_GMAIL);
 }
 
 /**
@@ -4471,7 +4515,7 @@ async function snapshotGmailGuide(both: (name: string) => Promise<void>): Promis
 async function snapshotInboxCleanup(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
   const js = (code: string) => inSnapshotPage(code);
-  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "sam.sample@gmail.com", connecting: false });
+  ui.send("gmail:status", { ...NO_GMAIL, clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "sam.sample@gmail.com", connecting: false });
   // The card asks for its view again as Gmail's changes: the pushed ones below come after that answer.
   await new Promise((resolve) => setTimeout(resolve, 500));
   const top = () => js(`document.querySelector(".sidebar").scrollTop = 0; document.getElementById("gmail-card").scrollIntoView({ block: "start" })`);
@@ -4503,16 +4547,16 @@ async function snapshotInboxCleanup(both: (name: string) => Promise<void>): Prom
   await js(`document.querySelector("#inbox-card .inbox-sites").open = true`);
   await js(`document.getElementById("inbox-card").scrollIntoView({ block: "start" })`);
   await both("inbox-done-sites");
-  ui.send("inbox:status", { ...off, on: true, last: { ...last, by: "you", checked: 17, unsubscribed: 2, needsYou: 0, failed: 0, note: "Gmail access has expired or was removed, so connect Gmail again." }, sites: sites.slice(0, 2) });
+  ui.send("inbox:status", { ...off, on: true, last: { ...last, by: "you", checked: 17, unsubscribed: 2, needsYou: 0, failed: 0, note: "Google ended this profile's Gmail connection (it does 7 days after connecting, for an app in testing mode), so your email wasn't read. Click Reconnect Gmail on the Gmail codes card." }, sites: sites.slice(0, 2) });
   await top();
   await both("inbox-stopped");
   ui.send("inbox:status", { ...off, on: true, connected: false });
-  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false });
+  ui.send("gmail:status", { ...NO_GMAIL, clientId: "123456789012-example.apps.googleusercontent.com", connected: false, account: null, connecting: false });
   await new Promise((resolve) => setTimeout(resolve, 500));
   ui.send("inbox:status", { ...off, on: true, connected: false });
   await top();
   await both("inbox-not-connected");
-  ui.send("gmail:status", { clientId: "", connected: false, account: null, connecting: false });
+  ui.send("gmail:status", { ...NO_GMAIL, clientId: "", connected: false, account: null, connecting: false });
 }
 
 /**
@@ -5178,7 +5222,7 @@ async function fillOverview(person: ProfileInput, names: [string, string], size:
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
   ui.send("auth:status", { available: true, email: person.email, step: null, terms: "accepted", lastEmail: null, notice: null } satisfies AuthView);
   ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(now + 19 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null } satisfies PlanView);
-  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: person.email, connecting: false });
+  ui.send("gmail:status", { ...NO_GMAIL, clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: person.email, connecting: false });
   const checked = sites.map((s, i): HealthSite => ({ id: s.id, name: s.name, kind: s.kind, state: "checked", outcome: "passed", reason: "It reached its final step.", startedAt: at(420 - i / 10), endedAt: at(419 - i / 10) }));
   ui.send("health:status", { check: { startedAt: at(420), endedAt: at(230), stopping: false, full: true, concurrency: 3, sites: checked }, lastFull: at(230), due: false, offered: true } satisfies HealthView);
   // Each section's YOLO run, ended a while ago with every site tried: "Finished".
@@ -5373,7 +5417,7 @@ async function snapshotAds(dir: string): Promise<void> {
 
     // The Gmail setup guide, a step of it, then connected.
     const client = "123456789012-example.apps.googleusercontent.com";
-    ui.send("gmail:status", { clientId: "", connected: false, account: null, connecting: false });
+    ui.send("gmail:status", { ...NO_GMAIL, clientId: "", connected: false, account: null, connecting: false });
     await sleep(300);
     await top("gmail-card");
     await js(`document.querySelector("#gmail-card .gmail-actions .primary").click()`);
@@ -5381,7 +5425,7 @@ async function snapshotAds(dir: string): Promise<void> {
     await top("gmail-card");
     await shoot("15-gmail-guide");
     await js(`[...document.querySelectorAll("#gmail-card button")].find((b) => b.textContent === "Close").click()`);
-    ui.send("gmail:status", { clientId: client, connected: true, account: JOHN_DOE.email, connecting: false });
+    ui.send("gmail:status", { ...NO_GMAIL, clientId: client, connected: true, account: JOHN_DOE.email, connecting: false });
     await sleep(300);
     await top("gmail-card");
     await shoot("16-gmail-connected");
@@ -5862,7 +5906,7 @@ async function snapshotScale(dir: string): Promise<void> {
   await writeFile(path.join(dir, "timing.json"), `${JSON.stringify(report, null, 2)}\n`);
 
   // What the other cards show at that scale: Gmail connected, a health check of every site, a YOLO run.
-  ui.send("gmail:status", { clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "sam.sample@gmail.com", connecting: false });
+  ui.send("gmail:status", { ...NO_GMAIL, clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: "sam.sample@gmail.com", connecting: false });
   const now = Date.now();
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
   const outcomes: Array<[HealthOutcome, string]> = [

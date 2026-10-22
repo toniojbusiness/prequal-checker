@@ -3,6 +3,7 @@
 // send what main would (a run's status) and see what the sidebar asked for (the sites it ran).
 import { contextBridge } from "electron";
 import { fixtureSites } from "../src/main/fixtureSites";
+import { NO_GMAIL } from "../src/shared/gmailClient";
 import type { Api, AuthView, OfferedAnswer, PhoneView, ProfileInput, ProfileView, ScheduleView } from "../src/shared/types";
 
 const count = Number(process.argv.find((a) => a.startsWith("--fixture-sites="))?.split("=")[1] ?? 1500);
@@ -133,11 +134,12 @@ const api: Api = {
     { id: "a", name: "Sam Sample", accounts: Object.keys(records).filter((id) => records[id]!.account), done: [], skipped: [] },
     { id: "b", name: "Sam Sample Jr", ...other },
   ],
-  getGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
-  saveGmailClient: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
-  connectGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
+  getGmail: async () => NO_GMAIL,
+  saveGmailClient: async () => NO_GMAIL,
+  connectGmail: async () => NO_GMAIL,
   cancelGmailConnect: none,
-  disconnectGmail: async () => ({ clientId: "", connected: false, account: null, connecting: false }),
+  disconnectGmail: async () => NO_GMAIL,
+  gmailForwards: async () => NO_GMAIL,
   openGmailGuideLink: () => undefined,
   onGmail: on("gmail"),
   inboxCleanup: async () => ({ on: false, withSchedule: false, connected: false, going: null, last: null, sites: [] }),

@@ -5,23 +5,28 @@ import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import { cleanPasted, clientIdProblem, clientSecretProblem, gmailGuideUrl } from "../../shared/gmailClient";
-import type { GmailStatus } from "../../shared/types";
+import type { GmailConnection, GmailStatus } from "../../shared/types";
 import { isAllowedUrl } from "../adapters";
 import type { Adapter, EmailReader } from "../adapters/types";
 import { writeAtomic } from "../files";
-import { profileDir, profileId, profileVault, VAULT_UNAVAILABLE } from "../profiles";
+import { loadProfile } from "../profile";
+import { activeProfileId, profileDir, profileId, profilesView, profileStore, profileVault, VAULT_UNAVAILABLE, withProfileId } from "../profiles";
 import { emailKind, emailText, extractCode, extractLink, fromSender, header, messagesSearch, searchQuery, unsubscribeLink, type EmailKind, type GmailMessage, type UnsubscribeLink } from "./extract";
 import { busyReply, pollUntil, unlessBusy, WAIT_MS, waitWords } from "./poll";
 
 /**
  * Gmail access for reading the codes and links sign-ups email (docs/gmail-codes.md): OAuth 2.0
  * for installed apps, through the system browser and a loopback address, with PKCE, for the one
- * read-only scope. The client is the user's own Google Cloud "Desktop app" client. Each profile
- * connects its own Gmail: the client and the refresh token are kept encrypted in the profile's
- * folder like the profile, and a profile added later starts with the client but no token; the
- * access token is kept only in memory, for the profile it was given to. Nothing read from an
- * email is kept or logged: a code is typed, a link opened, and both dropped. The inbox cleanup
- * (inboxCleanup.ts) reads its sites' emails' headers here too, to unsubscribe by them.
+ * read-only scope. The client is the user's own Google Cloud "Desktop app" client, one Google app
+ * for all of the account's profiles, each profile's Gmail a test user of it. Each profile connects
+ * its own Gmail: the client and the refresh token are kept encrypted in the profile's folder like
+ * the profile, and a profile with none saved takes another's client but no token (loadShared); the
+ * access token is kept only in memory, for the profile it was given to. The sign-in names the
+ * profile's own address, so Google picks that Gmail rather than whichever the browser is signed in
+ * to, and the sidebar says where a profile's connected Gmail isn't the address it signs up with.
+ * Nothing read from an email is kept or logged: a code is typed, a link opened, and both dropped.
+ * The inbox cleanup (inboxCleanup.ts) reads its sites' emails' headers here too, to unsubscribe by
+ * them.
  */
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
@@ -40,6 +45,32 @@ interface Stored {
   clientSecret: string;
   refreshToken?: string;
   account?: string;
+  /**
+   * When Google ended the connection, refusing its refresh token (ISO): `account` is kept, for the
+   * sidebar to say whose it was and Reconnect to sign in as it again.
+   */
+  ended?: string;
+  /** The address the profile signs up with that the user said forwards its mail to `account`: not another inbox (gmailForwards). */
+  forwards?: string;
+}
+
+/** A run's words where the profile's Gmail can't be read: never connected, or ended by Google. */
+const NOT_CONNECTED = "Gmail isn't connected for this profile, so your email wasn't read. Connect it on the Gmail codes card.";
+const ENDED = "Google ended this profile's Gmail connection (it does 7 days after connecting, for an app in testing mode), so your email wasn't read. Click Reconnect Gmail on the Gmail codes card.";
+
+/**
+ * The inbox an address's mail reaches, as a key for comparing two: any case, a "+tag" dropped (Gmail
+ * delivers it to the address without), and in gmail.com, which ignores them, its dots.
+ */
+export function inboxKey(address: string): string {
+  const clean = address.trim().toLowerCase();
+  const at = clean.lastIndexOf("@");
+  if (at < 1) return clean;
+  let local = clean.slice(0, at).replace(/\+.*$/, "");
+  let domain = clean.slice(at + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") local = local.replace(/\./g, "");
+  return `${local}@${domain}`;
 }
 
 /** The profile in use's Gmail access, or that of the profile whose folder is `dir`. */
@@ -71,6 +102,53 @@ async function save(stored: Stored, file = storePath()): Promise<void> {
   writeAtomic(file, profileVault().encrypt(JSON.stringify(stored)));
 }
 
+/** Another profile's saved connection as it is, or null: never set aside from here, as its own profile does (load). */
+async function peek(file: string): Promise<Stored | null> {
+  if (!existsSync(file)) return null;
+  try {
+    return JSON.parse(profileVault().decrypt(await readFile(file))) as Stored;
+  } catch {
+    return null;
+  }
+}
+
+/** The account's profiles other than the one whose connection is `file`, by name, with theirs. */
+function otherProfiles(file: string): Array<{ name: string; file: string }> {
+  return profilesView().profiles.map(({ id, name }) => ({ name, file: storePath(profileStore(id).dir) })).filter((other) => other.file !== file);
+}
+
+/**
+ * The profile in use's saved connection. A profile with none saved (made before Gmail was set up,
+ * or synced from another computer) takes another of the account's profiles' client, without its
+ * connection, as one added later does (copyGmailClient): one Google app serves every profile.
+ */
+async function loadShared(file = storePath()): Promise<Stored | null> {
+  const stored = await load(file);
+  if (stored) return stored;
+  for (const other of otherProfiles(file)) {
+    const theirs = await peek(other.file);
+    if (!theirs?.clientId || !theirs.clientSecret) continue;
+    await save(clientOf(theirs), file);
+    return clientOf(theirs);
+  }
+  return null;
+}
+
+/**
+ * The names of the account's other profiles connected to the same Gmail through the same client
+ * as `stored` (the connection in `file`): Google ends a Gmail's access to an app all at once, so
+ * revoking it for one profile would end theirs too.
+ */
+async function othersReading(stored: Stored, file: string): Promise<string[]> {
+  if (!stored.account) return [];
+  const names: string[] = [];
+  for (const other of otherProfiles(file)) {
+    const theirs = await peek(other.file);
+    if (theirs?.refreshToken && theirs.clientId === stored.clientId && theirs.account && inboxKey(theirs.account) === inboxKey(stored.account)) names.push(other.name);
+  }
+  return names;
+}
+
 /** For a profile added while another is in use (profiles.ts addProfile): the same client, without its account. */
 export function copyGmailClient(fromDir: string, toDir: string): void {
   const from = storePath(fromDir);
@@ -80,13 +158,16 @@ export function copyGmailClient(fromDir: string, toDir: string): void {
 }
 
 /**
- * For a profile about to be deleted, whose folder is `dir`: revokes its Gmail access with Google.
- * Resolves to why it couldn't, or "" when it could or there was none.
+ * For a profile about to be deleted, whose folder is `dir`: revokes its Gmail access with Google;
+ * with `othersStay`, not where another of the account's profiles, staying, reads the same Gmail
+ * through the same app (othersReading). Resolves to why it couldn't, or "" when it could or there
+ * was none.
  */
-export async function revokeGmailOf(dir: string): Promise<string> {
+export async function revokeGmailOf(dir: string, othersStay = false): Promise<string> {
   try {
-    const stored = await load(storePath(dir));
-    if (stored?.refreshToken) await revoke(stored.refreshToken, AbortSignal.timeout(10_000));
+    const file = storePath(dir);
+    const stored = await load(file);
+    if (stored?.refreshToken && !(othersStay && (await othersReading(stored, file)).length)) await revoke(stored.refreshToken, AbortSignal.timeout(10_000));
     return "";
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
@@ -95,8 +176,10 @@ export async function revokeGmailOf(dir: string): Promise<string> {
 
 /** Each profile's access token, by profile id: another's is never sent. A spool runner reads several profiles' Gmail at once. */
 const accessTokens = new Map<string, { token: string; expires: number }>();
-let signIn: { cancel(): void } | null = null;
-let notify: (status: GmailStatus) => void = () => undefined;
+/** The sign-in waiting on Google, and the profile it is for. */
+let signIn: { cancel(): void; profile: string } | null = null;
+/** Where the sidebar is told its status (registerGmailIpc); none in a process without one. */
+let notify: ((status: GmailStatus) => void) | null = null;
 
 /** Signed out of OneProfile: a Gmail sign-in under way ends, and no profile's access token stays in memory. */
 export function forgetGmail(): void {
@@ -109,9 +192,62 @@ export function gmailSigningIn(): boolean {
   return !!signIn;
 }
 
+/** The address the profile in use signs up with, or "" for none saved. */
+async function signUpAddress(): Promise<string> {
+  return (await loadProfile().catch(() => null))?.email?.trim() ?? "";
+}
+
+/** The profile in use's connection: its client, the Gmail connected or that Google ended, and whether that is the address it signs up with. */
+export async function gmailConnection(): Promise<GmailConnection> {
+  const stored = await loadShared();
+  const connected = !!stored?.refreshToken;
+  const ended = !connected && !!stored?.ended;
+  const account = connected || ended ? stored?.account ?? null : null;
+  const address = await signUpAddress();
+  const elsewhere = !!account && !!address && inboxKey(address) !== inboxKey(account) && inboxKey(stored?.forwards ?? "") !== inboxKey(address);
+  return { clientId: stored?.clientId ?? "", connected, account, ended, address, mismatch: connected && elsewhere };
+}
+
+/**
+ * The user says the address the profile signs up with forwards its mail to the Gmail connected:
+ * it is no longer said to be another inbox, until either changes. Resolves with the sidebar's status.
+ */
+export async function gmailForwards(): Promise<GmailStatus> {
+  const file = storePath();
+  const stored = await load(file);
+  const address = await signUpAddress();
+  if (stored?.refreshToken && address) await save({ ...stored, forwards: address }, file);
+  return gmailStatus();
+}
+
+/** The profile in use's connection, every profile's where there are several, and whether a sign-in is open. */
 export async function gmailStatus(): Promise<GmailStatus> {
-  const stored = await load();
-  return { clientId: stored?.clientId ?? "", connected: !!stored?.refreshToken, account: stored?.account ?? null, connecting: !!signIn };
+  const own = await gmailConnection();
+  const { active, profiles } = profilesView();
+  const listed = profiles.length < 2 ? [] : await Promise.all(profiles.map(async ({ id, name }) => ({
+    id,
+    name,
+    inUse: id === active,
+    connecting: signIn?.profile === id,
+    ...(id === active ? own : await withProfileId(id, gmailConnection)),
+  })));
+  return { ...own, connecting: !!signIn, profiles: listed };
+}
+
+/** The sidebar's status, its profile's, whatever profile a run or a sign-in is in. */
+function sidebarStatus(): Promise<GmailStatus> {
+  return withProfileId(activeProfileId(), gmailStatus);
+}
+
+/** Tells the sidebar its status: one profile's connection changed, maybe not its own. */
+async function pushStatus(): Promise<void> {
+  if (!notify) return;
+  notify(await sidebarStatus());
+}
+
+/** A profile's connection or address changed (whether its Gmail is that address's, say): the sidebar is told again. */
+export function gmailChanged(): Promise<void> {
+  return pushStatus().catch((err) => console.error("Could not tell the sidebar Gmail's status", err));
 }
 
 /** Saves the user's OAuth client. A different client than the connected one disconnects first. */
@@ -120,7 +256,7 @@ export async function saveGmailClient(clientId: string, clientSecret: string): P
   const secret = cleanPasted(clientSecret);
   const idProblem = clientIdProblem(id);
   if (idProblem) throw new Error(idProblem);
-  const stored = await load();
+  const stored = await loadShared();
   const secretProblem = clientSecretProblem(secret, stored?.clientId === id);
   if (secretProblem) throw new Error(secretProblem);
   if (stored?.refreshToken && stored.clientId !== id) await disconnectGmail();
@@ -148,8 +284,8 @@ async function tokenRequest(form: Record<string, string>, signal?: AbortSignal):
 const PAGE = (message: string) =>
   `<!doctype html><meta charset="utf-8"><title>OneProfile</title><body style="font: 15px -apple-system, system-ui, sans-serif; padding: 48px; color: #1c2129"><p>${message}</p></body>`;
 
-/** Waits for Google to send the browser back to the loopback address with the sign-in's code. */
-function awaitRedirect(server: Server, state: string): Promise<string> {
+/** Waits for Google to send the browser back to the loopback address with the sign-in's code, for profile `profile`. */
+function awaitRedirect(server: Server, state: string, profile: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => finish(new Error("Google sign-in took longer than 5 minutes; click Connect to try again")), SIGN_IN_MS);
     const finish = (result: string | Error) => {
@@ -160,7 +296,7 @@ function awaitRedirect(server: Server, state: string): Promise<string> {
       if (result instanceof Error) reject(result);
       else resolve(result);
     };
-    signIn = { cancel: () => finish(new Error("Gmail sign-in cancelled")) };
+    signIn = { cancel: () => finish(new Error("Gmail sign-in cancelled")), profile };
     server.on("request", (req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       // Only Google's redirect for this sign-in: the browser also asks for /favicon.ico.
@@ -183,17 +319,21 @@ function awaitRedirect(server: Server, state: string): Promise<string> {
 }
 
 /**
- * Signs in with Google in the system browser: OAuth 2.0 for installed apps, redirecting to a
- * loopback address on a free port, with PKCE and a state check. Asks for gmail.readonly alone and
- * keeps the refresh token, encrypted.
+ * Signs the profile in use in with Google in the system browser (`open`): OAuth 2.0 for installed
+ * apps, redirecting to a loopback address on a free port, with PKCE and a state check. Asks for
+ * gmail.readonly alone and keeps the refresh token, encrypted. Google is told the profile's own
+ * address and asked for its account chooser: a browser signed in to one Google account (the one
+ * the Google Cloud project was made with, say) would otherwise connect that one, every profile
+ * the same Gmail. Resolves with the sidebar's status.
  */
-export async function connectGmail(): Promise<GmailStatus> {
+export async function connectGmail(open: (url: string) => Promise<void> = (url) => shell.openExternal(url)): Promise<GmailStatus> {
   if (signIn) throw new Error("A Gmail sign-in is already open in your browser");
   // Saved to the profile it was started for.
   const file = storePath();
   const profile = profileId();
-  const stored = await load(file);
+  const stored = await loadShared(file);
   if (!stored?.clientId || !stored.clientSecret) throw new Error("Save your Google OAuth client ID and secret first");
+  const hint = (await signUpAddress()) || stored.account || "";
   const verifier = base64url(randomBytes(32));
   const state = base64url(randomBytes(16));
   const server = createServer();
@@ -203,10 +343,10 @@ export async function connectGmail(): Promise<GmailStatus> {
   });
   const { port } = server.address() as { port: number };
   const redirectUri = `http://127.0.0.1:${port}`;
-  const redirected = awaitRedirect(server, state);
+  const redirected = awaitRedirect(server, state, profile);
   // Awaited below; a sign-in that fails before then is reported by what failed.
   redirected.catch(() => undefined);
-  notify(await gmailStatus());
+  await pushStatus();
   try {
     const url = new URL(AUTH_URL);
     url.search = new URLSearchParams({
@@ -219,9 +359,11 @@ export async function connectGmail(): Promise<GmailStatus> {
       state,
       // A refresh token, so later runs need no sign-in; "consent" gives one on every sign-in.
       access_type: "offline",
-      prompt: "consent",
+      // The account chooser every time, the profile's own address picked or offered first.
+      prompt: "select_account consent",
+      ...(hint.includes("@") ? { login_hint: hint } : {}),
     }).toString();
-    await shell.openExternal(url.href);
+    await open(url.href);
     const code = await redirected;
     const tokens = await tokenRequest({
       code,
@@ -239,11 +381,14 @@ export async function connectGmail(): Promise<GmailStatus> {
     }
     accessTokens.set(profile, { token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 });
     const me = await gmail<{ emailAddress?: string }>("/profile");
-    await save({ ...stored, refreshToken, account: me.emailAddress }, file);
-    return await gmailStatus();
+    await save({ clientId: stored.clientId, clientSecret: stored.clientSecret, refreshToken, account: me.emailAddress }, file);
+    // The connection it replaced, of another Gmail: revoked, unless another profile reads that one too.
+    const replaced = stored.refreshToken && stored.account && me.emailAddress && inboxKey(stored.account) !== inboxKey(me.emailAddress);
+    if (replaced && !(await othersReading(stored, file)).length) await revoke(stored.refreshToken!).catch(() => undefined);
+    return await sidebarStatus();
   } finally {
     cancelGmailConnect();
-    notify(await gmailStatus());
+    await pushStatus();
   }
 }
 
@@ -257,14 +402,23 @@ async function revoke(token: string, signal?: AbortSignal): Promise<void> {
   if (!res.ok && res.status !== 400) throw new Error(`Google answered ${res.status}`);
 }
 
-/** Revokes the refresh token with Google, then forgets it; the client stays saved for reconnecting. */
+/**
+ * Revokes the refresh token with Google, then forgets it; the client stays saved for reconnecting.
+ * Where another profile reads the same Gmail through the same app, it is only forgotten here: Google
+ * would end that one's access too (othersReading).
+ */
 export async function disconnectGmail(): Promise<GmailStatus> {
-  const stored = await load();
+  const file = storePath();
+  const stored = await load(file);
   accessTokens.delete(profileId());
-  if (!stored?.refreshToken) return gmailStatus();
+  if (!stored?.refreshToken) {
+    // Ended by Google: what is left of it is forgotten.
+    if (stored?.ended) await save(clientOf(stored), file);
+    return gmailStatus();
+  }
   let failure: unknown = null;
-  await revoke(stored.refreshToken).catch((err) => (failure = err));
-  await save(clientOf(stored));
+  if (!(await othersReading(stored, file)).length) await revoke(stored.refreshToken).catch((err) => (failure = err));
+  await save(clientOf(stored), file);
   if (failure) {
     throw new Error(`Disconnected here, but Google couldn't be reached to revoke access (${failure instanceof Error ? failure.message : failure}). Remove the app's access at myaccount.google.com/connections.`);
   }
@@ -280,7 +434,7 @@ async function token(signal?: AbortSignal): Promise<string> {
   if (kept && kept.expires > Date.now() + 60_000) return kept.token;
   const file = storePath();
   const stored = await load(file);
-  if (!stored?.refreshToken) throw new NotConnected("Gmail isn't connected");
+  if (!stored?.refreshToken) throw new NotConnected(stored?.ended ? ENDED : NOT_CONNECTED);
   try {
     const tokens = await tokenRequest({ client_id: stored.clientId, client_secret: stored.clientSecret, refresh_token: stored.refreshToken, grant_type: "refresh_token" }, signal);
     const token = String(tokens.access_token);
@@ -289,9 +443,9 @@ async function token(signal?: AbortSignal): Promise<string> {
   } catch (err) {
     // Revoked by the user, or expired: a client in testing mode gets tokens that last 7 days.
     if ((err as { code?: unknown }).code !== "invalid_grant") throw err;
-    await save(clientOf(stored), file);
-    notify(await gmailStatus());
-    throw new NotConnected("Gmail access has expired or was removed, so connect Gmail again");
+    await save({ ...clientOf(stored), account: stored.account, ended: new Date().toISOString() }, file);
+    await gmailChanged();
+    throw new NotConnected(ENDED);
   }
 }
 
@@ -333,7 +487,8 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
     kind: what,
     confirm: "confirm" in declared ? declared.confirm : undefined,
     async read(stop) {
-      if (!(await gmailStatus()).connected) return { missing: "Gmail isn't connected, so your email wasn't read." };
+      const connection = await gmailConnection();
+      if (!connection.connected) return { missing: connection.ended ? ENDED : NOT_CONNECTED };
       const signal = AbortSignal.any([run.signal, ...(stop ? [stop] : [])]);
       const since = run.fromStart ? run.startedAt : Math.max(run.startedAt, Date.now() - LOOK_BACK_MS);
       const waitMs = run.waitMs ?? WAIT_MS;
@@ -366,11 +521,13 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
       } catch (err) {
         if (run.signal.aborted) throw run.signal.reason;
         if (signal.aborted) return { missing: "" };
-        if (err instanceof NotConnected) return { missing: `${err.message}.` };
+        if (err instanceof NotConnected) return { missing: err.message };
         return { missing: `Gmail couldn't be read (${err instanceof Error ? err.message : String(err)}).` };
       }
       if (run.signal.aborted) throw run.signal.reason;
       if (signal.aborted) return { missing: "" };
+      // Not "No email from": its platform isn't taken to have sent none (codeQuota.ts), nor is it looked for again.
+      if (connection.mismatch) return { missing: `No ${what} from ${adapter.name} reached the Gmail connected to this profile, which isn't the address the profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.` };
       return { missing: run.fromStart ? `No email from ${adapter.name} with a ${what} has reached your Gmail since the sign-up was sent.` : `No email from ${adapter.name} with a ${what} reached your Gmail in ${waitWords(waitMs)}.` };
     },
   };
@@ -439,9 +596,14 @@ export function cleanupMessage(id: string, signal: AbortSignal): Promise<GmailMe
   return unlessBusy(() => gmail<GmailMessage>(`/messages/${encodeURIComponent(id)}?format=full`, signal), signal, sleep);
 }
 
+/** Where status changes are pushed: the sidebar's status, whichever profile's connection changed. */
+export function onGmailStatus(send: ((status: GmailStatus) => void) | null): void {
+  notify = send;
+}
+
 /** The sidebar's Gmail settings, from its own page only (`fromSidebar`); status changes are pushed to it. */
 export function registerGmailIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void, send: (status: GmailStatus) => void): void {
-  notify = send;
+  onGmailStatus(send);
   ipcMain.handle("gmail:get", (event) => {
     fromSidebar(event);
     return gmailStatus();
@@ -450,13 +612,18 @@ export function registerGmailIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMa
     fromSidebar(event);
     return saveGmailClient(String(clientId ?? ""), String(clientSecret ?? ""));
   });
-  ipcMain.handle("gmail:connect", (event) => {
+  ipcMain.handle("gmail:connect", (event, profile: unknown) => {
     fromSidebar(event);
-    return connectGmail();
+    // Another of the account's profiles, from the card's list of them: signed in in its own profile.
+    return typeof profile === "string" && profile !== activeProfileId() ? withProfileId(profile, () => connectGmail()) : connectGmail();
   });
   ipcMain.on("gmail:cancel-connect", (event) => {
     fromSidebar(event);
     cancelGmailConnect();
+  });
+  ipcMain.handle("gmail:forwards", (event) => {
+    fromSidebar(event);
+    return gmailForwards();
   });
   ipcMain.handle("gmail:disconnect", (event) => {
     fromSidebar(event);

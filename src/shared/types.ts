@@ -819,16 +819,44 @@ export interface HealthPlan {
   address: string | null;
 }
 
-/** The Gmail connection that reads sign-up codes (docs/gmail-codes.md), as the sidebar sees it. */
-export interface GmailStatus {
+/** A profile's Gmail connection that reads its sign-up codes (docs/gmail-codes.md). */
+export interface GmailConnection {
   /** The saved Google OAuth client ID, or "" for none. Its secret never leaves the main process. */
   clientId: string;
   /** Whether a Gmail account is connected (a refresh token is saved). */
   connected: boolean;
-  /** The connected account's address. */
+  /** The connected account's address; once Google ended the connection (`ended`), the one it was. */
   account: string | null;
-  /** A sign-in is waiting on Google in the browser. */
+  /**
+   * Google ended the connection: it refused the saved sign-in, as it does 7 days after connecting
+   * for an app in testing mode, or the access was removed. Connecting again mends it.
+   */
+  ended: boolean;
+  /** The address the profile signs up with, the sites' emails' address, or "" for none saved yet. */
+  address: string;
+  /**
+   * The connected Gmail isn't `address`'s inbox: the sites' emails go to another one, so their codes
+   * aren't found here, unless that address forwards to this Gmail (as the user can say: Api.gmailForwards).
+   */
+  mismatch: boolean;
+}
+
+/** One of the account's profiles' Gmail connection, for the sidebar's list of them. */
+export interface GmailProfile extends GmailConnection {
+  id: string;
+  name: string;
+  /** The profile the sidebar shows. */
+  inUse: boolean;
+  /** The sign-in waiting on Google is this profile's. */
   connecting: boolean;
+}
+
+/** The Gmail connection of the profile in use, as the sidebar sees it, with every profile's where there are several. */
+export interface GmailStatus extends GmailConnection {
+  /** A sign-in is waiting on Google in the browser, for the profile in use or another (`profiles`). */
+  connecting: boolean;
+  /** Each of the account's profiles' connection, the one in use among them, in the profile menu's order; none with one profile. */
+  profiles: GmailProfile[];
 }
 
 /** How an unsubscribe the inbox cleanup asked for went: done, left to the user (and why), or failed and tried again later. */
@@ -1825,11 +1853,16 @@ export interface Api {
   profileProgress(): Promise<ProfileProgress[]>;
   getGmail(): Promise<GmailStatus>;
   saveGmailClient(clientId: string, clientSecret: string): Promise<GmailStatus>;
-  /** Opens Google's sign-in in the browser and resolves once it is done, failed or cancelled. */
-  connectGmail(): Promise<GmailStatus>;
+  /**
+   * Opens Google's sign-in in the browser, for the profile in use or the account's profile
+   * `profile`, and resolves once it is done, failed or cancelled.
+   */
+  connectGmail(profile?: string): Promise<GmailStatus>;
   cancelGmailConnect(): void;
   /** Revokes the token with Google and forgets it. */
   disconnectGmail(): Promise<GmailStatus>;
+  /** The profile's address forwards its mail to the Gmail connected, the user says: it isn't another inbox. */
+  gmailForwards(): Promise<GmailStatus>;
   /** Opens one of the Gmail setup guide's Google pages (GMAIL_GUIDE_LINKS) in the system browser. */
   openGmailGuideLink(name: GmailGuideLink): void;
   onGmail(callback: (status: GmailStatus) => void): void;

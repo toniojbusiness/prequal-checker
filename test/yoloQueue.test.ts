@@ -460,7 +460,7 @@ test("several profiles' queues at once never run the same site twice at once in 
   const group = new QueueGroup();
   const runs = [newRun(sites), newRun(sites)];
   // Each queue's sites, as its own deps see them, timed from the same start.
-  const both = [deps(sites, { lanes: [0, 1], group, address: "sam@example.com" }), deps(sites, { lanes: [2, 3], group, address: "jr@example.com" })];
+  const both = [deps(sites, { lanes: [0, 1], group, inbox: "sam@example.com" }), deps(sites, { lanes: [2, 3], group, inbox: "jr@example.com" })];
   await Promise.all(runs.map((run, i) => runQueue(run, both[i]!)));
   const ran = both.flatMap((d) => d.ran);
   assert.equal(ran.length, 8, "every site once for each profile");
@@ -495,11 +495,11 @@ test("several profiles' queues take turns at starts: one whose sites end at once
   assert.doesNotMatch(order.slice(0, 6).join(","), /(sam,sam,sam|jr,jr,jr)/, order.join(","));
 });
 
-test("two sites that may get the same email wait for each other across queues of one address, not of two", async () => {
+test("two sites that may get the same email wait for each other across queues of one inbox, not of two", async () => {
   const sites = [site("x", ["codes@mail.example"]), site("y", ["codes@mail.example"])];
-  const run = async (addresses: [string, string]) => {
+  const run = async (inboxes: [string, string]) => {
     const group = new QueueGroup();
-    const both = addresses.map((address, i) => deps([sites[i]!], { lanes: [i], group, address, ms: 60 }));
+    const both = inboxes.map((inbox, i) => deps([sites[i]!], { lanes: [i], group, inbox, ms: 60 }));
     await Promise.all(both.map((d, i) => runQueue(newRun([sites[i]!]), d)));
     return overlap(both[0]!.ran[0]!, both[1]!.ran[0]!);
   };
