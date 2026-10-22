@@ -19,6 +19,16 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "1.3.6",
+    date: "2026-10-22",
+    notes: [
+      "Each profile connects the Gmail you choose: Google asks which account, and each profile shows which Gmail it reads, with a warning if it isn't the email the profile signs up with.",
+      "Clearer Gmail setup, one step at a time, with links straight to each page you need.",
+      "When Google ends a Gmail connection, click Reconnect Gmail and choose the same Gmail to bring it back.",
+      "Version history: see what came in every version, from What's new, the sidebar or the Help menu.",
+    ],
+  },
+  {
     version: "1.3.5",
     date: "2026-10-21",
     notes: [
