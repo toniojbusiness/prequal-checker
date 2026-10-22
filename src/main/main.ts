@@ -81,7 +81,7 @@ import { qrCode, qrPath } from "./phone/qr";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
 import { Notices } from "./notice";
-import { recentNotes, usedBefore, WhatsNew } from "./whatsNew";
+import { historyNotes, recentNotes, usedBefore, WhatsNew } from "./whatsNew";
 import { type Updater, Updates, updateMode } from "./updates";
 import { bundleOf, MacSwapUpdater, startSwap, swapBlocker } from "./macUpdates";
 import { APP_REQUIREMENT } from "./macSigning";
@@ -911,7 +911,13 @@ function setMenu(): void {
     { role: "editMenu" },
     { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },
-    { role: "help", submenu: [{ label: "What's New in OneProfile", click: () => toSidebar("whats-new:show") }] },
+    {
+      role: "help",
+      submenu: [
+        { label: "What's New in OneProfile", click: () => toSidebar("whats-new:show") },
+        { label: "Version History", click: () => toSidebar("whats-new:show", true) },
+      ],
+    },
   ]));
 }
 
@@ -3726,8 +3732,8 @@ function registerIpc(): void {
   });
   ipcMain.handle("whats-new:get", (event): WhatsNewView => {
     fromSidebar(event);
-    // The ad pictures' What's new lists the recent versions' notes, as the app's own shows them.
-    return whatsNewOf()?.view() ?? { version: app.getVersion(), recent: adShots ? recentNotes(app.getVersion()) : [], unseen: false };
+    // The ad pictures' What's new lists the recent versions' notes, and Version history all, as the app's own shows them.
+    return whatsNewOf()?.view() ?? { version: app.getVersion(), recent: adShots ? recentNotes(app.getVersion()) : [], history: adShots ? historyNotes(app.getVersion()) : [], unseen: false };
   });
   ipcMain.on("whats-new:seen", (event) => {
     fromSidebar(event);

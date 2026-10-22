@@ -7,7 +7,7 @@ import { RELEASE_NOTES, type ReleaseNotes } from "./releaseNotes";
 /**
  * "What's new" (src/renderer/whatsNew.ts): the notes of the newest versions up to this one
  * (releaseNotes.ts, RECENT of them), shown once on the first start of a version with notes not
- * yet seen, then on request.
+ * yet seen, then on request; and Version history, every version's up to this one.
  *
  * The last version shown, or started with nothing to show, is kept in userData's SEEN_FILE. A
  * folder with none is a fresh install, which shows nothing, unless the app was used there before
@@ -37,6 +37,11 @@ export function notesFor(version: string, all: readonly ReleaseNotes[] = RELEASE
 /** The notes What's new shows at `current`: the newest RECENT versions' up to its own, newest first, those without notes skipped. */
 export function recentNotes(current: string, all: readonly ReleaseNotes[] = RELEASE_NOTES): ReleaseNotes[] {
   return all.filter((entry) => !olderThan(release(current), entry.version)).slice(0, RECENT);
+}
+
+/** Version history at `current`: every version's notes up to its own, newest first. */
+export function historyNotes(current: string, all: readonly ReleaseNotes[] = RELEASE_NOTES): ReleaseNotes[] {
+  return all.filter((entry) => !olderThan(release(current), entry.version));
 }
 
 /**
@@ -84,7 +89,7 @@ export class WhatsNew {
   }
 
   view(): WhatsNewView {
-    return { version: this.version, recent: recentNotes(this.version), unseen: this.unseen.length > 0 };
+    return { version: this.version, recent: recentNotes(this.version), history: historyNotes(this.version), unseen: this.unseen.length > 0 };
   }
 
   /** The notes have shown: they don't again at the next start. */

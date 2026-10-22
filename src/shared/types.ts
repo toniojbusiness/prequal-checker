@@ -1108,11 +1108,20 @@ export type UpdateView =
 /** The owner's notice across the top of the window (src/main/notice.ts): plain text and an https:// link, or none. */
 export type NoticeView = { text: string; url: string | null } | null;
 
+/** A version's notes (src/main/releaseNotes.ts): its date YYYY-MM-DD. */
+export interface VersionNotes {
+  version: string;
+  date: string;
+  notes: readonly string[];
+}
+
 /** What's new (src/main/whatsNew.ts): this version's notes, and those to show once as it starts, newest first. */
 export interface WhatsNewView {
   version: string;
   /** The newest versions' notes up to this one, newest first (whatsNew.ts, RECENT). */
-  recent: { version: string; notes: readonly string[] }[];
+  recent: VersionNotes[];
+  /** Version history: every version's notes up to this one, newest first. */
+  history: VersionNotes[];
   /** Whether some of them have not shown yet: they show as the app opens. */
   unseen: boolean;
 }
@@ -1937,8 +1946,8 @@ export interface Api {
   whatsNewSeen(): void;
   /** What's new is open, or closed: the site panel is hidden under it. */
   coverWhatsNew(open: boolean): void;
-  /** The menu's What's new was chosen. */
-  onShowWhatsNew(callback: () => void): void;
+  /** The menu's What's new, or with `history` its Version history, was chosen. */
+  onShowWhatsNew(callback: (history: boolean) => void): void;
   getUpdate(): Promise<UpdateView>;
   onUpdate(callback: (view: UpdateView) => void): void;
   /** Restarts into the downloaded update; false, and nothing happens, while a run goes on. */

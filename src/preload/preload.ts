@@ -251,7 +251,7 @@ const api: Api = {
   whatsNewSeen: () => ipcRenderer.send("whats-new:seen"),
   coverWhatsNew: (open) => ipcRenderer.send("whats-new:cover", open),
   onShowWhatsNew: (callback) => {
-    ipcRenderer.on("whats-new:show", () => callback());
+    ipcRenderer.on("whats-new:show", (_event, history: unknown) => callback(history === true));
   },
   getUpdate: () => ipcRenderer.invoke("update:get"),
   onUpdate: (callback) => {

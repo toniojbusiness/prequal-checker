@@ -1,8 +1,9 @@
 /**
  * What's new in each version, as the app shows it once after updating to it (whatsNew.ts), and
- * again from the sidebar's "What's new". Newest first. Each release adds its version's notes here
+ * again from the sidebar's "What's new", and every version's in Version history. Newest first,
+ * from 1.2.4, the first version released to customers. Each release adds its version's notes here
  * before it is made (docs/deployment.md, "Publishing a release"): the release script refuses a
- * version without them, and a test that package.json's version has them.
+ * version without them, and a test that package.json's version has them, and every version before.
  *
  * Written for customers: a few short, plain lines on what they will notice, in their words.
  * Nothing internal: no backend, workflow, environment or file names, no pull request numbers.
@@ -11,18 +12,22 @@
 export interface ReleaseNotes {
   /** MAJOR.MINOR.PATCH, as package.json's version. */
   version: string;
+  /** YYYY-MM-DD, the day it was released to customers (Pacific time): for a new version, the day it is made. */
+  date: string;
   notes: readonly string[];
 }
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
     version: "1.3.5",
+    date: "2026-10-21",
     notes: [
       "Reinstalling OneProfile on the same computer no longer counts as a second computer.",
     ],
   },
   {
     version: "1.3.4",
+    date: "2026-10-21",
     notes: [
       "Run several profiles at once: a YOLO run, a scheduled run or your phone can take more than one profile, each with its share of Sites at once.",
       "A site that already has your account now shows Account exists, counted with your accounts instead of under Needs you.",
@@ -32,18 +37,21 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   },
   {
     version: "1.3.3",
+    date: "2026-10-19",
     notes: [
       "See how many profiles your access covers, right on the profile card.",
     ],
   },
   {
     version: "1.3.2",
+    date: "2026-10-18",
     notes: [
       "Control OneProfile from your phone: pair with a QR code, start and stop runs, answer codes, and get notified when a YOLO run finishes.",
     ],
   },
   {
     version: "1.3.1",
+    date: "2026-10-18",
     notes: [
       "Switch to yearly and pay only the difference: moving OneProfile Pro from monthly to yearly charges the year less the unused part of your month, and shows you the amount before you confirm.",
       "YOLO Everything: run every section in one go.",
@@ -54,8 +62,10 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   },
   {
     // The first version that shows its notes: it tells of what came since the last version
-    // customers were told about, 1.2.9's included, as no app showed 1.2.9's.
+    // customers were told about, 1.2.9's included, as no app showed 1.2.9's. Those before it were
+    // written later, for Version history.
     version: "1.3.0",
+    date: "2026-10-17",
     notes: [
       "Backup: keep your profiles backed up and in sync on your computers, encrypted with a passphrase only you know. Turn it on from the profile card, and restore them on a new computer with the same passphrase.",
       "OneProfile Pro yearly: $699 a year, beside monthly. Switch between the two from your account.",
@@ -69,9 +79,52 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   },
   {
     version: "1.2.9",
+    date: "2026-10-17",
     notes: [
       "Macs now download and install OneProfile's updates themselves.",
       "If another program holds up the Windows installer, it says which one.",
+    ],
+  },
+  {
+    version: "1.2.8",
+    date: "2026-10-17",
+    notes: [
+      "Important news from us now shows in a slim line across the top of the app. Click it to read more, or dismiss it.",
+    ],
+  },
+  {
+    version: "1.2.7",
+    date: "2026-10-16",
+    notes: [
+      "Windows updates no longer stop on \"cannot be closed\" or \"Failed to uninstall old application files\".",
+      "Opening OneProfile again while it is already open brings up the open window instead of a second copy.",
+    ],
+  },
+  {
+    version: "1.2.6",
+    date: "2026-10-16",
+    notes: [
+      "Fixed OneProfile closing in the middle of a YOLO run on some sites.",
+    ],
+  },
+  {
+    version: "1.2.5",
+    date: "2026-10-15",
+    notes: [
+      "Get started: a short guide on the overview walks you through adding a profile, connecting Gmail and a free test run.",
+      "A YOLO run shows its progress as it goes: sites done, time left, and what needs you.",
+      "Quick filters for the site list, and a New badge on sites added since your last visit.",
+      "Schedule a YOLO run for a time of day, once or every day. Sites that fail get one more try later in the run.",
+      "Promo codes at checkout, and a referral link on the Account card: a $50 credit for each friend who joins with it and pays.",
+      "Suggest a site you'd like OneProfile to sign up for, right from the app.",
+      "Fixed the app sometimes waiting on \"Checking your account\" with nothing happening.",
+    ],
+  },
+  {
+    version: "1.2.4",
+    date: "2026-10-15",
+    notes: [
+      "The first release of OneProfile: fill in your details once, and it signs you up on site after site for you.",
     ],
   },
 ];
