@@ -19,7 +19,7 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
-    version: "1.3.6",
+    version: "1.3.7",
     date: "2026-10-22",
     notes: [
       "Each profile connects the Gmail you choose: Google asks which account, and each profile shows which Gmail it reads, with a warning if it isn't the email the profile signs up with.",
