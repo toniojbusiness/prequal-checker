@@ -19,10 +19,14 @@ const NOTES = [n("1.3.0", "Three"), n("1.2.11", "Two"), n("1.2.10", "One")];
 /** The first version released to customers, where Version history begins. */
 const FIRST = "1.2.4";
 
-/** The version made after `version`: its next patch, minor or major, as `next` is. */
+/** Versions made but never released to customers, so without notes: 1.3.6 went to staging alone, 1.3.7 replacing it. */
+const NEVER_RELEASED = new Set(["1.3.6"]);
+
+/** The version made after `version`: its next patch, minor or major, as `next` is, past any never released. */
 function follows(next: string, version: string): boolean {
   const [major, minor, patch] = version.split(".").map(Number) as [number, number, number];
-  return [`${major}.${minor}.${patch + 1}`, `${major}.${minor + 1}.0`, `${major + 1}.0.0`].includes(next);
+  const after = [`${major}.${minor}.${patch + 1}`, `${major}.${minor + 1}.0`, `${major + 1}.0.0`];
+  return after.includes(next) || after.some((skipped) => NEVER_RELEASED.has(skipped) && follows(next, skipped));
 }
 
 const versions = (notes: { version: string }[]) => notes.map((n) => n.version);
