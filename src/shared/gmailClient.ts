@@ -3,6 +3,11 @@
  * (which explains a mistake as it is typed) and the main process (which never saves one).
  */
 
+import type { GmailStatus } from "./types";
+
+/** A profile with no OAuth client saved and no Gmail connected, alone on its account: where the sidebar's Gmail card starts. */
+export const NO_GMAIL: GmailStatus = { clientId: "", connected: false, account: null, connecting: false, ended: false, address: "", mismatch: false, profiles: [] };
+
 /**
  * The Google pages the setup guide opens in the system browser, by name. The sidebar asks for a
  * name, never a URL, so it can open nothing else. Each acts on the project chosen in the

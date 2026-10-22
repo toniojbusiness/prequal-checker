@@ -26,8 +26,8 @@ Continue takes them up together.
   platform (`PLATFORM_SPACING_MS`): the sites see one computer. The queues ready to start take
   turns, the one that started least lately first, so a profile whose sites end at once can't take
   every start.
-- Two sites that may get the same email never wait for one at once, where two profiles fill in the
-  same address (per inbox, as today).
+- Two sites that may get the same email never wait for one at once, where two profiles read the
+  same inbox: the Gmail each has connected, else the address it fills in (`main.ts runInbox`).
 
 **What stays each profile's own**, per its email where it is per email today: the code quotas and
 new-account limits of a platform (`codeQuota.ts`), the bot-wall back-off, the end-of-run retry and

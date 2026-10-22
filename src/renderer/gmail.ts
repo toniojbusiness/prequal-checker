@@ -1,5 +1,5 @@
-import { clientIdProblem, clientSecretProblem, type GmailGuideLink } from "../shared/gmailClient";
-import type { Api, GmailStatus } from "../shared/types";
+import { clientIdProblem, clientSecretProblem, NO_GMAIL, type GmailGuideLink } from "../shared/gmailClient";
+import type { Api, GmailProfile, GmailStatus } from "../shared/types";
 import { backStep, canGoBack, canGoNext, GUIDE_STEPS, GUIDE_TROUBLESHOOTING, nextStep, stepIndex, stepOnStatus } from "./gmailGuide";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -8,14 +8,17 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * The Gmail card: the user's own Google OAuth client (ID and secret, saved encrypted), Connect,
  * Disconnect, and whether Gmail is connected. Its setup guide walks through making the client one
  * step at a time (gmailGuide.ts), ending in the same form and Connect. Once connected it folds to
- * one row, its account and Manage, which opens the rest.
+ * one row, its account and Manage, which opens the rest. It says, unfolded, where the Gmail
+ * connected isn't the address the profile signs up with, and where Google ended the connection
+ * (Reconnect Gmail); with several profiles, it lists each one's Gmail, Connect by those that need it.
  */
-export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void>; openGuide(): void } {
+export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void>; reload(): Promise<void>; openGuide(): void } {
   const pill = card.querySelector<HTMLElement>("#gmail-state")!;
   const body = card.querySelector<HTMLElement>("#gmail-body")!;
   const account = card.querySelector<HTMLElement>("#gmail-account")!;
   const manage = card.querySelector<HTMLButtonElement>("#gmail-manage")!;
-  let status: GmailStatus = { clientId: "", connected: false, account: null, connecting: false };
+  const list = card.querySelector<HTMLElement>("#gmail-profiles")!;
+  let status: GmailStatus = NO_GMAIL;
   let editing = false;
   /** Connected, with the rest of the card open (Manage). */
   let managing = false;
@@ -38,6 +41,9 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
   };
 
   const note = (text: string) => h("p", { className: "gmail-note", textContent: text });
+  /** What needs the user about the profile's Gmail, in the warning colour. */
+  const warn = (...children: Array<Node | string>) => h("div", { className: "gmail-warn", role: "status" }, ...children);
+  const strong = (text: string) => h("strong", { textContent: text });
   const actions = (...buttons: HTMLElement[]) => h("div", { className: "gmail-actions" }, ...buttons);
   const button = (className: string, text: string, onClick: () => void) => {
     const b = h("button", { className, type: "button", textContent: text });
@@ -135,10 +141,16 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
     bar.setAttribute("aria-valuetext", `Step ${index + 1} of ${total}`);
     const title = h("h3", { className: "guide-title", id: "gmail-guide-title", textContent: step.title, tabIndex: -1 });
     const parts: HTMLElement[] = [progress, title, h("p", { className: "guide-intro", textContent: step.intro })];
+    if (step.id === "connect" && status.address) parts.push(h("p", { className: "guide-addresses" }, "This profile signs up as ", h("strong", { textContent: status.address }), ": choose that Gmail."));
     if (step.link) parts.push(opener(step.link));
     // Steps to take are numbered; what the first and last screens tell is not.
-    const list = step.id === "welcome" || step.id === "done" ? "ul" : "ol";
-    if (step.todo.length) parts.push(h(list, { className: "guide-todo" }, ...step.todo.map((text) => h("li", { textContent: text }))));
+    const kind = step.id === "welcome" || step.id === "done" ? "ul" : "ol";
+    if (step.todo.length) parts.push(h(kind, { className: "guide-todo" }, ...step.todo.map((text) => h("li", { textContent: text }))));
+    // The addresses to add, as the profiles have them.
+    const addresses = [...new Set((status.profiles.length ? status.profiles : [status]).map((p) => p.address).filter(Boolean))];
+    if (step.id === "testUsers" && addresses.length) {
+      parts.push(h("div", { className: "guide-addresses" }, h("p", { textContent: addresses.length === 1 ? "Your profile's address:" : "Your profiles' addresses:" }), h("ul", {}, ...addresses.map((a) => h("li", { textContent: a })))));
+    }
     if (step.tip) parts.push(h("p", { className: "guide-tip", textContent: step.tip }));
 
     const close = button("link", "Close", closeGuide);
@@ -166,6 +178,10 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
     } else if (step.id === "connect") {
       if (status.connecting) row = actions(button("secondary", "Cancel", () => api.cancelGmailConnect()));
       else if (!status.connected) row = actions(close, back, button("primary", "Connect", act(() => api.connectGmail())));
+      else if (status.mismatch) {
+        parts.push(warn("Connected to ", strong(status.account ?? ""), ", which isn't the address this profile signs up with. Its codes aren't found there."));
+        row = actions(button("link", "Its mail forwards here", act(() => api.gmailForwards())), button("primary", "Connect another", act(() => api.connectGmail())));
+      }
     } else if (step.id === "done") {
       row = actions(back, button("primary", "Finish", closeGuide));
     }
@@ -196,22 +212,54 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
     );
   }
 
+  /** Where Google says “Access blocked” while signing in: what that means and where to mend it. */
+  const blockedHelp = () => h("p", { className: "gmail-note" }, "Google says “Access blocked”? That Gmail isn't a test user of your app yet. Add it on the Audience page, then Cancel and Connect again. ", opener({ name: "testUsers", label: "Open the Audience page" }, "link"));
+
+  /** Each profile's Gmail, with several: its name and what it needs doing, over the Gmail it reads or why it reads none. */
+  function profilesList(): HTMLElement[] {
+    // Once an app is saved: before then, none can connect.
+    if (status.profiles.length < 2 || !status.clientId) return [];
+    const row = (p: GmailProfile) => {
+      const state = p.connecting ? "Signing in…"
+        : p.mismatch ? `Reads ${p.account}, but signs up as ${p.address}, a different inbox.`
+        : p.connected ? p.account ?? "Connected"
+        : p.ended ? `Google ended its connection${p.account ? ` to ${p.account}` : ""}.`
+        : "Not connected";
+      const name = h("span", { className: "gmail-profile-name" }, p.name, ...(p.inUse ? [h("span", { className: "ov-in-use", textContent: "in use" })] : []));
+      const top = h("div", { className: "gmail-profile-top" }, name);
+      // The profile in use's is the card's own buttons.
+      const label = p.ended ? "Reconnect" : p.mismatch ? "Connect another" : !p.connected ? "Connect" : "";
+      if (!p.inUse && label && !status.connecting) {
+        const b = button("link", label, act(() => api.connectGmail(p.id)));
+        b.setAttribute("aria-label", `${label} Gmail for ${p.name}`);
+        top.append(b);
+      }
+      const needs = p.mismatch || p.ended || (!p.connected && !p.connecting);
+      return h("li", { className: "gmail-profile" }, top, h("span", { className: `gmail-profile-state${needs ? " needs" : ""}`, textContent: state }));
+    };
+    return [h("h3", { className: "gmail-profiles-title", textContent: "Each profile's Gmail" }), h("ul", { className: "gmail-profile-list" }, ...status.profiles.map(row))];
+  }
+
   function render(): void {
     if (!status.connected) managing = false;
-    const state = status.connecting ? "Signing in" : status.connected ? "Connected" : "Not connected";
+    const problem = status.ended || status.mismatch;
+    const state = status.connecting ? "Signing in" : status.ended ? "Reconnect" : status.mismatch ? "Check Gmail" : status.connected ? "Connected" : "Not connected";
     pill.textContent = state;
-    pill.className = `pill ${status.connecting ? "running" : status.connected ? "submitted" : ""}`;
+    pill.className = `pill ${status.connecting ? "running" : problem ? "needs-user" : status.connected ? "submitted" : ""}`;
     const failed = error ? [h("div", { className: "form-error", textContent: error })] : [];
     const edit = button("link", "Edit client", () => { editing = true; error = ""; render(); });
-    const folded = status.connected && !status.connecting && !editing && !managing && guide === null && !error;
+    const folded = status.connected && !status.mismatch && !status.connecting && !editing && !managing && guide === null && !error;
     card.classList.toggle("folded", folded);
     body.hidden = folded;
     account.hidden = !status.connected || status.connecting;
     account.textContent = status.account ?? "";
     account.title = status.account ?? "";
-    manage.hidden = account.hidden || editing || guide !== null;
+    manage.hidden = account.hidden || editing || guide !== null || status.mismatch;
     manage.textContent = managing ? "Done" : "Manage";
     manage.setAttribute("aria-expanded", String(!folded));
+    // Hidden while the guide or the client's form has the card.
+    list.replaceChildren(...(guide === null && !editing ? profilesList() : []));
+    list.hidden = !list.childElementCount;
     const guideLink = () => h("p", { className: "guide-skip" }, button("link", "How do I set this up?", () => openGuide()));
     if (guide !== null) {
       body.replaceChildren(...guideView(guide));
@@ -224,7 +272,29 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
         ...failed,
       );
     } else if (status.connecting) {
-      body.replaceChildren(note("Finish signing in with Google in your browser."), actions(button("secondary", "Cancel", () => api.cancelGmailConnect())), ...failed);
+      const other = status.profiles.find((p) => p.connecting && !p.inUse);
+      body.replaceChildren(
+        note(other ? `Finish signing in with Google in your browser, for ${other.name}.` : "Finish signing in with Google in your browser."),
+        blockedHelp(),
+        actions(button("secondary", "Cancel", () => api.cancelGmailConnect())),
+        ...failed,
+      );
+    } else if (status.ended) {
+      body.replaceChildren(
+        warn(
+          "Google ended this profile's Gmail connection",
+          ...(status.account ? [" to ", strong(status.account)] : []),
+          ". It does that 7 days after connecting, for an app in testing mode. Reconnect to read codes again.",
+        ),
+        actions(edit, button("primary", "Reconnect Gmail", act(() => api.connectGmail()))),
+        ...failed,
+      );
+    } else if (status.mismatch) {
+      body.replaceChildren(
+        warn("This profile signs up as ", strong(status.address), ", but its Gmail is ", strong(status.account ?? ""), ". Sites email the address it signs up with, so their codes aren't found here."),
+        actions(button("link", "Its mail forwards here", act(() => api.gmailForwards())), button("primary", "Connect another", act(() => api.connectGmail()))),
+        ...failed,
+      );
     } else if (status.connected) {
       body.replaceChildren(
         note(`Connected as ${status.account ?? "your Google account"}, read-only. A run reads only the site's own email from the last few minutes, for its code or link.`),
@@ -233,7 +303,9 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
       );
     } else if (status.clientId) {
       body.replaceChildren(
-        note("Connect to sign in with Google in your browser, so sign-ups can type the codes they email you. Google asks again every 7 days."),
+        note(status.address
+          ? `Connect this profile's Gmail, ${status.address}, so sign-ups can type the codes they email it. Add it as a test user of your app first. Google asks again every 7 days.`
+          : "Connect this profile's Gmail, so sign-ups can type the codes they email it. Add it as a test user of your app first. Google asks again every 7 days."),
         actions(edit, button("primary", "Connect", act(() => api.connectGmail()))),
         ...failed,
         guideLink(),
@@ -276,6 +348,8 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
       error = "";
       await refresh();
     },
+    // The profiles changed (one added, renamed or deleted): the list follows, the card as it was.
+    reload: refresh,
     // The first-run guide's step: the setup guide from its start, in view.
     openGuide() {
       openGuide();

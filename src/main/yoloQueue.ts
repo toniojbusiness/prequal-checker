@@ -65,8 +65,11 @@ export interface QueueDeps<L> {
    * (QueueGroup): none for a run of one profile, which has one of its own.
    */
   group?: QueueGroup;
-  /** The address its profile fills in, for the queues of a group that fill in the same one (QueueGroup.busy). */
-  address?: string;
+  /**
+   * The inbox its sites' emails are read from (main.ts runInbox: the Gmail connected, else the
+   * address its profile fills in), for the queues of a group that read the same one (QueueGroup.busy).
+   */
+  inbox?: string;
   /** The least time between a site's run ending and the next starting. */
   gapMs: number;
   /** The least time between two sites starting. */
@@ -202,7 +205,7 @@ export type NextStep =
 
 /**
  * The queue's next step, its entries in order: the first that may start beside those running
- * (`running`, those of its address), and those running for other profiles' addresses (`elsewhere`):
+ * (`running`, those of its inbox), and those running for other profiles' inboxes (`elsewhere`):
  * not the same site as any, no sender one of `running` may also get an email from, and its
  * platform able to send the address one more code than those running on it may be asking for.
  * An entry whose platform won't send the address a code even with none asked for is marked as
@@ -256,14 +259,14 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
 /**
  * What the queues of a YOLO run of several profiles at once share (docs/multi-profile-runs.md),
  * each profile's its own: the sites running in every queue, so none runs twice at once in any of
- * them, and two that may get the same email never wait for one at once in queues that fill in one
- * address; the last start and each shared platform's last, so starts stay spaced as one queue's
+ * them, and two that may get the same email never wait for one at once in queues that read one
+ * inbox; the last start and each shared platform's last, so starts stay spaced as one queue's
  * are, the queues ready to start taking turns at them; and each site's start and end, which may
  * free the next site of another queue. A run of one profile has one of its own.
  */
 export class QueueGroup {
-  /** The sites running now, in every queue: with their queue and the address it fills in. */
-  private readonly running = new Map<YoloSite, { adapter: Adapter | null; queue: object; address: string | undefined }>();
+  /** The sites running now, in every queue: with their queue and the inbox it reads. */
+  private readonly running = new Map<YoloSite, { adapter: Adapter | null; queue: object; inbox: string | undefined }>();
   /** When the last site started, in any queue, and the last of each shared platform. */
   lastStart = -Infinity;
   readonly platformStarts = new Map<string, number>();
@@ -300,23 +303,23 @@ export class QueueGroup {
   /**
    * Takes `adapter`'s site to start now for `queue` (`entry`, its place in its run), unless another
    * queue started one since `queue` chose it that it must now wait for: a start less than
-   * `spacingMs` ago, the same site, one that may get the same email in a queue of `address`, or
+   * `spacingMs` ago, the same site, one that may get the same email in a queue of `inbox`, or
    * a site of its shared `platform` less than its spacing ago ("busy": it chooses again). Or
    * ("turn") another queue is choosing too that started a site less lately: that one goes first,
    * and this one waits for it (turn). A queue alone in its group always has it.
    */
-  claim(entry: YoloSite, adapter: Adapter | null, queue: object, address: string | undefined, rules: { spacingMs: number; platform?: Platform; platformSpacingMs: number }): "taken" | "busy" | "turn" {
+  claim(entry: YoloSite, adapter: Adapter | null, queue: object, inbox: string | undefined, rules: { spacingMs: number; platform?: Platform; platformSpacingMs: number }): "taken" | "busy" | "turn" {
     const now = Date.now();
     const last = this.startedBy.get(queue) ?? -Infinity;
     if ([...this.wanting].some((other) => other !== queue && (this.startedBy.get(other) ?? -Infinity) < last)) return "turn";
     if (now < this.lastStart + rules.spacingMs) return "busy";
     if (adapter) {
-      const { running, elsewhere } = this.busy(queue, address);
+      const { running, elsewhere } = this.busy(queue, inbox);
       if (running.some((a) => a.id === adapter.id) || elsewhere.some((a) => a.id === adapter.id)) return "busy";
       if (running.some((a) => sendersOverlap(sendersOf(a), sendersOf(adapter)))) return "busy";
       if (rules.platform?.shared && now < (this.platformStarts.get(rules.platform.id) ?? -Infinity) + rules.platformSpacingMs) return "busy";
     }
-    this.running.set(entry, { adapter, queue, address });
+    this.running.set(entry, { adapter, queue, inbox });
     this.lastStart = now;
     this.startedBy.set(queue, now);
     if (adapter && rules.platform) this.platformStarts.set(rules.platform.id, now);
@@ -353,14 +356,14 @@ export class QueueGroup {
 
   /**
    * The sites running that `queue`'s next must wait for (nextStep): its own and those of queues of
-   * the same address (`running`), and the others' (`elsewhere`), which only the same site waits for.
+   * the same inbox (`running`), and the others' (`elsewhere`), which only the same site waits for.
    */
-  busy(queue: object, address: string | undefined): { running: Adapter[]; elsewhere: Adapter[] } {
+  busy(queue: object, inbox: string | undefined): { running: Adapter[]; elsewhere: Adapter[] } {
     const running: Adapter[] = [];
     const elsewhere: Adapter[] = [];
     for (const site of this.running.values()) {
       if (!site.adapter) continue;
-      const mine = site.queue === queue || (address !== undefined && site.address !== undefined && site.address.toLowerCase() === address.toLowerCase());
+      const mine = site.queue === queue || (inbox !== undefined && site.inbox !== undefined && site.inbox.toLowerCase() === inbox.toLowerCase());
       (mine ? running : elsewhere).push(site.adapter);
     }
     return { running, elsewhere };
@@ -544,7 +547,7 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
       await pause(spaced, false);
       continue;
     }
-    const busy = group.busy(queue, deps.address);
+    const busy = group.busy(queue, deps.inbox);
     group.want(queue);
     let step: NextStep;
     try {
@@ -558,7 +561,7 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
       // Another profile's queue may have started a site it must wait for while this one chose:
       // then it chooses again. One that started less lately, choosing too, goes first.
       const rules = { spacingMs: deps.spacingMs, platformSpacingMs: deps.platformSpacingMs, ...(step.adapter ? { platform: deps.platformOf(step.adapter) } : {}) };
-      const claimed = group.claim(step.start, step.adapter, queue, deps.address, rules);
+      const claimed = group.claim(step.start, step.adapter, queue, deps.inbox, rules);
       if (claimed === "taken") {
         start(step.start, step.adapter);
         continue;

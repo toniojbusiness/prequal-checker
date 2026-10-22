@@ -3190,7 +3190,7 @@ async function openApp(): Promise<void> {
   });
   const changed = async (view: ProfilesView) => {
     profileList = view;
-    await loadProgress();
+    await Promise.all([loadProgress(), gmail.reload()]);
     renderSites();
   };
   const switched = async () => {

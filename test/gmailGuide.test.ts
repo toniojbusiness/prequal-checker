@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { backStep, canGoBack, canGoNext, GUIDE_STEPS, GUIDE_TROUBLESHOOTING, LAST_STEP, nextStep, stepIndex, stepOnStatus } from "../src/renderer/gmailGuide";
-import { cleanPasted, clientIdProblem, clientSecretProblem, GMAIL_GUIDE_LINKS, gmailGuideUrl } from "../src/shared/gmailClient";
+import { cleanPasted, clientIdProblem, clientSecretProblem, GMAIL_GUIDE_LINKS, gmailGuideUrl, NO_GMAIL } from "../src/shared/gmailClient";
 import type { GmailStatus } from "../src/shared/types";
 
-const none: GmailStatus = { clientId: "", connected: false, account: null, connecting: false };
+const none: GmailStatus = NO_GMAIL;
 const saved: GmailStatus = { ...none, clientId: "123456789012-abc123def456.apps.googleusercontent.com" };
 const connecting: GmailStatus = { ...saved, connecting: true };
 const connected: GmailStatus = { ...saved, connected: true, account: "sam@gmail.com" };
@@ -57,6 +57,25 @@ test("a finished sign-in moves the connect step on to done, and no other step", 
   assert.equal(stepOnStatus(stepIndex("connect"), connecting), stepIndex("connect"));
   assert.equal(stepOnStatus(stepIndex("connect"), saved), stepIndex("connect"));
   assert.equal(stepOnStatus(stepIndex("scopes"), connected), stepIndex("scopes"));
+  // Connected to a Gmail that isn't the profile's address: the connect step says so, and stays.
+  assert.equal(stepOnStatus(stepIndex("connect"), { ...connected, address: "sam.jr@gmail.com", mismatch: true }), stepIndex("connect"));
+});
+
+test("each step from making the project to pasting its client opens its own Google page", () => {
+  for (const id of ["project", "gmailApi", "consentScreen", "testUsers", "scopes", "newClient", "client"] as const) {
+    assert.ok(GUIDE_STEPS[stepIndex(id)]!.link, `${id} has a link`);
+  }
+  assert.equal(GUIDE_STEPS[stepIndex("client")]!.link!.name, "clients");
+});
+
+test("the guide says one Google account, one app for every profile's Gmail, each profile connecting its own, and the 7 days", () => {
+  const welcome = GUIDE_STEPS[stepIndex("welcome")]!.todo.join(" ");
+  assert.match(welcome, /one Google account/);
+  assert.match(welcome, /One app serves all your profiles/);
+  assert.match(welcome, /each profile connects its own Gmail/);
+  assert.match(GUIDE_STEPS[stepIndex("testUsers")]!.title, /each profile's Gmail/);
+  assert.match(GUIDE_STEPS[stepIndex("done")]!.todo.join(" "), /7 days after connecting.*Reconnect Gmail/);
+  assert.match(GUIDE_TROUBLESHOOTING[0]!.fix, /isn't a test user/);
 });
 
 test("every link the guide shows is one the main process opens", () => {
