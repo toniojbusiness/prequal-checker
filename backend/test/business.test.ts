@@ -96,7 +96,9 @@ async function setUp() {
   /** Who asks: their user id, the owner's group or not, and from which computer (A by default). */
   const as = (userId: string, request: { owner?: boolean; installation?: string; deviceKey?: string } = {}) => {
     const claims = { sub: userId, token_use: "access", username: userId, device_key: request.deviceKey ?? KEY_A, ...(request.owner ? { "cognito:groups": "[owners]" } : {}) };
-    const headers = { "x-installation-id": request.installation ?? A, "x-machine-key": "q5Yc0b5a4f7e3c1d4e2f9a8b7c6d5e4f3a2bQ5yC0b5" };
+    // Each computer its own machine key: one computer's installations replace each other's device.
+    const installation = request.installation ?? A;
+    const headers = { "x-installation-id": installation, "x-machine-key": installation.replaceAll("-", "").padEnd(43, "Q") };
     const call = (handler: (e: never) => Promise<{ statusCode: number; body?: string }>, routeKey: string, payload?: unknown, path?: Record<string, string>) =>
       handler({ ...signedIn(routeKey, claims, { headers, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }) }), ...(path ? { pathParameters: path } : {}) } as never);
     return {

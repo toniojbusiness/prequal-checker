@@ -464,6 +464,18 @@ and `lastSeenAt`.
   `device_key` is `400 bad_request`.
 - A removed installation signed in anew (another Cognito device) registers again, as a new one;
   from the sign-in that was removed, `403 device_removed`.
+- One computer is one device. Each device keeps the computer it registers from (the app's
+  `X-Machine-Key`, which the backend keys again with its own secret: `computer`, never answered).
+  An installation new to the account (or a removed one signed in anew) from a computer one of the
+  account's `ACTIVE` devices is on, as after the app is installed again or its data deleted,
+  replaces that device in the same transaction: the old one `REMOVED` (with `replacedBy`) and
+  signed out as `DELETE /devices/{installationId}` signs one out, the new one `ACTIVE`, the plan's
+  devices taken as they were. It isn't refused for the plan's limit, nor is it one of the swaps. A
+  device from before devices kept their computer is known by the trial it started on that
+  computer, where it started one; otherwise it is another computer, as before.
+- `ACTIVE` devices on the same computer as another (from before this) are tidied as any of the
+  account's installations registers: the asking one is kept, or else the one seen last, the others
+  `REMOVED` and signed out, using no swap.
 - The limit is the registration's own condition (one `TransactWriteItems`, aws-architecture.md,
   access pattern 3): two installations registering at once can't both pass it.
 

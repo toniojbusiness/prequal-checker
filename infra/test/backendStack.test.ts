@@ -231,10 +231,14 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(calls("terms"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }]);
     // A trial's sign-up: the account's query, its person's claim keyed, whether the site's was taken for them, and the transaction that takes one.
     assert.deepEqual(calls("trialSignups"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
-    // A registration's puts and updates, and forgetting the Cognito device of a sign-in a new one replaces.
+    // A registration's puts and updates, its computer keyed, and forgetting the Cognito device of a
+    // sign-in a new one replaces; a device it replaces on the same computer, or tidies away, is
+    // signed out as a removal is: its lease released, and cut off from its phones.
     assert.deepEqual(calls("devicesRegister"), [
-      { actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
+      { actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table },
+      fingerprint,
       { actions: ["cognito-idp:AdminForgetDevice"], resource: pool },
+      { actions: ["execute-api:ManageConnections"], resource: calls("relaySend")![1]!.resource },
     ]);
     assert.deepEqual(calls("devicesList"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query"], resource: table }]);
     // A removed computer is cut off from its phones: its pairs undone, its relay connections closed.
@@ -365,7 +369,8 @@ for (const name of ENVIRONMENTS) {
     );
     // The phone companion: the account's partition and its phone partition read, and only the writes
     // each makes; the relay's connections posted to (and closed) by those that tell the other side
-    // something, a computer's removal and the account's deletion, which end them; no other function.
+    // something, a computer's removal (or its replacement, by a registration) and the account's
+    // deletion, which end them; no other function.
     const posting = ["execute-api:ManageConnections"];
     const phoneCalls: Record<string, string[]> = {
       phonePairingStart: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"],
@@ -397,7 +402,7 @@ for (const name of ENVIRONMENTS) {
     }
     assert.deepEqual(
       Object.entries(allowed).filter(([, statements]) => JSON.stringify(statements).includes("execute-api:")).map(([fn]) => fn).sort(),
-      [...posts, "accountDelete", "devicesRemove"].map((fn) => `prequal-checker-${name}-${fn}`).sort(),
+      [...posts, "accountDelete", "devicesRegister", "devicesRemove"].map((fn) => `prequal-checker-${name}-${fn}`).sort(),
     );
     for (const [fn, statements] of Object.entries(allowed)) {
       if (!fn.endsWith("-stripeWebhook")) assert.ok(!JSON.stringify(statements).includes("PaymentWebhookSecret"), `${fn} can't read the webhook's secret`);
@@ -449,7 +454,7 @@ for (const name of ENVIRONMENTS) {
     assert.equal(variables("health").TABLE_NAME, undefined);
     assert.equal(variables("preSignUp").TABLE_NAME, undefined);
     // The functions that key what the app fingerprints are told the secret's ARN, never its value.
-    const keying = ["me", "profilesClaim", "runsStart", "trialSignups", "referralsClaim"];
+    const keying = ["me", "devicesRegister", "profilesClaim", "runsStart", "trialSignups", "referralsClaim"];
     for (const fn of keying) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
     for (const fn of FUNCTIONS.filter((fn) => !keying.includes(fn))) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
     // The user pool, to the device and owner routes that ask it.

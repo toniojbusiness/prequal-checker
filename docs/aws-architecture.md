@@ -270,7 +270,7 @@ question is about one account, and a single query on the account's partition ans
 | Tester grant | `USER#<sub>` | `TESTER` | `TESTERS` | `USER#<sub>` | The owner's grant of free Pro-level access: `grantedBy` (the owner's user id), `grantedAt`, `endsAt` (none: until cancelled), `cancelledAt`, `cancelledBy`. Read with the rest of the account at every request |
 | Business invitation | `USER#<sub>` | `BUSINESS` | `BUSINESS` | `USER#<sub>` | The owner's invitation to OneProfile Business: `invitedBy` (the owner's user id), `invitedAt`, `priceCents` (the monthly price agreed), `priceId` (Stripe's price of it, the account's own), `note` (the owner's, never shown to the account), `priceChangedAt`, and once the owner ended it `endedAt`, `endsAt` (then, or the paid period's end) and `endedBy`. Read with the rest of the account at every request |
 | Audit record | `AUDIT` | `<time>#<uuid>` | | | Who changed an account's role, and when: `at`, `actor` (the owner's user id, or the operator's AWS identity for the admin script's), `action` (`tester.invite`, `tester.grant`, `tester.cancel`, `owner.add`, `owner.remove`, `business.invite`, `business.price`, `business.end`, `limits.set`), `target` (the account's user id), `endsAt`, `invited`, `priceCents` (a Business price), `ending` (`now` or `period_end`), `maxProfiles` and `maxDevices` (the owner's limits as set, with an invite or alone: a number, `none` or `plan`). Kept, never changed |
-| Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`ACTIVE`, `REMOVED`; `PENDING` only for one left from before codes were dropped, which became `ACTIVE` at its next registration), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt` (when it became `ACTIVE` for its current sign-in), `lastSeenAt`, `removedAt`, `cognitoDeviceKey`: the Cognito device (the access token's `device_key`) of the sign-in that last registered it, the only one that may use it |
+| Device | `USER#<sub>` | `DEVICE#<installationId>` | `INSTALLATION#<installationId>` | `USER#<sub>` | `status` (`ACTIVE`, `REMOVED`; `PENDING` only for one left from before codes were dropped, which became `ACTIVE` at its next registration), `platform`, `appVersion`, `label`, `registeredAt`, `verifiedAt` (when it became `ACTIVE` for its current sign-in), `lastSeenAt`, `removedAt`, `cognitoDeviceKey`: the Cognito device (the access token's `device_key`) of the sign-in that last registered it, the only one that may use it; `computer`: the `TRIALCOMPUTER#` key of the computer it last registered from (none on one from before they were kept); `replacedBy`: for one removed as another installation on its computer registered, that installation |
 | Device swaps | (no item of their own) | | | | The account's `recentSwaps` holds the limit; each removed `DEVICE#` item, `REMOVED` with its `removedAt`, is the history |
 | Session lease | `USER#<sub>` | `LEASE` | | | `installationId` (the one holding it), `sessionId` (the holding: the same while that installation keeps it), `acquiredAt`, `renewedAt` (when it was last seen), `leaseUntil` (5 minutes on from each renewal), `expiresAt` (a day after `leaseUntil`: its time to live), and once taken over, `takenOverFrom` (the installation it was taken from, told so at its next request) and `takenOverAt` |
 | Profile claim | `USER#<sub>` | `PROFILE#<key>` | | | A person of the plan's: `claimedAt`, `installationId`, `partial` (claimed without the date of birth or SSN, or one of them) with its `parts` (which of them it has), `profile` (the app's code of the profile that claimed it last, as `POST /runs` has it), `person` (the person's id, kept through every move of the claim; on a claim from before, its key), `anchor` (for a whole identity, the backend's HMAC of the app's fingerprint of the date of birth and SSN alone), `anchors` (the same of its name with its date of birth, and with its SSN), `draft` (claimed by a save of the profile's details and not run since: its removal gives it back, docs/profile-limits.md); `<key>` is the app's fingerprint keyed again with the backend's secret ("Licensing and sharing") |
@@ -329,7 +329,13 @@ Access patterns:
    would let two installations registering at once both pass. A device that holds one of the
    plan's already, taken by a new sign-in (or a `PENDING` one left from before codes were dropped),
    is an `UpdateItem` making it `ACTIVE` and bound to the new sign-in, on condition that its status
-   and Cognito device are still the ones read.
+   and Cognito device are still the ones read. A new one on a computer an `ACTIVE` device of the
+   account is on (its `computer`) replaces it in the same transaction instead: that device marked
+   `REMOVED` on condition it is still `ACTIVE`, and the account's `version` raised with
+   `activeDevices` as it was (the limit not the condition, as the computer held one already).
+   Active devices on the same computer as another, from before devices kept theirs, are tidied by
+   one transaction marking all but one `REMOVED` (each still `ACTIVE`) and lowering `activeDevices`
+   by as many, at the account's `version`.
 4. **Removing a device, within the month's swaps**: one transaction marking the device
    `REMOVED` (on condition of its status as read), subtracting 1 from `activeDevices`, setting
    `recentSwaps` (pruned to the last 30 days, with this removal for an active device) on condition
@@ -925,7 +931,12 @@ Backend (`backend/`):
   same installation signed in anew, or its id copied to another computer), or a `PENDING` one left
   from when a code was emailed, is taken by this sign-in, using none of the plan's others, and
   Cognito forgets the Cognito device it was bound to. Until 2026-10-14 a new device was `PENDING`
-  until a 6-digit code emailed to the account (SES) was entered.
+  until a 6-digit code emailed to the account (SES) was entered. Since 2026-10-21 each device keeps
+  its computer (the machine key, keyed as the trial's computer is), and a new installation on a
+  computer already registered (the app installed again, or its data deleted) replaces that
+  computer's device rather than taking another of the plan's (a customer's reinstall had shown as
+  a second computer of the same name); duplicates from before are tidied at the account's next
+  registration.
 - **Removing** (`DELETE /devices/{installationId}`): access pattern 4 on the account's `version`.
   An active device's removal is one of the plan's `swapsPer30Days` (the captain's 2 in 30 days);
   a `PENDING` one's (left from before) isn't, as it never was in use. Then `AdminForgetDevice` on its Cognito device; a

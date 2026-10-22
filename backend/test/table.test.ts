@@ -216,6 +216,38 @@ test("a registration is one transaction: the device put if new, and the account'
   assert.match(first?.Update?.ConditionExpression ?? "", /attribute_not_exists\(#version\)/);
 });
 
+test("a registration replacing devices on its computer removes each still ACTIVE in the same transaction, taking none more of the plan's", async () => {
+  const { sent, accounts } = table();
+  const added = { ...DEVICE, registeredAt: "2026-10-15T12:00:00Z", computer: "k" };
+  assert.equal(await accounts.registerDevice("u", { version: 3, device: added, was: null, maxDevices: 1, replacing: ["old"] }), "written");
+  const [device, account, replaced, ...rest] = (sent[0] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual(rest, []);
+  assert.equal(device?.Put?.Item?.computer, "k");
+  assert.deepEqual([account?.Update?.UpdateExpression, account?.Update?.ConditionExpression], ["SET #version = :next", "attribute_exists(PK) AND #version = :version AND activeDevices >= :replaced"]);
+  assert.deepEqual(account?.Update?.ExpressionAttributeValues, { ":version": 3, ":replaced": 1, ":next": 4 });
+  assert.deepEqual(replaced?.Update, {
+    TableName: "prequal-checker-test",
+    Key: { PK: "USER#u", SK: "DEVICE#old" },
+    UpdateExpression: "SET #status = :removed, removedAt = :at, replacedBy = :by",
+    ConditionExpression: "#status = :active",
+    ExpressionAttributeNames: { "#status": "status" },
+    ExpressionAttributeValues: { ":removed": "REMOVED", ":at": "2026-10-15T12:00:00Z", ":by": DEVICE.installationId, ":active": "ACTIVE" },
+  });
+  // Two on its computer: one fewer of the plan's taken.
+  await accounts.registerDevice("u", { version: 3, device: added, was: null, maxDevices: 1, replacing: ["old", "older"] });
+  const [, two] = (sent[1] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual([two?.Update?.UpdateExpression, two?.Update?.ExpressionAttributeValues], ["SET activeDevices = activeDevices - :fewer, #version = :next", { ":version": 3, ":replaced": 2, ":next": 4, ":fewer": 1 }]);
+});
+
+test("devices tidied away are each removed if still ACTIVE, replaced by the one kept, and the account's count lowered by as many at its version", async () => {
+  const { sent, accounts } = table();
+  await accounts.retireDevices("u", { version: 5, devices: [{ installationId: "a", keptBy: "b" }, { installationId: "c", keptBy: "d" }], at: "t" });
+  const [first, second, account] = (sent[0] as TransactWriteCommand).input.TransactItems ?? [];
+  assert.deepEqual([first?.Update?.Key, first?.Update?.ExpressionAttributeValues?.[":by"], second?.Update?.Key, second?.Update?.ExpressionAttributeValues?.[":by"]], [{ PK: "USER#u", SK: "DEVICE#a" }, "b", { PK: "USER#u", SK: "DEVICE#c" }, "d"]);
+  assert.equal(account?.Update?.ConditionExpression, "attribute_exists(PK) AND #version = :version AND activeDevices >= :retired");
+  assert.deepEqual([account?.Update?.UpdateExpression, account?.Update?.ExpressionAttributeValues], ["SET activeDevices = activeDevices - :retired, #version = :next", { ":version": 5, ":retired": 2, ":next": 6 }]);
+});
+
 test("a conditional write that loses answers conflict; any other failure is thrown", async () => {
   const failing = (err: unknown) =>
     table(() => {
@@ -489,6 +521,10 @@ test("every write names in its expressions each name and value it is sent, as Dy
   await accounts.registerDevice("u", { version: 2, device: DEVICE, was: "REMOVED", maxDevices: 1 });
   for (const cognitoDeviceKey of ["us-east-1_a", null]) for (const status of ["PENDING", "ACTIVE"] as const) await accounts.rebindDevice("u", { installationId: DEVICE.installationId, from: { status, cognitoDeviceKey }, cognitoDeviceKey: "us-east-1_b", at: "t", details });
   await accounts.touchDevice("u", DEVICE.installationId, { cognitoDeviceKey: "us-east-1_b", at: "t", details });
+  await accounts.touchDevice("u", DEVICE.installationId, { cognitoDeviceKey: "us-east-1_b", at: "t", details, computer: "k" });
+  await accounts.rebindDevice("u", { installationId: DEVICE.installationId, from: { status: "ACTIVE", cognitoDeviceKey: "us-east-1_a" }, cognitoDeviceKey: "us-east-1_b", at: "t", details, computer: "k" });
+  for (const replacing of [["a"], ["a", "b"]]) await accounts.registerDevice("u", { version: 2, device: DEVICE, was: null, maxDevices: 1, replacing });
+  await accounts.retireDevices("u", { version: 0, devices: [{ installationId: "a", keptBy: "b" }], at: "t" });
   for (const from of ["PENDING", "ACTIVE"] as const) await accounts.removeDevice("u", { version: 0, installationId: DEVICE.installationId, from, at: "t", recentSwaps: [] });
   await accounts.claimProfile("u", { key: "k", claimedAt: "t", installationId: DEVICE.installationId, partial: true, parts: [], profile: "c", person: "h" }, 1);
   for (const from of [{ key: "p", partial: true as const, profile: "c" }, { key: "p", profile: "c" }, { key: "p" }]) {

@@ -76,6 +76,14 @@ export interface DeviceItem {
   removedAt?: string;
   /** The Cognito device (the access token's device_key) of the sign-in that last registered it: the only one that may use it. */
   cognitoDeviceKey?: string;
+  /**
+   * The TRIALCOMPUTER# key (computers.ts) of the computer it last registered from: the backend's
+   * HMAC of the app's machine key, never the machine's id. None on a device from before they were
+   * kept, until it registers again, and where the app sent no machine key.
+   */
+  computer?: string;
+  /** For one removed as another installation on the same computer registered (Registration's `replacing`, or a Retirement), that installation. */
+  replacedBy?: string;
 }
 
 /**
@@ -364,6 +372,13 @@ export interface Registration {
   was: null | "REMOVED";
   /** The plan's devices; null for no limit (the owner's). */
   maxDevices: number | null;
+  /**
+   * The account's ACTIVE devices on the same computer (DeviceItem.computer) that this one replaces:
+   * each REMOVED in the same transaction (at the device's `registeredAt`), if still ACTIVE, replaced by it. With any, the plan's
+   * devices taken stay as they were (fewer, for more than one): the computer was one of them
+   * already, so its limit isn't the condition, and none is one of the swaps.
+   */
+  replacing?: string[];
 }
 
 /**
@@ -377,6 +392,8 @@ export interface Rebinding {
   cognitoDeviceKey: string;
   at: string;
   details: DeviceDetails;
+  /** The computer it registers from (DeviceItem.computer), where the app sent its machine key. */
+  computer?: string;
 }
 
 /** What a device says of itself each time it registers. */
@@ -384,6 +401,17 @@ export interface DeviceDetails {
   platform: string;
   appVersion: string;
   label?: string;
+}
+
+/**
+ * Devices on the same computer as another the account keeps (devices.ts, duplicatesOf): each
+ * REMOVED, if still ACTIVE, replaced by its `keptBy`, and the account's devices taken lowered by as
+ * many, on condition that its `version` is still the one decided on. None is one of the swaps.
+ */
+export interface Retirement {
+  version: number;
+  devices: Array<{ installationId: string; keptBy: string }>;
+  at: string;
 }
 
 /**
@@ -526,10 +554,12 @@ export interface Accounts {
   registerDevice(userId: string, registration: Registration): Promise<Written>;
   /** Binds a device that holds one of the plan's to this sign-in (Rebinding). */
   rebindDevice(userId: string, rebinding: Rebinding): Promise<Written>;
-  /** An ACTIVE device's details and when it was last seen, while it is still bound to `cognitoDeviceKey`. */
-  touchDevice(userId: string, installationId: string, change: { cognitoDeviceKey: string; at: string; details: DeviceDetails }): Promise<Written>;
+  /** An ACTIVE device's details, its computer where known, and when it was last seen, while it is still bound to `cognitoDeviceKey`. */
+  touchDevice(userId: string, installationId: string, change: { cognitoDeviceKey: string; at: string; details: DeviceDetails; computer?: string }): Promise<Written>;
   /** Removes a device (Removal). */
   removeDevice(userId: string, removal: Removal): Promise<Written>;
+  /** Removes the devices that are on the same computer as another the account keeps (Retirement). */
+  retireDevices(userId: string, retirement: Retirement): Promise<Written>;
   /**
    * Claims a person (access pattern 9): the PROFILE#<key> item put, if there is none, and one more
    * of the plan's people taken, on condition that fewer than `maxProfiles` are; both or neither.
@@ -668,6 +698,18 @@ function setting(fields: Record<string, unknown>) {
     expression: names.map((name) => `#${name} = :${name}`).join(", "),
     names: Object.fromEntries(names.map((name) => [`#${name}`, name])),
     values: Object.fromEntries(names.map((name) => [`:${name}`, fields[name]])),
+  };
+}
+
+/** The update that removes the ACTIVE device `installationId`, replaced by the installation `by` on the same computer. */
+function retiring(tableName: string, userId: string, installationId: string, by: string, at: string) {
+  return {
+    TableName: tableName,
+    Key: deviceKey(userId, installationId),
+    UpdateExpression: "SET #status = :removed, removedAt = :at, replacedBy = :by",
+    ConditionExpression: "#status = :active",
+    ExpressionAttributeNames: { "#status": "status" },
+    ExpressionAttributeValues: { ":removed": "REMOVED", ":at": at, ":by": by, ":active": "ACTIVE" },
   };
 }
 
@@ -825,9 +867,26 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         return current.termsAcceptedAt;
       }
     },
-    async registerDevice(userId, { version, device, was, maxDevices }) {
+    async registerDevice(userId, { version, device, was, maxDevices, replacing = [] }) {
       const pinned = versionIs(version);
       const { installationId, ...attributes } = device;
+      // Replacing devices on its computer, it takes none more of the plan's: one fewer for each beyond the first.
+      const account =
+        replacing.length === 0
+          ? {
+              UpdateExpression: "SET activeDevices = if_not_exists(activeDevices, :zero) + :one, #version = :next",
+              // The plan's limit is the transaction's own condition: two installations registering at once can't both pass it.
+              // With none (the owner's), the devices are still counted, should the account have one later.
+              ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}${maxDevices === null ? "" : " AND (attribute_not_exists(activeDevices) OR activeDevices < :max)"}`,
+              ExpressionAttributeNames: pinned.names,
+              ExpressionAttributeValues: { ...pinned.values, ":zero": 0, ":one": 1, ":next": version + 1, ...(maxDevices === null ? {} : { ":max": maxDevices }) },
+            }
+          : {
+              UpdateExpression: `SET ${replacing.length > 1 ? "activeDevices = activeDevices - :fewer, " : ""}#version = :next`,
+              ConditionExpression: `attribute_exists(PK) AND ${pinned.condition} AND activeDevices >= :replaced`,
+              ExpressionAttributeNames: pinned.names,
+              ExpressionAttributeValues: { ...pinned.values, ":replaced": replacing.length, ":next": version + 1, ...(replacing.length > 1 ? { ":fewer": replacing.length - 1 } : {}) },
+            };
       return written(
         client.send(
           new TransactWriteCommand({
@@ -842,25 +901,15 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
                     : { ConditionExpression: "#status = :removed", ExpressionAttributeNames: { "#status": "status" }, ExpressionAttributeValues: { ":removed": "REMOVED" } }),
                 },
               },
-              {
-                Update: {
-                  TableName: tableName,
-                  Key: accountKey(userId),
-                  UpdateExpression: "SET activeDevices = if_not_exists(activeDevices, :zero) + :one, #version = :next",
-                  // The plan's limit is the transaction's own condition: two installations registering at once can't both pass it.
-                  // With none (the owner's), the devices are still counted, should the account have one later.
-                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition}${maxDevices === null ? "" : " AND (attribute_not_exists(activeDevices) OR activeDevices < :max)"}`,
-                  ExpressionAttributeNames: pinned.names,
-                  ExpressionAttributeValues: { ...pinned.values, ":zero": 0, ":one": 1, ":next": version + 1, ...(maxDevices === null ? {} : { ":max": maxDevices }) },
-                },
-              },
+              { Update: { TableName: tableName, Key: accountKey(userId), ...account } },
+              ...replacing.map((replaced) => ({ Update: retiring(tableName, userId, replaced, installationId, device.registeredAt ?? "") })),
             ],
           }),
         ),
       );
     },
-    async rebindDevice(userId, { installationId, from, cognitoDeviceKey, at, details }) {
-      const set = setting({ status: "ACTIVE", cognitoDeviceKey, verifiedAt: at, lastSeenAt: at, ...details });
+    async rebindDevice(userId, { installationId, from, cognitoDeviceKey, at, details, computer }) {
+      const set = setting({ status: "ACTIVE", cognitoDeviceKey, verifiedAt: at, lastSeenAt: at, ...details, computer });
       const condition =
         from.status === "PENDING" ? "#status = :pending" : from.cognitoDeviceKey === null ? "#status = :active AND attribute_not_exists(#cognitoDeviceKey)" : "#status = :active AND #cognitoDeviceKey = :previous";
       return written(
@@ -880,8 +929,8 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
         ),
       );
     },
-    async touchDevice(userId, installationId, { cognitoDeviceKey, at, details }) {
-      const set = setting({ lastSeenAt: at, ...details });
+    async touchDevice(userId, installationId, { cognitoDeviceKey, at, details, computer }) {
+      const set = setting({ lastSeenAt: at, ...details, computer });
       return written(
         client.send(
           new UpdateCommand({
@@ -920,6 +969,28 @@ export function tableAccounts(tableName: string, client: Sender = DynamoDBDocume
                   ConditionExpression: `attribute_exists(PK) AND ${pinned.condition} AND activeDevices >= :one`,
                   ExpressionAttributeNames: pinned.names,
                   ExpressionAttributeValues: { ...pinned.values, ":one": 1, ":swaps": recentSwaps, ":next": version + 1 },
+                },
+              },
+            ],
+          }),
+        ),
+      );
+    },
+    async retireDevices(userId, { version, devices, at }) {
+      const pinned = versionIs(version);
+      return written(
+        client.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              ...devices.map(({ installationId, keptBy }) => ({ Update: retiring(tableName, userId, installationId, keptBy, at) })),
+              {
+                Update: {
+                  TableName: tableName,
+                  Key: accountKey(userId),
+                  UpdateExpression: "SET activeDevices = activeDevices - :retired, #version = :next",
+                  ConditionExpression: `attribute_exists(PK) AND ${pinned.condition} AND activeDevices >= :retired`,
+                  ExpressionAttributeNames: pinned.names,
+                  ExpressionAttributeValues: { ...pinned.values, ":retired": devices.length, ":next": version + 1 },
                 },
               },
             ],
