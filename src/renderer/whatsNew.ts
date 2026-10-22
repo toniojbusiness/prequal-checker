@@ -60,8 +60,11 @@ export function initWhatsNew(api: Api, h: H, screen: HTMLDialogElement, footer: 
         : shown.map((notes) => h("section", { className: "whats-new-version" }, h("h3", { textContent: notes.version }), list(notes.notes)))),
     );
     if (!screen.open) screen.showModal();
+    // The dialog scrolls when it is taller than the window: open at its top, title in view, the
+    // keyboard on its button without scrolling down to it.
+    done.focus({ preventScroll: true });
+    screen.scrollTop = 0;
     body.scrollTop = 0;
-    done.focus();
     api.coverWhatsNew(true);
   }
 
