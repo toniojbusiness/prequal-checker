@@ -109,6 +109,37 @@ void app.whenReady().then(async () => {
       await click(page, "Got it");
       await notShown(await launch().then((a) => a.page), "the next start");
     });
+
+    await check("in a window shorter than Version history, it opens at its top, its title in view", async () => {
+      const { page } = await launch();
+      await page.until(SIGNED_IN, "the signed-in app");
+      await page.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 560, deviceScaleFactor: 0, mobile: false });
+      const top = async (where: string) => {
+        const seen = await page.js<{ scrolled: number; title: number; taller: boolean; focused: string }>(`(() => {
+          const screen = document.getElementById("whats-new");
+          return { scrolled: screen.scrollTop, title: screen.querySelector("h2").getBoundingClientRect().top, taller: screen.scrollHeight > screen.clientHeight, focused: document.activeElement.textContent };
+        })()`);
+        assert.ok(seen.taller, `${where}: taller than the window, as the check needs`);
+        assert.equal(seen.scrolled, 0, `${where}: opened scrolled down`);
+        assert.ok(seen.title >= 0, `${where}: its title is above the window (${seen.title}px)`);
+        return seen.focused;
+      };
+      await page.js(`document.querySelector(".sidebar").scrollTop = 1e6`);
+      await click(page, "Version history");
+      await page.until(OPEN, "Version history from the footer");
+      assert.equal(await top("from the footer"), "Close", "Close has the keyboard");
+      await page.shot("version-history-short");
+      await click(page, "Close");
+      await page.until(`!(${OPEN})`, "Version history closed");
+      await click(page, "What's new");
+      await page.until(OPEN, "What's new from the footer");
+      await page.js(`document.getElementById("whats-new").scrollTop = 1e6`);
+      await click(page, "See all updates");
+      await page.until(`document.getElementById("whats-new").innerText.includes("Version history")`, "Version history from See all updates");
+      await top("from See all updates");
+      await click(page, "Close");
+      await page.send("Emulation.clearDeviceMetricsOverride");
+    });
   } finally {
     await quit().catch(() => undefined);
     await fake.stop();
