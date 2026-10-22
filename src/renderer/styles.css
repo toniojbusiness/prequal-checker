@@ -1892,7 +1892,71 @@ fieldset.field legend {
   flex: 1;
 }
 
-/* The sidebar's last line: this version, and What's new. */
+/* Version history: a version a line, its number and date, unfolded to its notes. */
+.whats-new-body.version-history {
+  gap: 0;
+}
+
+.version-history-entry {
+  border-top: 1px solid var(--border);
+}
+
+.version-history-entry:first-child {
+  border-top: 0;
+}
+
+.version-history-entry summary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  list-style: none;
+  cursor: pointer;
+}
+
+.version-history-entry summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A chevron, pointing down once unfolded. */
+.version-history-entry summary::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: var(--space-1);
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: translateY(-2px) rotate(-45deg);
+  transition: transform 120ms ease;
+}
+
+.version-history-entry[open] summary::before {
+  transform: translateY(-3px) rotate(45deg);
+}
+
+.version-history-entry summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
+}
+
+.version-history-version {
+  font-weight: 600;
+}
+
+.version-history-date {
+  margin-left: auto;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.version-history-entry .whats-new-list {
+  padding-bottom: var(--space-3);
+  padding-left: calc(1.2em + 6px + var(--space-1) + var(--space-2));
+}
+
+/* The sidebar's last line: this version, What's new and Version history. */
 .about {
   display: flex;
   justify-content: space-between;
@@ -1901,6 +1965,11 @@ fieldset.field legend {
   padding: 0 var(--space-1);
   font-size: var(--text-sm);
   color: var(--muted);
+}
+
+.about-links {
+  display: flex;
+  gap: var(--space-3);
 }
 
 /*

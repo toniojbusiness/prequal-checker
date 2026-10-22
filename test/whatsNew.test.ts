@@ -1,19 +1,29 @@
 // What's new (src/main/whatsNew.ts): which versions' notes show as a version starts, what is kept
-// of them in userData, and that the version packaged has its notes.
+// of them in userData, and that the version packaged has its notes, as has every version before it
+// in Version history.
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { RELEASE_NOTES } from "../src/main/releaseNotes";
-import { notesFor, readSeen, recentNotes, SEEN_FILE, unseenNotes, usedBefore, WhatsNew } from "../src/main/whatsNew";
+import { historyNotes, notesFor, readSeen, recentNotes, SEEN_FILE, unseenNotes, usedBefore, WhatsNew } from "../src/main/whatsNew";
 import { olderThan } from "../src/main/api/updateGate";
+import { dateOf } from "../src/renderer/whatsNew";
 
-const NOTES = [
-  { version: "1.3.0", notes: ["Three"] },
-  { version: "1.2.11", notes: ["Two"] },
-  { version: "1.2.10", notes: ["One"] },
-];
+/** `version`'s notes, `note` alone. */
+const n = (version: string, note: string) => ({ version, date: "2026-10-15", notes: [note] });
+
+const NOTES = [n("1.3.0", "Three"), n("1.2.11", "Two"), n("1.2.10", "One")];
+
+/** The first version released to customers, where Version history begins. */
+const FIRST = "1.2.4";
+
+/** The version made after `version`: its next patch, minor or major, as `next` is. */
+function follows(next: string, version: string): boolean {
+  const [major, minor, patch] = version.split(".").map(Number) as [number, number, number];
+  return [`${major}.${minor}.${patch + 1}`, `${major}.${minor + 1}.0`, `${major + 1}.0.0`].includes(next);
+}
 
 const versions = (notes: { version: string }[]) => notes.map((n) => n.version);
 
@@ -22,6 +32,21 @@ test("the version packaged has its notes, which the release script also checks",
   const notes = notesFor(version);
   assert.ok(notes, `package.json's ${version} has no notes in src/main/releaseNotes.ts`);
   assert.ok(notes.notes.length > 0, `${version}'s notes are empty`);
+});
+
+test("every version released to customers, from the first to the one packaged, has its notes and date", () => {
+  const { version } = JSON.parse(readFileSync("package.json", "utf8")) as { version: string };
+  assert.equal(RELEASE_NOTES[0]!.version, version.replace(/-.*$/, ""), "the newest notes are the version packaged's");
+  assert.equal(RELEASE_NOTES.at(-1)!.version, FIRST, `Version history begins at ${FIRST}, the first version released`);
+  for (const [i, entry] of RELEASE_NOTES.entries()) {
+    assert.match(entry.date, /^\d{4}-\d{2}-\d{2}$/, `${entry.version}'s date is YYYY-MM-DD`);
+    assert.equal(new Date(`${entry.date}T00:00:00Z`).toISOString().slice(0, 10), entry.date, `${entry.version}'s date ${entry.date} is a day`);
+    const newer = RELEASE_NOTES[i - 1];
+    if (!newer) continue;
+    assert.ok(follows(newer.version, entry.version), `a version between ${entry.version} and ${newer.version} has no notes`);
+    assert.ok(entry.date <= newer.date, `${entry.version} (${entry.date}) is dated after ${newer.version} (${newer.date})`);
+  }
+  assert.deepEqual(historyNotes(version), RELEASE_NOTES, "Version history shows them all");
 });
 
 test("the notes are newest first, a version each, in a few plain lines for customers", () => {
@@ -43,13 +68,22 @@ test("a pre-release shows its version's notes; a version without any has none", 
 });
 
 test("What's new shows the newest three versions' notes up to this one, newest first", () => {
-  const all = [{ version: "1.4.0", notes: ["Four"] }, ...NOTES, { version: "1.2.9", notes: ["Zero"] }];
+  const all = [n("1.4.0", "Four"), ...NOTES, n("1.2.9", "Zero")];
   assert.deepEqual(versions(recentNotes("1.4.0", all)), ["1.4.0", "1.3.0", "1.2.11"]);
   assert.deepEqual(versions(recentNotes("1.3.0", all)), ["1.3.0", "1.2.11", "1.2.10"], "none newer than this version");
   assert.deepEqual(versions(recentNotes("1.3.1", all)), ["1.3.0", "1.2.11", "1.2.10"], "a version without notes skipped");
   assert.deepEqual(versions(recentNotes("1.4.0-test.1", all)), ["1.4.0", "1.3.0", "1.2.11"], "a pre-release as its version");
   assert.deepEqual(versions(recentNotes("1.2.10", all)), ["1.2.10", "1.2.9"], "fewer where there are fewer");
   assert.deepEqual(recentNotes("1.2.8", all), []);
+});
+
+test("Version history shows every version's notes up to this one, newest first, each dated", () => {
+  const all = [n("1.4.0", "Four"), ...NOTES];
+  assert.deepEqual(versions(historyNotes("1.4.0", all)), ["1.4.0", "1.3.0", "1.2.11", "1.2.10"]);
+  assert.deepEqual(versions(historyNotes("1.3.1-test.1", all)), ["1.3.0", "1.2.11", "1.2.10"], "none newer than this version");
+  assert.deepEqual(historyNotes("1.2.9", all), []);
+  assert.equal(dateOf("2026-10-21"), "October 21, 2026");
+  assert.equal(dateOf("2026-01-01"), "January 1, 2026", "the day itself, whatever the time zone");
 });
 
 test("a fresh install shows nothing; an update from a version before What's new shows this version's notes", () => {
