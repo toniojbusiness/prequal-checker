@@ -292,6 +292,24 @@ const adVideo = (() => {
   if (!adShots) throw new Error("--video is for --snapshot --ad-shots");
   return true;
 })();
+/** `--fps <n>` (30 by default, with --video only): the ad video's frames a second. */
+const videoFps = (() => {
+  const value = option("--fps");
+  if (value === undefined) return 30;
+  if (!adVideo) throw new Error("--fps is for --snapshot --ad-shots --video");
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > 60) throw new Error(`--fps takes a whole number from 1 to 60, not "${value}"`);
+  return n;
+})();
+/** `--scale <x>` (1.2 by default, with --video only): how many of the video's pixels each of its 1600 x 900 window's takes, 1.6 for 2560 x 1440. */
+const videoScale = (() => {
+  const value = option("--scale");
+  if (value === undefined) return 1.2;
+  if (!adVideo) throw new Error("--scale is for --snapshot --ad-shots --video");
+  const x = Number(value);
+  if (!(x >= 1 && x <= 3)) throw new Error(`--scale takes a number from 1 to 3, not "${value}"`);
+  return x;
+})();
 let fixtureMade: SiteFixture | null | undefined;
 /** The snapshot's made-up sites and outcomes, made once asked for (the app's sites are loaded by then), or null outside one. */
 function fixture(): SiteFixture | null {
@@ -5209,9 +5227,10 @@ async function snapshotSession(both: (name: string) => Promise<void>): Promise<v
  * `names[1]`, over the app's own sites with made-up outcomes (overviewFixture), signed in to a
  * made-up Pro account, each section's YOLO run finished, a health check passed this morning, Gmail
  * connected and a nightly schedule, pushed as the main process would; nothing runs. The window's
- * content is `size`, the first-run guide put away, the done sites listed.
+ * content is `size`, the first-run guide put away, the done sites listed. With `second`, the second
+ * profile has its values saved too, so a YOLO run's Profiles can pick it.
  */
-async function fillOverview(person: ProfileInput, names: [string, string], size: [number, number]): Promise<void> {
+async function fillOverview(person: ProfileInput, names: [string, string], size: [number, number], second?: ProfileInput): Promise<void> {
   const ui = sidebar.webContents;
   const js = <T = unknown>(code: string) => inSnapshotPage<T>(code);
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -5222,6 +5241,7 @@ async function fillOverview(person: ProfileInput, names: [string, string], size:
   const first = profileId();
   renameProfile(first, names[0]);
   addProfile(names[1], false);
+  if (second) await saveProfile(second);
   switchProfile(first);
   sidebar.setContentSize(...size);
   ui.reload();
@@ -5348,6 +5368,9 @@ const JOHN_DOE = {
   addressLine1: "123 Main Street", city: "Springfield", state: "IL", zip: "62701", occupation: "Project manager", annualIncome: 72000, netAnnualIncome: 54000,
   accountPassword: "Maple-Harbor-2026",
 } as ProfileInput;
+
+/** The ad video's second made-up person, beside John: SSN 987-65-4321, of the same advertising numbers, and never shown. */
+const JANE_DOE = { ...JOHN_DOE, firstName: "Jane", dateOfBirth: "1987-03-22", ssn: "987654321", email: "jane.doe@example.com" } as ProfileInput;
 
 /** Puts the SSN out of the ad pictures and video: the profile card's line names the city alone, and the editor's SSN box says Saved. */
 const HIDE_SSN = `(() => {
@@ -5560,8 +5583,8 @@ async function snapshotAds(dir: string): Promise<void> {
   console.log(`SNAPSHOTS ${dir}`);
 }
 
-/** The frames a second of the ad video (snapshotVideo). */
-const VIDEO_FPS = 30;
+/** The frames a second of the ad video (snapshotVideo), as `--fps` says. */
+const VIDEO_FPS = videoFps;
 
 /**
  * The page's text that is on screen: each text node with any of it inside the window and inside
@@ -5598,17 +5621,19 @@ const ON_SCREEN_TEXT = `(() => {
 })()`;
 
 /**
- * `--snapshot <dir> --ad-shots --video`: the frames of a short ad video, `frames/00000.jpg` on,
- * at VIDEO_FPS a second and 1920 x 1080 (a 1600 x 900 window at 1.2 times). John Doe's YOLO
- * Everything run goes on, 4 sites at once, its progress moving, then finishes out of view as the
- * window scrolls through the features: the sites, scheduled runs, profiles, backup and sync, inbox
- * cleanup, the phone, the plans and What's new. The same made-up data as the ad pictures
- * (fillOverview), the full site list, each state pushed as the main process would; nothing runs
- * and no backend is asked. `thumbnail.png` is the run going on. No bot check is shown: the sites
- * needing John need an emailed code, and the schedule form's note names a site that needs you
- * alone. The text on screen is checked every few frames, and kept as `text.txt`: the video fails
- * if it shows the SSN, a bank's or card issuer's name (a prequalification's site), or a bot
- * check. Made into the video with
+ * `--snapshot <dir> --ad-shots --video [--fps <n>] [--scale <x>]`: the frames of a short ad video,
+ * `frames/00000.jpg` on, at `--fps` a second (30 by default) and a 1600 x 900 window at `--scale`
+ * times (1.2 by default, 1920 x 1080). John Doe's YOLO Everything run is set up with Jane's profile
+ * beside his, 4 sites at once each, then goes on, its progress moving, and finishes out of view as
+ * the window scrolls through the features: the sites, scheduled runs, profiles, Gmail codes, backup
+ * and sync, inbox cleanup, the phone, the plans and Version history. The same made-up data as the
+ * ad pictures (fillOverview), the full site list, each state pushed as the main process would;
+ * nothing runs and no backend is asked. `thumbnail.png` is the run going on, and `chapters.json`
+ * names each feature from the frame it starts on, for the video's captions. No bot check is shown:
+ * the sites needing John need an emailed code, and the schedule form's note names a site that
+ * needs you alone. The text on screen is checked every few frames, and kept as `text.txt`: the
+ * video fails if it shows the SSN, a bank's or card issuer's name (a prequalification's site), or a
+ * bot check. Made into the video with
  * `ffmpeg -framerate 30 -i frames/%05d.jpg -c:v libx264 -pix_fmt yuv420p -crf 18 video.mp4`.
  */
 async function snapshotVideo(dir: string): Promise<void> {
@@ -5617,8 +5642,9 @@ async function snapshotVideo(dir: string): Promise<void> {
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   if (ui.isLoading()) await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
   await mkdir(path.join(dir, "frames"), { recursive: true });
-  await fillOverview(JOHN_DOE, ["John", "Jane"], [1600, 900]);
+  await fillOverview(JOHN_DOE, ["John", "Jane"], [1600, 900], JANE_DOE);
   const { sites, records } = fixture()!;
+  const [john, jane] = profilesView().profiles;
   const now = Date.now();
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
   const words = (list: string[]) => list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
@@ -5634,6 +5660,9 @@ async function snapshotVideo(dir: string): Promise<void> {
   const send = (method: string, params?: object) => ui.debugger.sendCommand(method, params);
   let frames = 0;
   let last = Date.now();
+  /** Each feature the video shows, from the frame it starts on. */
+  const chapters: Array<{ frame: number; title: string }> = [];
+  const chapter = (title: string) => chapters.push({ frame: frames, title });
   const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
   /** The boxes scrolling smoothly, a step each frame, from the frame `start` for `count` frames. */
   const glides: Array<{ box: string; from: number; to: number; start: number; count: number }> = [];
@@ -5653,7 +5682,7 @@ async function snapshotVideo(dir: string): Promise<void> {
       const { data: png } = (await send("Page.captureScreenshot", { format: "png" })) as { data: string };
       await writeFile(path.join(dir, `${still}.png`), Buffer.from(png, "base64"));
     }
-    if (frames % 5 === 0) {
+    if (frames % Math.max(1, Math.round(VIDEO_FPS / 6)) === 0) {
       const text = await js<string>(ON_SCREEN_TEXT);
       shown.push(`# frame ${frames}\n${text}`);
       const hit = banned.exec(text);
@@ -5697,26 +5726,40 @@ async function snapshotVideo(dir: string): Promise<void> {
   plan({});
   ui.debugger.attach("1.3");
   try {
-    await send("Emulation.setDeviceMetricsOverride", { width: 1600, height: 900, deviceScaleFactor: 1.2, mobile: false });
+    await send("Emulation.setDeviceMetricsOverride", { width: 1600, height: 900, deviceScaleFactor: videoScale, mobile: false });
     await send("Animation.enable");
     // In Light, the sign-ups listed, not the prequalifications: their sites are banks and card issuers.
     await js(`(() => { const t = document.getElementById("theme"); t.value = "light"; t.dispatchEvent(new Event("change")); })()`);
     await js(`document.getElementById("tab-signup").click()`);
     await sleep(500);
+    chapter("Overview: every site and how it went");
     await play(1.5);
 
-    // YOLO Everything set up: every section in one run, done sites taken again, 4 sites at once.
+    // YOLO Everything set up: every section in one run, done sites taken again, John's and Jane's
+    // profiles at the same time, 4 sites at once each.
     await js(`document.getElementById("yolo").click()`);
     while (!(await js<boolean>(`!document.getElementById("yolo-confirm").hidden`))) await sleep(100);
     await js(`(() => { const pick = document.getElementById("yolo-scope-everything"); pick.checked = true; pick.dispatchEvent(new Event("change")); })()`);
     await js(`(() => { const box = document.getElementById("yolo-include-done"); if (!box.closest("[hidden]") && !box.checked) box.click(); const p = document.getElementById("yolo-parallel"); p.value = String(Math.min(4, p.options.length)); p.dispatchEvent(new Event("change")); })()`);
     await sleep(300);
+    chapter("YOLO Everything: every section in one run");
     await sidebarTo("yolo-confirm");
-    await play(2);
+    await play(1.4);
+    // Jane ticked too, then each profile's share of Sites at once set to 4, as its choices re-render.
+    chapter("Several profiles at once, sharing Sites at once");
+    await js(`[...document.querySelectorAll("#yolo-profile-list input[type=checkbox]")].find((b) => !b.checked && !b.disabled)?.click()`);
+    await play(0.8);
+    for (let i = 0; i < 2; i++) {
+      await js(`(() => { const s = document.querySelectorAll("#yolo-profile-list select")[${i}]; if (s && [...s.options].some((o) => o.value === "4")) { s.value = "4"; s.dispatchEvent(new Event("change")); } })()`);
+      await play(0.5);
+    }
+    await sidebarTo("yolo-confirm", 0.4);
+    await play(1.2);
     await js(`document.getElementById("yolo-cancel").click()`);
 
-    // The run going on: its simple sign-ups through, the other sign-ups under way, 4 at once, a site
-    // ended about every third of a second (sped up), each running one through its steps.
+    // The run going on, John's and Jane's parts together: his simple sign-ups through, the other
+    // sign-ups under way, 4 at once each, a site ended about every third of a second (sped up),
+    // each running one of his through its steps.
     const signups = sites.filter((s) => inSection(s, "signup"));
     const simple = sites.filter((s) => inSection(s, "simple"));
     const list = [
@@ -5729,11 +5772,18 @@ async function snapshotVideo(dir: string): Promise<void> {
     const steps = ["Opening the sign-up page", "Page 1: 5 fields filled", "Page 2: 7 fields filled", "Checking the account was created"];
     const said = new Map<string, string>();
     const first = simple.length + 96;
+    // Jane's part is behind John's, so never on the same site at once.
+    const behind = 140;
+    const group = at(first / 6.2);
     let through = first;
+    const parts = (johnRun: YoloRun, janeRun: YoloRun) => ui.send("yolo:group", { parts: [{ profile: john!.id, name: john!.name, run: johnRun }, { profile: jane!.id, name: jane!.name, run: janeRun }] } satisfies YoloGroupView);
     const progress = (advance: number) => {
       through += advance;
       const run = yoloGoingOn(list, through, Date.now(), needing);
-      ui.send("yolo:status", { kind: EVERYTHING, test: false, startedAt: run.startedAt, stopping: false, parallel: 4, sites: run.sites } satisfies YoloRun);
+      const theirs = yoloGoingOn(list, through - behind, Date.now(), needing);
+      const mine: YoloRun = { kind: EVERYTHING, test: false, startedAt: run.startedAt, stopping: false, parallel: 4, group, sites: run.sites };
+      ui.send("yolo:status", mine);
+      parts(mine, { kind: EVERYTHING, test: false, startedAt: run.startedAt, stopping: false, parallel: 4, group, sites: theirs.sites });
       run.sites.forEach((s, i) => {
         // A running site's step by how far along it is; an ended one says how it went, once.
         const message = s.state === "running" ? steps[Math.min(3, Math.floor((1 - (i - through) / 4) * 4))]! : s.state === "queued" || i < first ? null : s.reason;
@@ -5753,10 +5803,11 @@ async function snapshotVideo(dir: string): Promise<void> {
     // The sites it ended needing John or failed so; those it takes again stay done until it does.
     ledgerAsRun(yoloGoingOn(list, through, now, needing).sites.filter((s) => s.state === "needs-user" || s.state === "failed"), now);
     progress(0);
+    chapter("Live progress: time left, sites a minute");
     await sidebarTo("yolo-card", 0.8, () => progress(0.1));
-    for (let i = 0; i < 9 * VIDEO_FPS; i++) {
-      progress(0.1);
-      await frame(i === 4 * VIDEO_FPS ? "thumbnail" : undefined);
+    for (let i = 0; i < 7 * VIDEO_FPS; i++) {
+      progress(3 / VIDEO_FPS);
+      await frame(i === 3 * VIDEO_FPS ? "thumbnail" : undefined);
     }
     // The run then finished, out of view, so the profile menu is John's to use again: its sign-ups
     // ended as the ones before them (the prequalifications and quotes all done), each running site's too.
@@ -5767,10 +5818,13 @@ async function snapshotVideo(dir: string): Promise<void> {
       if (s.state !== "done") ledgerAsRun([s], Date.now());
     }
     const finished = ended.sites.map((s): YoloSite => (s.section === "prequal" || s.section === "quote" ? { ...s, state: "done", reason: "Submitted." } : s));
-    ui.send("yolo:status", { kind: EVERYTHING, test: false, startedAt: ended.startedAt, endedAt: new Date().toISOString(), stopping: false, parallel: 4, sites: finished } satisfies YoloRun);
+    const done: YoloRun = { kind: EVERYTHING, test: false, startedAt: ended.startedAt, endedAt: new Date().toISOString(), stopping: false, parallel: 4, group, sites: finished };
+    ui.send("yolo:status", done);
+    parts(done, { ...done, sites: finished.map((s) => ({ ...s })) });
 
     // The site list: sign-ups and simple sign-ups, each done for John, with its category chips; the
     // Overview's sections by category beside them.
+    chapter("Thousands of sign-ups, by category");
     await glide(".overview", "bottom", 5);
     await sidebarTo("sites-card");
     await play(1.2);
@@ -5778,6 +5832,7 @@ async function snapshotVideo(dir: string): Promise<void> {
     await play(1.4);
 
     // Scheduled runs, and setting one up.
+    chapter("Scheduled runs, every night");
     await sidebarTo("schedule-card");
     await play(1);
     await js(`document.getElementById("schedule-edit").click()`);
@@ -5785,7 +5840,13 @@ async function snapshotVideo(dir: string): Promise<void> {
     await play(1.6);
     await js(`document.querySelector("#schedule-form .secondary").click()`);
 
+    // Gmail codes: John's Gmail connected, read for the codes and links sites email.
+    chapter("Gmail codes, typed in for you");
+    await sidebarTo("gmail-card");
+    await play(1.8);
+
     // Profiles: the menu switching between John and Jane, copying one, exporting and importing.
+    chapter("Profiles for everyone in your home");
     await glide(".overview", "top", 0.8);
     await sidebarTo("top");
     await js(`document.getElementById("profile-switch").click()`);
@@ -5793,6 +5854,7 @@ async function snapshotVideo(dir: string): Promise<void> {
     await js(`document.getElementById("profile-switch").click()`);
 
     // Encrypted cloud backup and sync.
+    chapter("Encrypted backup and sync");
     ui.send("backup:status", { state: "on", syncedAt: at(2), syncing: false, problem: null, conflicts: [] } satisfies BackupView);
     await play(0.6);
     await js(`document.querySelector("#profile-backup button").click()`);
@@ -5807,6 +5869,7 @@ async function snapshotVideo(dir: string): Promise<void> {
     ui.send("inbox:status", { on: true, withSchedule: true, connected: true, going: null, last: { by: "schedule", startedAt: at(40), endedAt: at(31), checked: 212, sites: 212, unsubscribed: 6, needsYou: 1, failed: 0 }, sites: cleaned } satisfies InboxCleanupView);
     await sleep(300);
     await js(`document.querySelector("#inbox-card .inbox-sites").open = true`);
+    chapter("Inbox cleanup: unsubscribes you afterwards");
     await sidebarTo("inbox-card");
     await play(1.8);
 
@@ -5815,12 +5878,14 @@ async function snapshotVideo(dir: string): Promise<void> {
     const phone = (view: Partial<PhoneView>) => ui.send("phone:status", { state: "ready", remote: true, pairs: [], max: 5, pairing: null, connected: true, problem: null, ...view } satisfies PhoneView);
     phone({ pairing: { code: "K7QM-3XRD", url, qr: qrPath(qrCode(url)), expiresAt: new Date(now + 9 * 60_000).toISOString(), phase: "waiting" } });
     await sleep(300);
+    chapter("The phone app: watch and start runs");
     await sidebarTo("phone-card");
     await play(1.5);
     phone({ pairs: [{ pairId: "Jd8x2Qm4Vt7Rk1Np5Ls9Wa", label: "iPhone", platform: "ios", pairedAt: at(0.2), online: true, notifications: true }] });
     await play(1.3);
 
     // The plans: OneProfile Pro, monthly or yearly, and Run.
+    chapter("Plans: Pro, yearly, or pay per run");
     ui.send("gate:status", { state: "plan", offline: false, problem: null } satisfies GateView);
     plan({ state: "EXPIRED", allowed: false, reason: "trial_ended", trialSignupsLeft: 0, trialSignups: 30, periodEnd: null, interval: null });
     await sleep(300);
@@ -5829,10 +5894,10 @@ async function snapshotVideo(dir: string): Promise<void> {
     plan({});
     await sleep(300);
 
-    // What's new: the last three versions' notes, scrolled through.
-    ui.send("whats-new:show");
+    // Version history: every version's notes, newest first, scrolled through.
+    ui.send("whats-new:show", true);
     await sleep(600);
-    // Taller than the window: shown from its top, as its Got it button's focus scrolls it to the bottom.
+    chapter("Version history: always improving");
     await js(`document.getElementById("whats-new").scrollTop = 0`);
     await play(1);
     await scroll("#whats-new", "bottom", 2.4);
@@ -5840,6 +5905,7 @@ async function snapshotVideo(dir: string): Promise<void> {
     await js(`document.getElementById("whats-new").close()`);
 
     // Back to the top, the run finished, in Dark.
+    chapter("");
     await sidebarTo("top", 0.6);
     await js(`(() => { const t = document.getElementById("theme"); t.value = "dark"; t.dispatchEvent(new Event("change")); })()`);
     await play(2.4);
@@ -5847,6 +5913,7 @@ async function snapshotVideo(dir: string): Promise<void> {
     ui.debugger.detach();
   }
   await writeFile(path.join(dir, "text.txt"), shown.join("\n\n"));
+  await writeFile(path.join(dir, "chapters.json"), JSON.stringify({ fps: VIDEO_FPS, frames, chapters }, null, 2));
   if (problems.length) throw new Error(`The video shows what it must not: ${problems.slice(0, 10).join("; ")}`);
   console.log(`SNAPSHOTS ${dir} (${frames} frames)`);
 }
