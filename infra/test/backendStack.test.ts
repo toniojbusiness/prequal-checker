@@ -593,12 +593,14 @@ for (const name of ENVIRONMENTS) {
   test(`${name}: CloudFront serves them over HTTPS alone, at its own domain, caching what each release changes a minute`, () => {
     const config = only(template, "AWS::CloudFront::Distribution").Properties.DistributionConfig as {
       Aliases?: unknown;
+      DefaultRootObject?: string;
       PriceClass: string;
       DefaultCacheBehavior: Record<string, unknown>;
       CacheBehaviors: Record<string, unknown>[];
       Origins: { S3OriginConfig?: { OriginAccessIdentity: string }; OriginAccessControlId?: unknown }[];
     };
     assert.equal(config.Aliases, undefined, "no custom domain");
+    assert.equal(config.DefaultRootObject, "index.html", "the download page at its root");
     assert.equal(config.PriceClass, "PriceClass_100");
     assert.equal(config.Origins.length, 1);
     assert.ok(config.Origins[0]?.OriginAccessControlId, "origin access control");
@@ -773,8 +775,8 @@ for (const name of ENVIRONMENTS) {
     const downloadsAccess = downloads.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource }));
     const objects = (prefix: string) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${prefix}/*`]] });
     assert.deepEqual(downloadsAccess, [
-      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing"), objects("phone")] },
-    ], "the terms, the billing pages and the phone app: nothing else of the bucket (the releases are the releaser's), and no delete");
+      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing"), { "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, "/index.html"]] }, objects("phone")] },
+    ], "the terms, the billing pages, the download page and the phone app: nothing else of the bucket (the releases are the releaser's), and no delete");
     // Nothing of the account's but the stack's own and what the CDK's bootstrap made.
     for (const statement of statements) {
       const resource = JSON.stringify(statement.Resource);

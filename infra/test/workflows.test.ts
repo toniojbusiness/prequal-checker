@@ -57,7 +57,7 @@ test("a pushed site publishes the catalog alone, from master, to dev, then stagi
 
 test("a deploy reads its change set, refusing one that replaces the environment's data, before it runs it", () => {
   const steps = workflow("deploy.yml");
-  const order = ["--no-execute --change-set-name", "changeSet.ts check", "changeSet.ts execute", "appConfig.ts", "npm run legal", "npm run billing-pages", "npm run phone-app", "npm run catalog"].map((step) => steps.indexOf(step));
+  const order = ["--no-execute --change-set-name", "changeSet.ts check", "changeSet.ts execute", "appConfig.ts", "npm run legal", "npm run billing-pages", "npm run download-page", "npm run phone-app", "npm run catalog"].map((step) => steps.indexOf(step));
   assert.ok(order.every((at) => at > 0), "every step is there");
   assert.deepEqual([...order].sort((a, b) => a - b), order, "in this order");
   assert.ok(steps.indexOf("npm --prefix infra test") < order[0]!, "the tests first");

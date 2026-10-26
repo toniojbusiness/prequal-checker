@@ -14,6 +14,7 @@ import type { FeatureProps } from "./feature.ts";
  *   releases/OneProfile-<version>-...             each release's installers, never overwritten
  *   releases/OneProfile-latest-...                the newest installer under a name that stays, to link to
  *   legal/<name>.html, legal/<version>/<name>.html the terms and privacy pages (scripts/legal.mjs), cached as they say (5 minutes)
+ *   index.html                                    the download page (scripts/download-page.mjs), served at the distribution's root
  *
  * What changes from release to release (every name with "latest" in it) is cached a minute; the
  * rest a day by default, and as long as its Cache-Control says (a year, for an installer).
@@ -60,6 +61,8 @@ export class Distribution extends Construct {
     this.distribution = new CloudFrontDistribution(this, "Cdn", {
       comment: `${prefix}: installers and updates`,
       defaultBehavior: behavior(CachePolicy.CACHING_OPTIMIZED),
+      // The download page, at the distribution's root (its address, with no file name in it).
+      defaultRootObject: "index.html",
       additionalBehaviors: { "*latest*": behavior(changing) },
       // North America and Europe's edges: the cheapest class, and where the customers are.
       priceClass: PriceClass.PRICE_CLASS_100,

@@ -1,6 +1,6 @@
 # Deploys one environment (docs/deployment.md, section 15), called by deploy-dev.yml on each push to
 # master, and by deploy-staging.yml and deploy-prod.yml when run by hand: the backend's tests, then
-# the stack, its entry in config/backend.json checked, the terms and billing pages, the phone app,
+# the stack, its entry in config/backend.json checked, the terms, billing and download pages, the phone app,
 # and the site catalog.
 #
 # No AWS key is stored here: GitHub's OpenID Connect token is traded for the environment's roles,
@@ -99,6 +99,8 @@ jobs:
         run: npm run legal
       - name: Publish the billing pages
         run: npm run billing-pages
+      - name: Publish the download page
+        run: npm run download-page
       - name: Publish the phone app
         run: npm run phone-app
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0

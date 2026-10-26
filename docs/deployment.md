@@ -1,7 +1,7 @@
 # Deploying the backend
 
 How to set up a computer to deploy the backend, deploy each environment, check it, roll it back,
-publish a release of the app (section 12), the terms of service and privacy policy and the notice (section 13),
+publish a release of the app (section 12), the terms of service and privacy policy, the notice and the download page (section 13),
 administer accounts (section 14), deploy from GitHub Actions (section 15), publish the site
 catalog (section 16), and release staging and prod (section 17, the launch checklist). What is
 deployed, and why, is in [aws-architecture.md](aws-architecture.md).
@@ -231,6 +231,7 @@ anew.
 | root | `npm run catalog` | Builds the site catalog, signs it with `PQ_ENV`'s key and publishes it, unless it is the one published (section 16) |
 | root | `npm run legal` | Renders the terms of service and privacy policy and publishes them for `PQ_ENV` (section 13) |
 | root | `npm run billing-pages` | Renders the pages Stripe's Checkout and portal come back to and publishes them for `PQ_ENV` (section 9) |
+| root | `npm run download-page` | Renders the download page and publishes it for `PQ_ENV` at its downloads URL's root (section 13) |
 | root | `npm run phone-app` | Builds the phone app for `PQ_ENV` from its stack's outputs and publishes it to the downloads distribution's `/phone/` (`-- --dry-run` builds it into `release/phone/` with placeholder endpoints and uploads nothing) |
 | root | `npm run notice -- <env> ...` | Shows, publishes or clears the notice across the top of the app (section 13, "The notice") |
 
@@ -498,7 +499,8 @@ download from its CloudFront URL, and their installed apps update from it.
 3. The links to give customers, which always hold the newest release:
    `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
    `<DownloadsUrl>/releases/OneProfile-latest-mac-universal.dmg`. CloudFront serves the new
-   ones within a minute.
+   ones within a minute. The download page (section 13, "The download page") links them and shows
+   the new version with them, with nothing to change.
 
 Installed apps check on start (after 10 seconds) and every 4 hours. The update downloads in the
 background and the sidebar shows **Restart to update** (it waits for a run going on to end;
@@ -720,6 +722,28 @@ and a minute, and one started after it at once. A missing, empty or malformed fi
 and an app that can't read it (offline) keeps the one it had; each read is logged in `logs/notice.log`
 in userData. Apps before 1.2.8 never show it.
 
+### The download page
+
+The page to send people to for the app: `<DownloadsUrl>/` (the distribution's root, its default
+root object `index.html`). It says what OneProfile is, has a button for each platform's newest
+installer with its version, says how to open an app Apple and Microsoft don't know (the steps above,
+in section 12), and links the terms and privacy pages. `npm run download-page`
+(`scripts/download-page.mjs`, its wording in `COPY`) renders it in the terms' style and uploads it;
+every deploy publishes it (section 15), as it does the terms.
+
+```sh
+export AWS_PROFILE=prequal-main
+PQ_ENV=dev npm run download-page -- --dry-run   # renders into release/download/ to look at, touching no AWS
+PQ_ENV=dev npm run download-page                # publishes, then checks the root answers through CloudFront
+```
+
+Nothing on it changes with a release: its buttons link the latest-named installers, and its one
+script reads each version from the update feed beside them (`releases/latest.yml`,
+`latest-mac.yml`), from its own origin alone. Without the script the buttons still download the
+newest installers, and say "Latest version". It loads nothing from anywhere else: no font, image,
+analytics or pixel. It is cached 5 minutes, and the feeds a minute, so a release shows on it within
+a minute.
+
 ## 14. Administering accounts
 
 `backend/scripts/admin.ts` changes what an account may do, with the operator's own AWS credentials
@@ -831,8 +855,8 @@ Each deploy workflow calls `deploy.yml`, which, in the GitHub environment of the
 5. Runs it and waits for the stack (`changeSet.ts execute`), then checks the environment's entry in
    `config/backend.json` against the stack's outputs: a changed one is a warning, with the diff to
    commit in the run's summary.
-6. Publishes the terms and privacy pages (section 13), the billing pages (section 9) and the phone
-   app (`npm run phone-app`, at `<DownloadsUrl>/phone/`).
+6. Publishes the terms and privacy pages (section 13), the billing pages (section 9), the download
+   page (section 13) and the phone app (`npm run phone-app`, at `<DownloadsUrl>/phone/`).
 7. Takes the catalog publisher role, `prequal-checker-<env>-catalog-publisher`, and publishes the
    site catalog (section 16), unless it is the one published.
 
