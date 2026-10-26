@@ -793,8 +793,8 @@ for (const name of ENVIRONMENTS) {
     const downloadsAccess = downloads.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource }));
     const objects = (prefix: string) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${prefix}/*`]] });
     assert.deepEqual(downloadsAccess, [
-      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing"), ...["index.html", "pricing", "downloads", "contact"].map((key) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${key}`]] })), objects("site"), objects("ads/reddit"), objects("phone")] },
-    ], "the terms, the billing pages, the site's pages and pictures, the Reddit ads' files and the phone app: nothing else of the bucket (the releases are the releaser's), and no delete");
+      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing"), ...["index.html", "pricing", "downloads", "contact"].map((key) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${key}`]] })), objects("site"), objects("phone"), objects("ads/reddit")] },
+    ], "the terms, the billing pages, the site's pages and pictures and the phone app: nothing else of the bucket (the releases are the releaser's), and no delete");
     // Nothing of the account's but the stack's own and what the CDK's bootstrap made.
     for (const statement of statements) {
       const resource = JSON.stringify(statement.Resource);

@@ -85,7 +85,7 @@ export class Deployer extends Construct {
     allow(["s3:ListBucket", "s3:GetBucketLocation", "s3:GetEncryptionConfiguration"], [assets]);
 
     allow(["kms:GetPublicKey"], [catalogKey.keyArn]);
-    allow(["s3:PutObject"], [downloads.arnForObjects("legal/*"), downloads.arnForObjects("billing/*"), downloads.arnForObjects("index.html"), downloads.arnForObjects("pricing"), downloads.arnForObjects("downloads"), downloads.arnForObjects("contact"), downloads.arnForObjects("site/*"), downloads.arnForObjects("ads/reddit/*"), downloads.arnForObjects("phone/*")]);
+    allow(["s3:PutObject"], [downloads.arnForObjects("legal/*"), downloads.arnForObjects("billing/*"), downloads.arnForObjects("index.html"), downloads.arnForObjects("pricing"), downloads.arnForObjects("downloads"), downloads.arnForObjects("contact"), downloads.arnForObjects("site/*"), downloads.arnForObjects("phone/*"), downloads.arnForObjects("ads/reddit/*")]);
   }
 }
 
