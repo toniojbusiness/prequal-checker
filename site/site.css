@@ -1,0 +1,586 @@
+/*
+ * OneProfile's site (scripts/site.mjs inlines this in each page): the home page, the download page
+ * and the contact page. The app's own colors (src/renderer/styles.css), light first and dark below,
+ * following the reader's preference. System fonts only: nothing is loaded from anywhere else.
+ */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --border: #e3e6eb;
+  --text: #1c2129;
+  --muted: #626976;
+  --accent: #2459d6;
+  --accent-bg: #2459d6;
+  --accent-bg-hover: #1d4bb8;
+  --on-accent: #ffffff;
+  --accent-soft: #e6eefc;
+  --neutral-soft: #eef0f3;
+  --shadow: rgb(16 24 40 / 0.1);
+  color-scheme: light;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171b;
+    --surface: #1e2126;
+    --border: #33373f;
+    --text: #e7e9ec;
+    --muted: #a0a7b2;
+    --accent: #7ea6ff;
+    --accent-bg: #3866d6;
+    --accent-bg-hover: #2f5bc4;
+    --accent-soft: #1d2f55;
+    --neutral-soft: #2c3038;
+    --shadow: rgb(0 0 0 / 0.45);
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+}
+
+p,
+ol,
+ul {
+  margin: 0.6rem 0;
+}
+
+li {
+  margin: 0.35rem 0;
+}
+
+.wrap {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+/* The header: the mark and name, then the pages. */
+.site-header {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.site-header .wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3.75rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--text);
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.mark {
+  width: 1.9rem;
+  height: 1.9rem;
+  flex: none;
+}
+
+.mark-tile {
+  fill: var(--accent-bg);
+}
+
+.mark-head {
+  fill: var(--on-accent);
+}
+
+.mark-line {
+  fill: none;
+  stroke: var(--on-accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.site-nav ul {
+  display: flex;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-nav li {
+  margin: 0;
+}
+
+.site-nav a {
+  display: block;
+  padding: 0.35rem 0.7rem;
+  border-radius: 7px;
+  color: var(--muted);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.site-nav a:hover {
+  color: var(--text);
+  background: var(--neutral-soft);
+}
+
+.site-nav a[aria-current="page"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.site-footer {
+  padding: 2rem 0 2.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.site-footer p {
+  margin: 0;
+}
+
+/* Buttons: the call to action, and the quieter one beside it. */
+.button {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  min-height: 2.9rem;
+  padding: 0.6rem 1.3rem;
+  border-radius: 10px;
+  background: var(--accent-bg);
+  color: var(--on-accent);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.button:hover {
+  background: var(--accent-bg-hover);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* A page of text in a card: the download and contact pages. */
+.page {
+  max-width: 42rem;
+  margin: 2rem auto 0;
+  padding: 1.75rem 1.5rem 2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.page h1 {
+  margin: 0 0 0.5rem;
+  font-size: 1.85rem;
+}
+
+.page h2 {
+  margin: 2rem 0 0.5rem;
+  font-size: 1.2rem;
+}
+
+.page h3 {
+  margin: 1.25rem 0 0.4rem;
+  font-size: 1rem;
+}
+
+.lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: 1.08rem;
+}
+
+.page .lead {
+  color: var(--text);
+}
+
+.page section {
+  margin-top: 2rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.page section h2 {
+  margin-top: 1.25rem;
+}
+
+.page ol {
+  padding-left: 1.4rem;
+}
+
+@media (max-width: 40rem) {
+  .page {
+    margin: 0;
+    padding: 1.5rem 1.25rem 2rem;
+    border: 0;
+    border-radius: 0;
+  }
+}
+
+/* The download page's buttons, one a platform. */
+.downloads {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin: 1.5rem 0 0;
+}
+
+.download {
+  width: 100%;
+  padding: 0.85rem 1rem;
+}
+
+.download strong {
+  font-size: 1.05rem;
+}
+
+.download span {
+  font-size: 0.85rem;
+  font-weight: 400;
+  opacity: 0.92;
+}
+
+.phone {
+  display: none;
+  margin: 1rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+@media (max-width: 40rem) {
+  .downloads {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .phone {
+    display: block;
+  }
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.links li {
+  margin: 0;
+}
+
+/* The contact page: a card for each place to reach us. */
+.contacts {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contacts li {
+  margin: 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.contacts h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.contacts p {
+  margin: 0.2rem 0 0.5rem;
+  color: var(--muted);
+}
+
+.contacts a {
+  font-weight: 600;
+}
+
+.note {
+  margin-top: 1.5rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+/* The home page. */
+.hero {
+  padding: 3.5rem 0 0;
+  text-align: center;
+}
+
+.hero h1 {
+  max-width: 40rem;
+  margin: 0 auto;
+  font-size: clamp(2rem, 5vw, 3.1rem);
+  letter-spacing: -0.02em;
+}
+
+.hero .lead {
+  max-width: 38rem;
+  margin: 1rem auto 0;
+  font-size: 1.15rem;
+}
+
+.cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem 1.25rem;
+  margin: 1.75rem 0 0;
+}
+
+.cta .hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+/* A picture of the app, in a window's frame. */
+.shot {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 1.5rem 3rem -1rem var(--shadow);
+}
+
+.shot-bar {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.shot-bar span {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.hero .shot {
+  margin: 2.75rem auto 0;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.75rem;
+  margin: 3rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.facts li {
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: center;
+}
+
+.facts strong {
+  display: block;
+  font-size: 1.25rem;
+}
+
+.facts span {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.steps {
+  margin-top: 4rem;
+}
+
+.section-title {
+  margin: 0;
+  font-size: clamp(1.5rem, 3.5vw, 2rem);
+  text-align: center;
+}
+
+.steps ol {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1rem;
+  margin: 1.75rem 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps li {
+  margin: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  display: inline-grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.steps h3 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 1.1rem;
+}
+
+.steps p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.feature {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 2.5rem;
+  margin: 4.5rem 0 0;
+}
+
+.feature .shot {
+  max-width: 22rem;
+  justify-self: center;
+}
+
+.feature:nth-of-type(even) .shot {
+  order: -1;
+}
+
+.feature h2 {
+  margin: 0;
+  font-size: clamp(1.4rem, 3vw, 1.75rem);
+}
+
+.feature p {
+  color: var(--muted);
+  font-size: 1.05rem;
+}
+
+.closing {
+  margin: 5rem 0 0;
+  padding: 2.5rem 1.25rem;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  text-align: center;
+}
+
+.closing h2 {
+  margin: 0;
+  font-size: clamp(1.4rem, 3vw, 1.85rem);
+}
+
+.closing p {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+}
+
+@media (max-width: 52rem) {
+  .facts {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .steps ol {
+    grid-template-columns: 1fr;
+  }
+
+  .feature {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+    margin-top: 3.5rem;
+  }
+
+  .feature:nth-of-type(even) .shot {
+    order: 0;
+  }
+}
+
+@media (max-width: 40rem) {
+  .site-header .wrap {
+    min-height: 3.25rem;
+    padding-right: 0.75rem;
+  }
+
+  .site-nav ul {
+    gap: 0;
+  }
+
+  .site-nav a {
+    padding: 0.3rem 0.5rem;
+  }
+
+  .hero {
+    padding-top: 2.25rem;
+  }
+
+  .hero .shot {
+    margin-top: 2rem;
+  }
+
+  .shot-bar {
+    padding: 0.45rem 0.6rem;
+  }
+}

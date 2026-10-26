@@ -1,7 +1,7 @@
 # Deploying the backend
 
 How to set up a computer to deploy the backend, deploy each environment, check it, roll it back,
-publish a release of the app (section 12), the terms of service and privacy policy and the notice (section 13),
+publish a release of the app (section 12), the terms of service and privacy policy, the notice and the site (section 13),
 administer accounts (section 14), deploy from GitHub Actions (section 15), publish the site
 catalog (section 16), and release staging and prod (section 17, the launch checklist). What is
 deployed, and why, is in [aws-architecture.md](aws-architecture.md).
@@ -231,6 +231,7 @@ anew.
 | root | `npm run catalog` | Builds the site catalog, signs it with `PQ_ENV`'s key and publishes it, unless it is the one published (section 16) |
 | root | `npm run legal` | Renders the terms of service and privacy policy and publishes them for `PQ_ENV` (section 13) |
 | root | `npm run billing-pages` | Renders the pages Stripe's Checkout and portal come back to and publishes them for `PQ_ENV` (section 9) |
+| root | `npm run site` | Renders the site (home, download and contact pages) and publishes it for `PQ_ENV` (section 13) |
 | root | `npm run phone-app` | Builds the phone app for `PQ_ENV` from its stack's outputs and publishes it to the downloads distribution's `/phone/` (`-- --dry-run` builds it into `release/phone/` with placeholder endpoints and uploads nothing) |
 | root | `npm run notice -- <env> ...` | Shows, publishes or clears the notice across the top of the app (section 13, "The notice") |
 
@@ -498,7 +499,8 @@ download from its CloudFront URL, and their installed apps update from it.
 3. The links to give customers, which always hold the newest release:
    `<DownloadsUrl>/releases/OneProfile-latest-win-x64.exe` and
    `<DownloadsUrl>/releases/OneProfile-latest-mac-universal.dmg`. CloudFront serves the new
-   ones within a minute.
+   ones within a minute. The download page (section 13, "The site") links them and shows
+   the new version with them, with nothing to change.
 
 Installed apps check on start (after 10 seconds) and every 4 hours. The update downloads in the
 background and the sidebar shows **Restart to update** (it waits for a run going on to end;
@@ -720,6 +722,93 @@ and a minute, and one started after it at once. A missing, empty or malformed fi
 and an app that can't read it (offline) keeps the one it had; each read is logged in `logs/notice.log`
 in userData. Apps before 1.2.8 never show it.
 
+### The site
+
+OneProfile's site, three pages: <https://oneprofileapp.com/> in prod (its domain, below), and
+`<DownloadsUrl>/` in every environment.
+
+| Address | Key in the bucket | What |
+| --- | --- | --- |
+| `/` | `index.html` (the distribution's default root object) | The home page: what OneProfile does, with pictures of the app, and the way to the download page |
+| `/downloads` | `downloads` | A button for each platform's newest installer with its version, how to open an app Apple and Microsoft don't know (the steps in section 12), and the Telegram community group |
+| `/contact` | `contact` | The Telegram community group and updates channel, @toniojx on Telegram (the terms' contact) and Reddit: no form and no email. The Telegram updates channel (`CHANNEL`) is on this page alone |
+
+Each page's key is its address, uploaded as `text/html`, so the addresses are clean with nothing
+rewriting them; the releases', terms' and billing pages' keys are as they were. The pages share a
+header (Home, Download, Contact) and a footer (the terms and privacy pages). Their pictures go to
+`site/<name>-<hash>.webp`, named by their content, cached a year; the pages are cached 5 minutes.
+`npm run site` (`scripts/site.mjs`, the wording in `COPY`, the styles in `site/site.css`) renders
+and uploads them; every deploy publishes them (section 15), as it does the terms.
+
+```sh
+export AWS_PROFILE=prequal-main
+PQ_ENV=prod npm run site -- --dry-run    # renders into release/download/, touching no AWS
+PQ_ENV=prod npm run site -- --preview    # renders, then serves it on http://127.0.0.1:8765/, the feeds and terms from prod
+PQ_ENV=dev npm run site                  # publishes, then checks each page answers through CloudFront
+```
+
+Nothing on it changes with a release: the download buttons link the latest-named installers, and
+the download page's one script reads each version from the update feed beside them
+(`releases/latest.yml`, `latest-mac.yml`), from its own origin alone. Without the script the
+buttons still download the newest installers, and say "Latest version". The pages load nothing
+from anywhere else: no font, script, analytics or pixel. A release shows on the download page
+within a minute (the feeds' caching).
+
+**The pictures** (`site/images/`) are the app with the made-up John and Jane Doe, never anyone's
+real profile: the ad pictures, `npx electron . --use-mock-keychain --snapshot <dir> --ad-shots` after
+`npm run build` (a snapshot keeps a userData of its own), each picture's text beside it to check.
+Only pictures whose text names no bank or card issuer and no bot check are used: `hero-light` and
+`hero-dark` are `04-sites-simple-light` and `-dark` at 1600 wide, `yolo` and `quotes` the sidebar
+of `06-yolo-start` and `05-sites-quote` (692 wide, from 200 and 420 down, 1180 tall), as WebP:
+
+```sh
+cwebp -resize 1600 0 -q 80 <dir>/04-sites-simple-light.png -o site/images/hero-light.webp
+sips -c 1180 692 --cropOffset 200 0 <dir>/06-yolo-start.png --out yolo.png && cwebp -q 82 yolo.png -o site/images/yolo.webp
+```
+
+**What it claims** is what the app and the catalog back: its sign-ups (`SIGNUPS`) are the sign-up
+sites of `src/main/sites/` (`<name>-signup.ts`, every one in the catalog), counted as it renders and
+rounded down to the hundred, "2,400+" for 2,431; the free trial asks for no card (the referral page
+says so too); a prequalification is submitted only when its page says the check won't affect the
+credit score (YOLO's own words). No price is on it.
+
+### The site's domain
+
+Prod's downloads distribution also answers at `oneprofileapp.com` and `www.oneprofileapp.com`
+(`domain` in `infra/lib/environments.ts`; dev and staging have none), and `www` redirects to the
+same path at `oneprofileapp.com` (a CloudFront Function, `wwwRedirect` in
+`infra/lib/distribution.ts`). The installers, feeds and pages are the same files at either
+address. The app and its links keep `<DownloadsUrl>` (CloudFront's own domain), which goes on
+answering, so no installed app changes.
+
+The domain is registered at Cloudflare, and its DNS stays there: the stack makes no DNS record.
+Its certificate, for both names, is requested by hand in ACM in us-east-1, the region CloudFront
+takes certificates from, and `environments.ts` names it by its id alone. A deploy with the domain
+fails until the certificate is issued, so set it up in this order:
+
+1. ACM's two validation records, in Cloudflare's DNS for `oneprofileapp.com`: each a **CNAME**,
+   **DNS only** (grey cloud), as ACM shows them:
+
+   ```sh
+   aws acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:us-east-1:<account>:certificate/4e5323bc-3983-4e43-a8d4-84f3b66ee51b \
+     --query 'Certificate.[Status, DomainValidationOptions[].ResourceRecord]'
+   ```
+
+   Wait for `ISSUED` (minutes, once Cloudflare serves the records). Keep the records: ACM renews
+   the certificate through them.
+2. Deploy prod (section 15), which adds the names to the distribution.
+3. The site's two records in Cloudflare, each **DNS only** (grey cloud: Cloudflare's proxy in
+   front of CloudFront would put its own certificate and caching in front of CloudFront's):
+
+   | Type | Name | Target |
+   | --- | --- | --- |
+   | CNAME | `oneprofileapp.com` (`@`) | prod's CloudFront domain, `d1szvn61jilevt.cloudfront.net` (Cloudflare flattens a CNAME at the apex) |
+   | CNAME | `www` | `d1szvn61jilevt.cloudfront.net` |
+
+4. Check: `curl -sI https://oneprofileapp.com/` (and `/downloads`, `/contact`) answers `200` with `text/html`, and
+   `curl -sI https://www.oneprofileapp.com/legal/privacy-policy.html` answers `301` to
+   `https://oneprofileapp.com/legal/privacy-policy.html`.
+
 ## 14. Administering accounts
 
 `backend/scripts/admin.ts` changes what an account may do, with the operator's own AWS credentials
@@ -831,8 +920,8 @@ Each deploy workflow calls `deploy.yml`, which, in the GitHub environment of the
 5. Runs it and waits for the stack (`changeSet.ts execute`), then checks the environment's entry in
    `config/backend.json` against the stack's outputs: a changed one is a warning, with the diff to
    commit in the run's summary.
-6. Publishes the terms and privacy pages (section 13), the billing pages (section 9) and the phone
-   app (`npm run phone-app`, at `<DownloadsUrl>/phone/`).
+6. Publishes the terms and privacy pages (section 13), the billing pages (section 9), the site
+   (section 13) and the phone app (`npm run phone-app`, at `<DownloadsUrl>/phone/`).
 7. Takes the catalog publisher role, `prequal-checker-<env>-catalog-publisher`, and publishes the
    site catalog (section 16), unless it is the one published.
 

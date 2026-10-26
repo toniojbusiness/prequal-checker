@@ -46,6 +46,22 @@ export interface EnvironmentConfig {
    * launch its live one.
    */
   stripeSecretKey: string;
+  /**
+   * The domain its downloads distribution also answers at (distribution.ts), the download page's
+   * address, or null for CloudFront's own domain alone. Its www name redirects to it. DNS is
+   * elsewhere (Cloudflare: docs/deployment.md, "The download page's domain"), so the stack makes
+   * no record; the certificate, for the domain and its www name, is requested by hand in ACM in
+   * us-east-1, as CloudFront requires, and named here by its id alone, as no account id is in code.
+   */
+  domain: DownloadsDomain | null;
+}
+
+/** A domain the downloads distribution answers at, with its ACM certificate (us-east-1). */
+export interface DownloadsDomain {
+  /** The apex, such as "oneprofileapp.com": the page's address. Its www name redirects to it. */
+  name: string;
+  /** The id of its certificate in ACM, the end of its ARN (certificate/<id>), covering the name and its www name. */
+  certificateId: string;
 }
 
 /**
@@ -119,6 +135,7 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // Deployed on each push to master (.github/workflows/deploy-dev.yml).
     github: { repository: REPOSITORY, environment: "dev" },
     stripeSecretKey: "prequal-checker/dev/stripe-secret-key",
+    domain: null,
   },
   staging: {
     name: "staging",
@@ -130,6 +147,7 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // Deployed by hand from the Actions tab (.github/workflows/deploy-staging.yml), from master alone.
     github: { repository: REPOSITORY, environment: "staging" },
     stripeSecretKey: "prequal-checker/staging/stripe-secret-key",
+    domain: null,
   },
   prod: {
     name: "prod",
@@ -141,6 +159,8 @@ export const environments: Record<EnvironmentName, EnvironmentConfig> = {
     // As staging's: by hand from the Actions tab (.github/workflows/deploy-prod.yml), from master alone.
     github: { repository: REPOSITORY, environment: "prod" },
     stripeSecretKey: "prequal-checker/prod/stripe-secret-key",
+    // Registered and its DNS at Cloudflare; its certificate requested in ACM on 2026-10-26.
+    domain: { name: "oneprofileapp.com", certificateId: "4e5323bc-3983-4e43-a8d4-84f3b66ee51b" },
   },
 };
 
