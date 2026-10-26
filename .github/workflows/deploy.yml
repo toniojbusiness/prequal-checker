@@ -99,7 +99,7 @@ jobs:
         run: npm run legal
       - name: Publish the billing pages
         run: npm run billing-pages
-      - name: Publish the site (home, download and contact pages)
+      - name: Publish the site (home, pricing, download and contact pages, and the Reddit ads' files)
         run: npm run site
       - name: Publish the phone app
         run: npm run phone-app

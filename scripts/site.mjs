@@ -9,15 +9,16 @@ import { CACHE_CONTROL } from "./legal.mjs";
 import { PLATFORMS, RELEASES, stackOutputs } from "./release.mjs";
 
 /**
- * Publishes OneProfile's site (docs/deployment.md, "The site"): three pages, uploaded to PQ_ENV's
+ * Publishes OneProfile's site (docs/deployment.md, "The site"): four pages, uploaded to PQ_ENV's
  * downloads bucket (dev by default), which its CloudFront distribution serves (lib/distribution.ts),
  * in prod at https://oneprofileapp.com too:
  *
  *   <downloadsUrl>/           the home page (index.html, the distribution's default root object)
+ *   <downloadsUrl>/pricing    the plans and their prices
  *   <downloadsUrl>/downloads  the download page
  *   <downloadsUrl>/contact    where to reach us
  *
- * Each page's key is its address, with no extension (downloads, contact), uploaded as text/html,
+ * Each page's key is its address, with no extension (pricing, downloads, contact), uploaded as text/html,
  * so the addresses are clean with no rewriting; the releases', terms' and billing pages' keys are
  * left as they are. The pictures, of the app with a made-up profile (site/images/), go to
  * site/<name>-<hash>.webp, named by their content, so they are cached a year; the pages 5 minutes.
@@ -51,6 +52,7 @@ export const OUT = path.join(root, "release", "download");
 /** Each page: its key in the bucket, its address, and its name in the header. */
 export const PAGES = {
   home: { key: "index.html", href: "/", nav: "Home" },
+  pricing: { key: "pricing", href: "/pricing", nav: "Pricing" },
   downloads: { key: "downloads", href: "/downloads", nav: "Download" },
   contact: { key: "contact", href: "/contact", nav: "Contact" },
 };
@@ -112,6 +114,42 @@ export const CHANNEL = { heading: "Telegram updates channel", text: "New version
 export const DEVELOPER = { heading: "Telegram", text: "Message the developer, @toniojx, as the terms and privacy policy say.", link: "@toniojx on Telegram", href: "https://t.me/toniojx" };
 export const REDDIT = { heading: "Reddit", text: "Message the developer, u/toniojbusiness.", link: "u/toniojbusiness on Reddit", href: "https://www.reddit.com/user/toniojbusiness/" };
 
+/**
+ * The plans, as the terms of service give them (legal/terms-of-service.md, sections 4 and 5), with
+ * Pro's and Run's prices backend/src/lib/payments.ts charges (PLAN_PRICES_CENTS, YEARLY_PRICES_CENTS)
+ * and the trial's sign-ups backend/src/lib/plans.ts counts (TRIAL_SIGNUPS). Each: its name, its
+ * price (big, then the words after it), a second price where it has one, who it is for, and what
+ * it includes. On the home page and the pricing page alike.
+ */
+export const PLANS = [
+  {
+    name: "Free trial",
+    price: ["Free", "for 30 sign-ups"],
+    for: "Try OneProfile on the app's sign-ups, once per account.",
+    includes: ["Sign-ups and simple sign-ups", "Any number of profiles", "No card needed", "Prequalifications and quotes need a plan"],
+  },
+  {
+    name: "OneProfile Pro",
+    price: ["$199", "a month"],
+    alt: "or $699 a year",
+    for: "Everything OneProfile does, for as long as you subscribe.",
+    includes: ["Prequalifications, sign-ups, simple sign-ups and quotes", "Any number of profiles", "2 computers", "Billed monthly or yearly, in advance", "Cancel any time from the app"],
+    featured: true,
+  },
+  {
+    name: "OneProfile Run",
+    price: ["$50", "per profile per run"],
+    for: "Pay only for the runs you start.",
+    includes: ["A run is one YOLO pass over every section for one profile, or one site by itself", "Running it again within 24 hours is part of the same run", "Charged on your saved card as each run starts", "Any number of profiles", "1 computer"],
+  },
+  {
+    name: "OneProfile Business",
+    price: ["By invitation", ""],
+    for: "For a business, at a monthly price agreed with it.",
+    includes: ["Any number of profiles", "Any number of computers, several in use at once", "Billed monthly, in advance"],
+  },
+];
+
 /** What the pages say. Steps may hold markup (<strong>), and are written as HTML. */
 export const COPY = {
   home: {
@@ -148,9 +186,28 @@ export const COPY = {
         text: "Dental, vision, pet insurance and more: OneProfile fills in each quote form from your profile and leaves the results for you to read.",
       },
     ],
+    pricingTitle: "Pricing",
+    pricingLead: "Start with the free trial. Choose a plan when you want more.",
+    pricingMore: "Pricing details",
     closingTitle: "Ready when you are",
     closingText: "Download OneProfile for your Mac or Windows PC.",
     closingCta: "Go to downloads",
+  },
+  pricing: {
+    title: "OneProfile pricing",
+    description: "OneProfile's plans: a free trial of 30 sign-ups, OneProfile Pro at $199 a month or $699 a year, OneProfile Run at $50 per profile per run, and OneProfile Business by invitation.",
+    heading: "Pricing",
+    lead: "Start with the free trial of 30 sign-ups, no card needed. Then choose the plan that fits how you use OneProfile.",
+    detailsHeading: "The details",
+    details: [
+      ["Prices", "Prices are in US dollars and don't include sales tax, which is added where it applies. Payments go through Stripe."],
+      ["The free trial", "A new account can try OneProfile free for 30 sign-ups, once. Each sign-up uses one when it starts; running the same site again for the same profile doesn't use another. It doesn't turn into a paid plan by itself."],
+      ["Monthly or yearly", "OneProfile Pro is the same plan billed either way. You can move between monthly and yearly billing, or between Pro and Run, from the app."],
+      ["Cancelling", "Cancel Pro any time from the app: you keep it until the end of the month or year you paid for. OneProfile Run has nothing to cancel: it charges only the runs you start."],
+      ["Business", "OneProfile Business is by invitation only, at a monthly price agreed with each business."],
+    ],
+    terms: "set out each plan in full.",
+    cta: "Download for Mac or Windows",
   },
   downloads: {
     title: "Download OneProfile",
@@ -220,6 +277,16 @@ function shot(light, alt, { dark, eager = false } = {}) {
   return `<figure class="shot"><div class="shot-bar" aria-hidden="true"><span></span><span></span><span></span></div><picture>${source}<img src="/${imageKey(light)}" width="${width}" height="${height}" alt="${escape(alt)}" decoding="async"${loading}></picture></figure>`;
 }
 
+/** Each plan in a card: its name, its price, who it is for and what it includes. */
+function plans() {
+  return `<ul class="plans">
+${PLANS.map((p) => {
+  const price = p.price[1] ? `<strong>${escape(p.price[0])}</strong> <span>${escape(p.price[1])}</span>` : `<strong>${escape(p.price[0])}</strong>`;
+  return `<li class="plan${p.featured ? " featured" : ""}"><h3>${escape(p.name)}</h3><p class="price">${price}</p>${p.alt ? `<p class="price-alt">${escape(p.alt)}</p>` : `<p class="price-alt" aria-hidden="true"></p>`}<p class="plan-for">${escape(p.for)}</p><ul>${p.includes.map((item) => `<li>${escape(item)}</li>`).join("")}</ul></li>`;
+}).join("\n")}
+</ul>`;
+}
+
 /** Each page's content, inside its <main>. */
 const BODIES = {
   home() {
@@ -241,7 +308,29 @@ ${c.steps.map(([heading, text]) => `<li><h3>${escape(heading)}</h3><p>${escape(t
 </section>
 <div class="wrap">
 ${c.features.map((f) => `<section class="feature"><div><h2>${escape(f.heading)}</h2><p>${escape(f.text)}</p></div>${shot(f.image, f.alt)}</section>`).join("\n")}
+<section class="pricing" aria-labelledby="pricing">
+<h2 class="section-title" id="pricing">${escape(c.pricingTitle)}</h2>
+<p class="pricing-lead">${escape(c.pricingLead)}</p>
+${plans()}
+<p class="pricing-more"><a href="${PAGES.pricing.href}">${escape(c.pricingMore)}</a></p>
+</section>
 <section class="closing"><h2>${escape(c.closingTitle)}</h2><p>${escape(c.closingText)}</p><div class="cta"><a class="button" href="${PAGES.downloads.href}">${escape(c.closingCta)}</a></div></section>
+</div>`;
+  },
+  pricing() {
+    const c = COPY.pricing;
+    return `<section class="hero pricing-hero wrap" aria-labelledby="pricing">
+<h1 id="pricing">${escape(c.heading)}</h1>
+<p class="lead">${escape(c.lead)}</p>
+${plans()}
+</section>
+<div class="page">
+<h2>${escape(c.detailsHeading)}</h2>
+<dl class="details">
+${c.details.map(([term, text]) => `<dt>${escape(term)}</dt><dd>${escape(text)}</dd>`).join("\n")}
+</dl>
+<p class="note">The <a href="${escape(COPY.legal[0][1])}">${escape(COPY.legal[0][0])}</a> ${escape(c.terms)}</p>
+<div class="cta"><a class="button" href="${PAGES.downloads.href}">${escape(c.cta)}</a></div>
 </div>`;
   },
   downloads() {
@@ -312,7 +401,7 @@ export function render(name) {
 <style>${style}</style>
 </head>
 <body>
-<header class="site-header"><div class="wrap"><a class="brand" href="/">${MARK}OneProfile</a><nav class="site-nav" aria-label="OneProfile"><ul>${nav}</ul></nav></div></header>
+<header class="site-header"><div class="wrap"><a class="brand" href="/">${MARK}<span class="brand-name">OneProfile</span></a><nav class="site-nav" aria-label="OneProfile"><ul>${nav}</ul></nav></div></header>
 <main>
 ${BODIES[name]()}
 </main>

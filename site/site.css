@@ -1,6 +1,6 @@
 /*
- * OneProfile's site (scripts/site.mjs inlines this in each page): the home page, the download page
- * and the contact page. The app's own colors (src/renderer/styles.css), light first and dark below,
+ * OneProfile's site (scripts/site.mjs inlines this in each page): the home page, the pricing page,
+ * the download page and the contact page. The app's own colors (src/renderer/styles.css), light first and dark below,
  * following the reader's preference. System fonts only: nothing is loaded from anywhere else.
  */
 :root {
@@ -354,7 +354,7 @@ li {
 
 /* The home page. */
 .hero {
-  padding: 3.5rem 0 0;
+  padding-top: 3.5rem;
   text-align: center;
 }
 
@@ -582,5 +582,177 @@ li {
 
   .shot-bar {
     padding: 0.45rem 0.6rem;
+  }
+}
+
+/* The plans, a card each: on the home page and the pricing page. */
+.pricing {
+  margin: 5rem 0 0;
+}
+
+.pricing-lead {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+  font-size: 1.05rem;
+  text-align: center;
+}
+
+.plans {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1rem;
+  margin: 1.75rem 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.plan.featured {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.plan h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.price {
+  margin: 0.6rem 0 0;
+  line-height: 1.2;
+}
+
+.price strong {
+  font-size: 1.85rem;
+  letter-spacing: -0.02em;
+}
+
+.price span {
+  color: var(--muted);
+}
+
+/* Its second price, or the room for one, so each card's words start level. */
+.price-alt {
+  min-height: 1.5em;
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.plan-for {
+  margin: 0.75rem 0 0;
+  color: var(--muted);
+}
+
+.plan ul {
+  margin: 0.9rem 0 0;
+  padding: 0.9rem 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+
+.plan ul li {
+  position: relative;
+  margin: 0.45rem 0;
+  padding-left: 1.4rem;
+  font-size: 0.95rem;
+}
+
+.plan ul li::before {
+  content: "";
+  position: absolute;
+  top: 0.38em;
+  left: 0.1rem;
+  width: 0.4rem;
+  height: 0.7rem;
+  border: solid var(--accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.pricing-more {
+  margin: 1.25rem 0 0;
+  text-align: center;
+}
+
+.pricing-more a {
+  font-weight: 600;
+}
+
+/* The pricing page: the plans, then the details in a card. */
+.pricing-hero .plans {
+  margin-top: 2.25rem;
+}
+
+.pricing-hero + .page {
+  margin-top: 2.5rem;
+}
+
+.pricing-hero + .page h2 {
+  margin-top: 0;
+}
+
+.details {
+  margin: 1rem 0 0;
+}
+
+.details dt {
+  margin: 1.1rem 0 0;
+  font-weight: 600;
+}
+
+.details dd {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+}
+
+.page .cta {
+  justify-content: flex-start;
+  margin-top: 1.5rem;
+}
+
+@media (max-width: 60rem) {
+  .plans {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 40rem) {
+  .plans {
+    grid-template-columns: 1fr;
+  }
+
+  .pricing {
+    margin-top: 3.5rem;
+  }
+
+  .price-alt:empty {
+    display: none;
+  }
+
+  .pricing-hero + .page {
+    margin-top: 2rem;
+  }
+}
+
+/* A phone's header: the mark alone, its name still read out, so the four pages fit beside it. */
+@media (max-width: 28rem) {
+  .brand-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
