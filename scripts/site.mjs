@@ -21,6 +21,8 @@ import { PLATFORMS, RELEASES, stackOutputs } from "./release.mjs";
  * so the addresses are clean with no rewriting; the releases', terms' and billing pages' keys are
  * left as they are. The pictures, of the app with a made-up profile (site/images/), go to
  * site/<name>-<hash>.webp, named by their content, so they are cached a year; the pages 5 minutes.
+ * The Reddit ads' videos and pictures (site/ads/reddit/) go to ads/reddit/<file>, as they are named,
+ * where Reddit's Ads API copies each from when a post is made of it: no page links them.
  *
  *   PQ_ENV=dev npm run site [-- --dry-run | --preview [port]]
  *
@@ -76,6 +78,22 @@ export function imageKey(name) {
 
 /** A picture never changes under its name. */
 const IMMUTABLE = "public, max-age=31536000, immutable";
+
+/** Each Reddit ad file's type, by its extension. */
+const AD_TYPES = { ".mp4": "video/mp4", ".jpg": "image/jpeg" };
+
+/**
+ * The Reddit ads' videos and pictures (site/ads/reddit/), each at ads/reddit/<file>, cached 5
+ * minutes: the Ads API takes a creative only by its URL, and copies it when a post is made of it.
+ */
+export function adFiles() {
+  const dir = path.join(SOURCE, "ads", "reddit");
+  return readdirSync(dir).sort().map((file) => {
+    const type = AD_TYPES[path.extname(file)];
+    if (!type) throw new Error(`site/ads/reddit/${file} is not an .mp4 or .jpg`);
+    return { key: `ads/reddit/${file}`, body: readFileSync(path.join(dir, file)), type, cache: CACHE_CONTROL };
+  });
+}
 
 /** OneProfile's mark (src/renderer/logo.ts), drawn inline. */
 const MARK = `<svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" class="mark-tile"/><circle cx="18" cy="20" r="5" class="mark-head"/><path d="M10 34c1.2-5 4.4-7.5 8-7.5s6.8 2.5 8 7.5M29 18h10M29 24h10M29 30h6" class="mark-line"/></svg>`;
@@ -304,11 +322,11 @@ ${BODIES[name]()}
 `;
 }
 
-/** Every file of the site, as it is uploaded: its key, content, type and caching. The pictures first, so no page names one not there yet. */
+/** Every file of the site, as it is uploaded: its key, content, type and caching. The pictures first, so no page names one not there yet; then the ads' files. */
 export function files() {
   const images = Object.keys(IMAGES).map((name) => ({ key: imageKey(name), body: readFileSync(path.join(SOURCE, "images", IMAGES[name].file)), type: "image/webp", cache: IMMUTABLE }));
   const pages = Object.keys(PAGES).map((name) => ({ key: PAGES[name].key, body: render(name), type: "text/html; charset=utf-8", cache: CACHE_CONTROL }));
-  return [...images, ...pages];
+  return [...images, ...adFiles(), ...pages];
 }
 
 /** Serves `out` on 127.0.0.1:`port` as the bucket would, passing anything else to `downloadsUrl`. */

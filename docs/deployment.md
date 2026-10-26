@@ -737,6 +737,9 @@ Each page's key is its address, uploaded as `text/html`, so the addresses are cl
 rewriting them; the releases', terms' and billing pages' keys are as they were. The pages share a
 header (Home, Download, Contact) and a footer (the terms and privacy pages). Their pictures go to
 `site/<name>-<hash>.webp`, named by their content, cached a year; the pages are cached 5 minutes.
+The Reddit ads' videos and pictures (`site/ads/reddit/`) go to `ads/reddit/<file>`, as they are
+named, cached 5 minutes and linked from no page: Reddit's Ads API takes a creative only by its URL
+(`https://oneprofileapp.com/ads/reddit/<file>`), and copies it when a post is made of it.
 `npm run site` (`scripts/site.mjs`, the wording in `COPY`, the styles in `site/site.css`) renders
 and uploads them; every deploy publishes them (section 15), as it does the terms.
 

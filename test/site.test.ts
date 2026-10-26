@@ -37,6 +37,19 @@ test("three pages, each at a clean address: its key the address, uploaded as HTM
   for (const f of files) assert.doesNotMatch(f.key, /^(releases|legal|billing|phone)\//);
 });
 
+test("the Reddit ads' videos and pictures, each at ads/reddit/<file> as it is named, typed by its extension, cached 5 minutes, linked from no page", () => {
+  const ads = files.filter((f) => f.key.startsWith("ads/"));
+  const sources = readdirSync("site/ads/reddit").sort();
+  assert.deepEqual(ads.map((f) => f.key), sources.map((file) => `ads/reddit/${file}`));
+  assert.ok(ads.length > 0);
+  for (const f of ads) {
+    assert.equal(f.type, f.key.endsWith(".mp4") ? "video/mp4" : "image/jpeg", f.key);
+    assert.equal(f.cache, "public, max-age=300", f.key);
+  }
+  assert.ok(files.indexOf(ads.at(-1)!) < files.findIndex((f) => f.type.startsWith("text/html")), "uploaded before the pages");
+  for (const [name, html] of Object.entries(pages)) assert.doesNotMatch(html, /ads\/reddit/, name);
+});
+
 test("every page shares the header and footer, its own page marked", () => {
   for (const [name, html] of Object.entries(pages)) {
     assert.match(html, /<a href="\/">Home<\/a>|<a href="\/" aria-current="page">Home<\/a>/, name);
