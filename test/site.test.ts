@@ -1,4 +1,5 @@
-// OneProfile's site (scripts/site.mjs): its three pages at clean addresses, the download buttons
+// OneProfile's site (scripts/site.mjs): its four pages at clean addresses, the plans' prices as
+// the terms and the billing code give them, the download buttons
 // linking the installers' latest names and reading each version from its update feed, so nothing
 // on it goes stale; the contact page's places, with no form and no email; and that every page loads
 // nothing but its own pictures. Run in plain Node, as npm run site runs it.
@@ -21,10 +22,11 @@ const { pages, files } = site(`(p) => ({ pages: Object.fromEntries(Object.keys(p
 const home = pages.home ?? "";
 const downloads = pages.downloads ?? "";
 const contact = pages.contact ?? "";
+const pricing = pages.pricing ?? "";
 
-test("three pages, each at a clean address: its key the address, uploaded as HTML; the pictures named by their content, cached a year, uploaded first", () => {
+test("four pages, each at a clean address: its key the address, uploaded as HTML; the pictures named by their content, cached a year, uploaded first", () => {
   const html = files.filter((f) => f.type.startsWith("text/html"));
-  assert.deepEqual(html.map((f) => f.key), ["index.html", "downloads", "contact"]);
+  assert.deepEqual(html.map((f) => f.key), ["index.html", "pricing", "downloads", "contact"]);
   for (const f of html) assert.equal(f.cache, "public, max-age=300", f.key);
   const images = files.filter((f) => f.type === "image/webp");
   assert.equal(images.length, 4);
@@ -53,11 +55,12 @@ test("the Reddit ads' videos and pictures, each at ads/reddit/<file> as it is na
 test("every page shares the header and footer, its own page marked", () => {
   for (const [name, html] of Object.entries(pages)) {
     assert.match(html, /<a href="\/">Home<\/a>|<a href="\/" aria-current="page">Home<\/a>/, name);
-    assert.ok(html.includes('href="/downloads"') && html.includes('href="/contact"'), name);
+    assert.ok(html.includes('href="/pricing"') && html.includes('href="/downloads"') && html.includes('href="/contact"'), name);
     assert.equal(/<nav[\s\S]*?<\/nav>/.exec(html)?.[0].match(/aria-current="page"/g)?.length, 1, name);
     assert.match(html, /<a href="\/legal\/terms-of-service\.html">Terms of Service<\/a> · <a href="\/legal\/privacy-policy\.html">Privacy Policy<\/a>/, name);
   }
   assert.match(home, /<a href="\/" aria-current="page">Home<\/a>/);
+  assert.match(pricing, /<a href="\/pricing" aria-current="page">Pricing<\/a>/);
   assert.match(downloads, /<a href="\/downloads" aria-current="page">Download<\/a>/);
   assert.match(contact, /<a href="\/contact" aria-current="page">Contact<\/a>/);
 });
@@ -66,13 +69,44 @@ test("the home page says what OneProfile does, claims only what the repository b
   assert.match(home, /soft-pull prequalification checks, insurance quotes and 2,400\+ sign-ups for you, from one profile kept encrypted on your computer/);
   assert.match(home, /<a class="button" href="\/downloads">Download for Mac or Windows<\/a>/);
   assert.match(home, /Mac and Windows/);
-  assert.doesNotMatch(home, /\$\d|per month|\/mo\b/, "no price");
   // Each picture with its size and words for a screen reader; the hero in light and dark.
   const images = [...home.matchAll(/<img src="\/(site\/[^"]+)" width="(\d+)" height="(\d+)" alt="([^"]+)"/g)];
   assert.equal(images.length, 3);
   assert.match(home, /<source srcset="\/site\/hero-dark-[0-9a-f]{12}\.webp" media="\(prefers-color-scheme: dark\)">/);
   const keys = new Set(files.map((f) => f.key));
   for (const [, key] of images) assert.ok(keys.has(key!), `${key} is uploaded`);
+});
+
+/** The plans' cards, as a page renders them: each one's name, price, second price and what it includes. */
+function plans(html: string) {
+  const list = /<ul class="plans">([\s\S]*?)<\/ul>\n/.exec(html)?.[1] ?? "";
+  return [...list.matchAll(/<li class="plan[^"]*"><h3>([^<]*)<\/h3><p class="price">(.*?)<\/p>(?:<p class="price-alt">([^<]*)<\/p>)?/g)].map(([, name, price, alt]) => [name, price!.replace(/<[^>]*>/g, ""), alt ?? null]);
+}
+
+test("the home page and the pricing page show every plan with the terms' prices, the ones the backend charges, and Business by invitation", () => {
+  const expected = [
+    ["Free trial", "Free for 30 sign-ups", null],
+    ["OneProfile Pro", "$199 a month", "or $699 a year"],
+    ["OneProfile Run", "$50 per profile per run", null],
+    ["OneProfile Business", "By invitation", null],
+  ];
+  assert.deepEqual(plans(home), expected);
+  assert.deepEqual(plans(pricing), expected);
+  assert.match(home, /<a href="\/pricing">Pricing details<\/a>/);
+  // The terms' own words for each price and the trial.
+  const terms = readFileSync("legal/terms-of-service.md", "utf8");
+  assert.ok(terms.includes("| Price | $199 a month, or $699 a year | $50 per profile per run |"), "the terms' prices");
+  assert.ok(terms.includes("A new account can try OneProfile free for 30 sign-ups, once."), "the terms' trial");
+  assert.ok(terms.includes("OneProfile Business is by invitation only"), "the terms' Business");
+  assert.ok(terms.includes("| Computers | 2 | 1 |"), "the terms' computers");
+  assert.match(pricing, /<li>2 computers<\/li>[\s\S]*<li>1 computer<\/li>/);
+  // And what the backend charges and counts.
+  const payments = readFileSync("backend/src/lib/payments.ts", "utf8");
+  assert.match(payments, /PLAN_PRICES_CENTS[^=]*= \{ pro: 19900, run: 5000 \}/);
+  assert.match(payments, /YEARLY_PRICES_CENTS[^=]*= \{ pro: 69900 \}/);
+  assert.match(readFileSync("backend/src/lib/plans.ts", "utf8"), /TRIAL_SIGNUPS = 30\b/);
+  for (const html of [home, pricing]) assert.doesNotMatch(html, /signing|signed|notari[sz]/i, "nothing of code signing beside the prices");
+  assert.match(pricing, /<a href="\/legal\/terms-of-service\.html">Terms of Service<\/a> set out each plan in full/);
 });
 
 test("the sign-ups claimed are the app's sign-up sites, down to the hundred: never more than there are", () => {

@@ -15,7 +15,7 @@ import type { FeatureProps } from "./feature.ts";
  *   releases/OneProfile-<version>-...             each release's installers, never overwritten
  *   releases/OneProfile-latest-...                the newest installer under a name that stays, to link to
  *   legal/<name>.html, legal/<version>/<name>.html the terms and privacy pages (scripts/legal.mjs), cached as they say (5 minutes)
- *   index.html, downloads, contact                the site's pages (scripts/site.mjs), index.html served at the distribution's root
+ *   index.html, pricing, downloads, contact       the site's pages (scripts/site.mjs), index.html served at the distribution's root
  *   site/<name>-<hash>.webp                       its pictures, never overwritten
  *   ads/reddit/<file>                             the Reddit ads' videos and pictures (scripts/site.mjs), which the Ads API copies
  *

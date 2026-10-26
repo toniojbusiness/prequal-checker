@@ -724,18 +724,19 @@ in userData. Apps before 1.2.8 never show it.
 
 ### The site
 
-OneProfile's site, three pages: <https://oneprofileapp.com/> in prod (its domain, below), and
+OneProfile's site, four pages: <https://oneprofileapp.com/> in prod (its domain, below), and
 `<DownloadsUrl>/` in every environment.
 
 | Address | Key in the bucket | What |
 | --- | --- | --- |
-| `/` | `index.html` (the distribution's default root object) | The home page: what OneProfile does, with pictures of the app, and the way to the download page |
+| `/` | `index.html` (the distribution's default root object) | The home page: what OneProfile does, with pictures of the app, its plans and prices, and the way to the download page |
+| `/pricing` | `pricing` | Each plan and its price, as the terms give them (section 4 and 5 of `legal/terms-of-service.md`), and the details of the trial, billing and cancelling |
 | `/downloads` | `downloads` | A button for each platform's newest installer with its version, how to open an app Apple and Microsoft don't know (the steps in section 12), and the Telegram community group |
 | `/contact` | `contact` | The Telegram community group and updates channel, @toniojx on Telegram (the terms' contact) and Reddit: no form and no email. The Telegram updates channel (`CHANNEL`) is on this page alone |
 
 Each page's key is its address, uploaded as `text/html`, so the addresses are clean with nothing
 rewriting them; the releases', terms' and billing pages' keys are as they were. The pages share a
-header (Home, Download, Contact) and a footer (the terms and privacy pages). Their pictures go to
+header (Home, Pricing, Download, Contact) and a footer (the terms and privacy pages). Their pictures go to
 `site/<name>-<hash>.webp`, named by their content, cached a year; the pages are cached 5 minutes.
 The Reddit ads' videos and pictures (`site/ads/reddit/`) go to `ads/reddit/<file>`, as they are
 named, cached 5 minutes and linked from no page: Reddit's Ads API takes a creative only by its URL
