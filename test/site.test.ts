@@ -95,7 +95,7 @@ test("the download page says how to get past each system's warning", () => {
   assert.match(downloads, /click <strong>More info<\/strong>, then <strong>Run anyway<\/strong>/);
 });
 
-test("the contact page lists Telegram's group and channel and Reddit, with no form and no email", () => {
+test("the contact page lists Telegram's group and channel, @toniojx and Reddit, with no form and no email", () => {
   const links = [...contact.matchAll(/<a href="(https:\/\/[^"]*)"([^>]*)>([^<]*)<\/a>/g)].map(([, href, attributes, text]) => [href, attributes, text]);
   const out = ' target="_blank" rel="noopener noreferrer"';
   assert.deepEqual(links, [
@@ -107,7 +107,8 @@ test("the contact page lists Telegram's group and channel and Reddit, with no fo
   assert.doesNotMatch(contact, /<form|<input|mailto:|@[a-z0-9-]+\.[a-z]/i);
   assert.ok(readFileSync("legal/terms-of-service.md", "utf8").includes("@toniojx (https://t.me/toniojx)"), "the terms' own contact");
   const telegram = [...downloads.matchAll(/<a href="(https:\/\/[^"]*)"([^>]*)>([^<]*)<\/a>/g)].map(([, href, attributes, text]) => [href, attributes, text]);
-  assert.deepEqual(telegram, links.slice(0, 2));
+  assert.deepEqual(telegram, links.slice(0, 1), "the download page: the community group alone");
+  for (const [name, html] of Object.entries(pages)) assert.equal(html.includes("t.me/cpnclarityhub"), name === "contact", `${name}: the updates channel on the contact page alone`);
 });
 
 test("every page loads nothing but its own pictures: its style inline, the download page's one script too, pinned by their hashes, and only it talks to its origin", () => {

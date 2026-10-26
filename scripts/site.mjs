@@ -34,7 +34,8 @@ import { PLATFORMS, RELEASES, stackOutputs } from "./release.mjs";
  * them (releases/latest.yml, latest-mac.yml), from the page's own origin and nowhere else. Without
  * the script, the buttons still download the newest installers, and say "Latest version". Each page
  * loads its own pictures alone: no font, stylesheet, script, analytics or pixel from anywhere. Its
- * links elsewhere (Telegram, Reddit) are plain links, opened in a new tab.
+ * links elsewhere (Telegram, Reddit) are plain links, opened in a new tab. The updates channel is
+ * on the contact page alone.
  */
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -83,16 +84,15 @@ const MARK = `<svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><rect wid
 const ICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="12" fill="#2459d6"/><circle cx="18" cy="20" r="5" fill="#fff"/><path d="M10 34c1.2-5 4.4-7.5 8-7.5s6.8 2.5 8 7.5M29 18h10M29 24h10M29 30h6" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>`)}`;
 
 /**
- * Where to reach us, on the contact page (each of them) and the download page (Telegram's group and
- * channel). Each: its heading, what it is for, its link's words and address. @toniojx is the
+ * Where to reach us, on the contact page (each of them) and the download page (Telegram's group
+ * alone). Each: its heading, what it is for, its link's words and address. @toniojx is the
  * contact the terms and privacy policy give.
  */
 export const GROUP = { heading: "Telegram community group", text: "Ask questions and talk with other people who use OneProfile.", link: "Join the community group", href: "https://t.me/+A3qY5fmFPKExNWM5" };
-/** The updates channel, a decision on which is pending: null takes it off both pages. */
+/** The updates channel: on the contact page alone (the captain's decision, 2026-10-26). */
 export const CHANNEL = { heading: "Telegram updates channel", text: "New versions and news, as they come out.", link: "Follow updates on Telegram", href: "https://t.me/cpnclarityhub" };
 export const DEVELOPER = { heading: "Telegram", text: "Message the developer, @toniojx, as the terms and privacy policy say.", link: "@toniojx on Telegram", href: "https://t.me/toniojx" };
 export const REDDIT = { heading: "Reddit", text: "Message the developer, u/tonioreign.", link: "u/tonioreign on Reddit", href: "https://www.reddit.com/user/tonioreign/" };
-const listed = (...places) => places.filter(Boolean);
 
 /** What the pages say. Steps may hold markup (<strong>), and are written as HTML. */
 export const COPY = {
@@ -165,9 +165,9 @@ export const COPY = {
       },
     },
     community: {
-      heading: "Questions and updates",
-      text: "Ask questions and hear about new versions on Telegram.",
-      links: listed(GROUP, CHANNEL),
+      heading: "Questions",
+      text: "Ask questions and talk with other people who use OneProfile on Telegram.",
+      links: [GROUP],
     },
   },
   contact: {
@@ -175,7 +175,7 @@ export const COPY = {
     description: "Reach OneProfile on Telegram or Reddit.",
     heading: "Contact",
     lead: "Questions, problems, or a site you'd like OneProfile to fill in? Reach us here.",
-    places: listed(GROUP, CHANNEL, DEVELOPER, REDDIT),
+    places: [GROUP, CHANNEL, DEVELOPER, REDDIT],
     note: "In OneProfile, Report a problem sends us what went wrong, and Suggest a site asks for a site to be added.",
   },
   legal: [["Terms of Service", "/legal/terms-of-service.html"], ["Privacy Policy", "/legal/privacy-policy.html"]],

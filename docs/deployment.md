@@ -730,8 +730,8 @@ OneProfile's site, three pages: <https://oneprofileapp.com/> in prod (its domain
 | Address | Key in the bucket | What |
 | --- | --- | --- |
 | `/` | `index.html` (the distribution's default root object) | The home page: what OneProfile does, with pictures of the app, and the way to the download page |
-| `/downloads` | `downloads` | A button for each platform's newest installer with its version, how to open an app Apple and Microsoft don't know (the steps in section 12), and the Telegram links |
-| `/contact` | `contact` | The Telegram community group and updates channel, @toniojx on Telegram (the terms' contact) and Reddit: no form and no email. The updates channel is one entry, `CHANNEL`: `null` takes it off both pages |
+| `/downloads` | `downloads` | A button for each platform's newest installer with its version, how to open an app Apple and Microsoft don't know (the steps in section 12), and the Telegram community group |
+| `/contact` | `contact` | The Telegram community group and updates channel, @toniojx on Telegram (the terms' contact) and Reddit: no form and no email. The Telegram updates channel (`CHANNEL`) is on this page alone |
 
 Each page's key is its address, uploaded as `text/html`, so the addresses are clean with nothing
 rewriting them; the releases', terms' and billing pages' keys are as they were. The pages share a
