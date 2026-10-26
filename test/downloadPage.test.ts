@@ -51,7 +51,13 @@ test("it says how to get past each system's warning, and links the terms and pri
 });
 
 test("it loads nothing from anywhere: its style and script inline, pinned by their hashes, and it talks to its own origin alone", () => {
-  assert.doesNotMatch(html.replace(/<link rel="icon" href="data:[^"]*">/, ""), /<link|<img|src=|https?:\/\//);
+  // Telegram's links are plain links, opened in a new tab without the page as their opener: nothing else leaves the page.
+  const telegram = [...html.matchAll(/<a href="(https:\/\/[^"]*)"([^>]*)>([^<]*)<\/a>/g)].map(([, href, attributes, text]) => [href, attributes, text]);
+  assert.deepEqual(telegram, [
+    ["https://t.me/+A3qY5fmFPKExNWM5", ' target="_blank" rel="noopener noreferrer"', "Join the community group"],
+    ["https://t.me/cpnclarityhub", ' target="_blank" rel="noopener noreferrer"', "Follow updates on Telegram"],
+  ]);
+  assert.doesNotMatch(html.replace(/<link rel="icon" href="data:[^"]*">/, "").replace(/<a href="https:\/\/t\.me\/[^"]*"/g, ""), /<link|<img|src=|https?:\/\//);
   const style = /<style>([\s\S]*)<\/style>/.exec(html)?.[1] ?? "";
   const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
   const hash = (text: string) => createHash("sha256").update(text).digest("base64");

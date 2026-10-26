@@ -25,7 +25,8 @@ import { PLATFORMS, RELEASES, stackOutputs } from "./release.mjs";
  * pinned by its hash, reads each version from the update feed beside them (releases/latest.yml,
  * latest-mac.yml), from the page's own origin and nowhere else. Without the script, the buttons
  * still download the newest installers, and say "Latest version". Like the terms' pages it loads
- * nothing from anywhere: no font, image, stylesheet, analytics or pixel.
+ * nothing from anywhere: no font, image, stylesheet, analytics or pixel. Its links to Telegram (COPY.community)
+ * are plain links, opened in a new tab: no widget and no script of Telegram's.
  */
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -67,6 +68,11 @@ export const COPY = {
         "OneProfile installs for your account alone, with no administrator password, and adds itself to the Start menu.",
       ],
     },
+  },
+  community: {
+    heading: "Questions and updates",
+    text: "Ask questions and hear about new versions on Telegram.",
+    links: [["Join the community group", "https://t.me/+A3qY5fmFPKExNWM5"], ["Follow updates on Telegram", "https://t.me/cpnclarityhub"]],
   },
   legal: [["Terms of Service", "legal/terms-of-service.html"], ["Privacy Policy", "legal/privacy-policy.html"]],
 };
@@ -215,6 +221,19 @@ h1 {
 .install ol {
   padding-left: 1.4rem;
 }
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.links li {
+  margin: 0;
+}
 `;
 
 const escape = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -260,6 +279,13 @@ ${buttons.join("\n")}
 <h2 id="install">Opening it the first time</h2>
 <p>${escape(COPY.why)}</p>
 ${steps.join("\n")}
+</section>
+<section class="install" aria-labelledby="community">
+<h2 id="community">${escape(COPY.community.heading)}</h2>
+<p>${escape(COPY.community.text)}</p>
+<ul class="links">
+${COPY.community.links.map(([text, href]) => `<li><a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${escape(text)}</a></li>`).join("\n")}
+</ul>
 </section>
 </main>
 <footer><p>${COPY.legal.map(([text, href]) => `<a href="${escape(href)}">${escape(text)}</a>`).join(" · ")}</p></footer>
