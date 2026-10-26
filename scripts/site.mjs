@@ -92,7 +92,7 @@ export const GROUP = { heading: "Telegram community group", text: "Ask questions
 /** The updates channel: on the contact page alone (the captain's decision, 2026-10-26). */
 export const CHANNEL = { heading: "Telegram updates channel", text: "New versions and news, as they come out.", link: "Follow updates on Telegram", href: "https://t.me/cpnclarityhub" };
 export const DEVELOPER = { heading: "Telegram", text: "Message the developer, @toniojx, as the terms and privacy policy say.", link: "@toniojx on Telegram", href: "https://t.me/toniojx" };
-export const REDDIT = { heading: "Reddit", text: "Message the developer, u/tonioreign.", link: "u/tonioreign on Reddit", href: "https://www.reddit.com/user/tonioreign/" };
+export const REDDIT = { heading: "Reddit", text: "Message the developer, u/toniojbusiness.", link: "u/toniojbusiness on Reddit", href: "https://www.reddit.com/user/toniojbusiness/" };
 
 /** What the pages say. Steps may hold markup (<strong>), and are written as HTML. */
 export const COPY = {
