@@ -6,6 +6,7 @@ import { OWNER_GROUP } from "../../backend/src/lib/roles.ts";
 import { Auth } from "../lib/auth.ts";
 import { backendCode } from "../lib/backendCode.ts";
 import { BackendStack, DATA_RESOURCES } from "../lib/backendStack.ts";
+import { wwwRedirect } from "../lib/distribution.ts";
 import { ALARM_EMAIL, deployTarget, type EnvironmentConfig, ENVIRONMENTS, environmentNamed, environments, type EnvironmentName } from "../lib/environments.ts";
 
 /** Each environment as it is to be deployed: as configured, with nothing to add first (no email is sent but Cognito's own). */
@@ -593,13 +594,30 @@ for (const name of ENVIRONMENTS) {
   test(`${name}: CloudFront serves them over HTTPS alone, at its own domain, caching what each release changes a minute`, () => {
     const config = only(template, "AWS::CloudFront::Distribution").Properties.DistributionConfig as {
       Aliases?: unknown;
+      ViewerCertificate?: Record<string, unknown>;
       DefaultRootObject?: string;
       PriceClass: string;
       DefaultCacheBehavior: Record<string, unknown>;
       CacheBehaviors: Record<string, unknown>[];
       Origins: { S3OriginConfig?: { OriginAccessIdentity: string }; OriginAccessControlId?: unknown }[];
     };
-    assert.equal(config.Aliases, undefined, "no custom domain");
+    if (name === "prod") {
+      // oneprofileapp.com, with the certificate requested for it by hand (us-east-1), named without the account's id.
+      assert.deepEqual(config.Aliases, ["oneprofileapp.com", "www.oneprofileapp.com"]);
+      assert.equal(config.ViewerCertificate?.SslSupportMethod, "sni-only");
+      assert.equal(config.ViewerCertificate?.MinimumProtocolVersion, "TLSv1.2_2021");
+      assert.match(JSON.stringify(config.ViewerCertificate?.AcmCertificateArn), /:acm:us-east-1:".*AWS::AccountId.*certificate\/4e5323bc-3983-4e43-a8d4-84f3b66ee51b/);
+      for (const behavior of [config.DefaultCacheBehavior, ...config.CacheBehaviors]) {
+        assert.deepEqual((behavior.FunctionAssociations as { EventType: string }[]).map((association) => association.EventType), ["viewer-request"], "www redirected on every path");
+      }
+      const fn = only(template, "AWS::CloudFront::Function").Properties as { Name: string; FunctionCode: string };
+      assert.equal(fn.Name, "prequal-checker-prod-www-redirect");
+      assert.equal(fn.FunctionCode, wwwRedirect("oneprofileapp.com"));
+    } else {
+      assert.equal(config.Aliases, undefined, "no custom domain");
+      assert.equal(config.ViewerCertificate, undefined, "CloudFront's own certificate");
+      template.resourceCountIs("AWS::CloudFront::Function", 0);
+    }
     assert.equal(config.DefaultRootObject, "index.html", "the download page at its root");
     assert.equal(config.PriceClass, "PriceClass_100");
     assert.equal(config.Origins.length, 1);
@@ -921,4 +939,14 @@ test("each feature area is its own construct, so each phase changes its own file
   const app = new App();
   const stack = new BackendStack(app, "Features", { config: environments.dev, code: backendCode() });
   for (const feature of ["Data", "Auth", "Api", "Account", "Devices", "Sites", "Admin", "Distribution", "Payments", "Backups", "Phones", "Deployer", "Releaser"]) assert.ok(stack.node.tryFindChild(feature), feature);
+});
+
+test("the www redirect sends www's requests to the same path and query at the domain, and lets the domain's own through", () => {
+  const handler = new Function(`${wwwRedirect("oneprofileapp.com")}; return handler;`)() as (event: unknown) => { statusCode?: number; headers?: { location: { value: string } }; uri?: string };
+  const request = (host: string, uri: string, querystring: Record<string, { value: string }> = {}) => ({ request: { uri, querystring, headers: { host: { value: host } } } });
+  const www = handler(request("www.oneprofileapp.com", "/releases/latest.yml", { a: { value: "1" }, b: { value: "" } }));
+  assert.equal(www.statusCode, 301);
+  assert.equal(www.headers?.location.value, "https://oneprofileapp.com/releases/latest.yml?a=1&b");
+  assert.equal(handler(request("www.oneprofileapp.com", "/")).headers?.location.value, "https://oneprofileapp.com/");
+  for (const host of ["oneprofileapp.com", "d1szvn61jilevt.cloudfront.net"]) assert.equal(handler(request(host, "/index.html")).uri, "/index.html", host);
 });

@@ -14,7 +14,7 @@ import { PLATFORMS, RELEASES, stackOutputs } from "./release.mjs";
  * PQ_ENV's downloads bucket (dev by default) as its index.html, which its CloudFront distribution
  * serves at its root (lib/distribution.ts):
  *
- *   <downloadsUrl>/
+ *   <downloadsUrl>/, and in prod https://oneprofileapp.com/ (its domain, the same distribution)
  *
  *   PQ_ENV=dev npm run download-page [-- --dry-run]
  *

@@ -724,8 +724,9 @@ in userData. Apps before 1.2.8 never show it.
 
 ### The download page
 
-The page to send people to for the app: `<DownloadsUrl>/` (the distribution's root, its default
-root object `index.html`). It says what OneProfile is, has a button for each platform's newest
+The page to send people to for the app: <https://oneprofileapp.com/> in prod (its domain, below),
+and `<DownloadsUrl>/` in every environment (the distribution's root, its default root object
+`index.html`). It says what OneProfile is, has a button for each platform's newest
 installer with its version, says how to open an app Apple and Microsoft don't know (the steps above,
 in section 12), and links the terms and privacy pages. `npm run download-page`
 (`scripts/download-page.mjs`, its wording in `COPY`) renders it in the terms' style and uploads it;
@@ -743,6 +744,43 @@ script reads each version from the update feed beside them (`releases/latest.yml
 newest installers, and say "Latest version". It loads nothing from anywhere else: no font, image,
 analytics or pixel. It is cached 5 minutes, and the feeds a minute, so a release shows on it within
 a minute.
+
+### The download page's domain
+
+Prod's downloads distribution also answers at `oneprofileapp.com` and `www.oneprofileapp.com`
+(`domain` in `infra/lib/environments.ts`; dev and staging have none), and `www` redirects to the
+same path at `oneprofileapp.com` (a CloudFront Function, `wwwRedirect` in
+`infra/lib/distribution.ts`). The installers, feeds and pages are the same files at either
+address. The app and its links keep `<DownloadsUrl>` (CloudFront's own domain), which goes on
+answering, so no installed app changes.
+
+The domain is registered at Cloudflare, and its DNS stays there: the stack makes no DNS record.
+Its certificate, for both names, is requested by hand in ACM in us-east-1, the region CloudFront
+takes certificates from, and `environments.ts` names it by its id alone. A deploy with the domain
+fails until the certificate is issued, so set it up in this order:
+
+1. ACM's two validation records, in Cloudflare's DNS for `oneprofileapp.com`: each a **CNAME**,
+   **DNS only** (grey cloud), as ACM shows them:
+
+   ```sh
+   aws acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:us-east-1:<account>:certificate/4e5323bc-3983-4e43-a8d4-84f3b66ee51b \
+     --query 'Certificate.[Status, DomainValidationOptions[].ResourceRecord]'
+   ```
+
+   Wait for `ISSUED` (minutes, once Cloudflare serves the records). Keep the records: ACM renews
+   the certificate through them.
+2. Deploy prod (section 15), which adds the names to the distribution.
+3. The site's two records in Cloudflare, each **DNS only** (grey cloud: Cloudflare's proxy in
+   front of CloudFront would put its own certificate and caching in front of CloudFront's):
+
+   | Type | Name | Target |
+   | --- | --- | --- |
+   | CNAME | `oneprofileapp.com` (`@`) | prod's CloudFront domain, `d1szvn61jilevt.cloudfront.net` (Cloudflare flattens a CNAME at the apex) |
+   | CNAME | `www` | `d1szvn61jilevt.cloudfront.net` |
+
+4. Check: `curl -sI https://oneprofileapp.com/` answers `200` with `text/html`, and
+   `curl -sI https://www.oneprofileapp.com/legal/privacy-policy.html` answers `301` to
+   `https://oneprofileapp.com/legal/privacy-policy.html`.
 
 ## 14. Administering accounts
 
