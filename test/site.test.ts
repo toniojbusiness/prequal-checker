@@ -102,7 +102,7 @@ test("the contact page lists Telegram's group and channel, @toniojx and Reddit, 
     ["https://t.me/+A3qY5fmFPKExNWM5", out, "Join the community group"],
     ["https://t.me/cpnclarityhub", out, "Follow updates on Telegram"],
     ["https://t.me/toniojx", out, "@toniojx on Telegram"],
-    ["https://www.reddit.com/user/tonioreign/", out, "u/tonioreign on Reddit"],
+    ["https://www.reddit.com/user/toniojbusiness/", out, "u/toniojbusiness on Reddit"],
   ]);
   assert.doesNotMatch(contact, /<form|<input|mailto:|@[a-z0-9-]+\.[a-z]/i);
   assert.ok(readFileSync("legal/terms-of-service.md", "utf8").includes("@toniojx (https://t.me/toniojx)"), "the terms' own contact");
