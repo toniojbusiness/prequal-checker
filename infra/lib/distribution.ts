@@ -15,7 +15,8 @@ import type { FeatureProps } from "./feature.ts";
  *   releases/OneProfile-<version>-...             each release's installers, never overwritten
  *   releases/OneProfile-latest-...                the newest installer under a name that stays, to link to
  *   legal/<name>.html, legal/<version>/<name>.html the terms and privacy pages (scripts/legal.mjs), cached as they say (5 minutes)
- *   index.html                                    the download page (scripts/download-page.mjs), served at the distribution's root
+ *   index.html, downloads, contact                the site's pages (scripts/site.mjs), index.html served at the distribution's root
+ *   site/<name>-<hash>.webp                       its pictures, never overwritten
  *
  * What changes from release to release (every name with "latest" in it) is cached a minute; the
  * rest a day by default, and as long as its Cache-Control says (a year, for an installer).
@@ -23,7 +24,7 @@ import type { FeatureProps } from "./feature.ts";
  * Where the environment has a domain (config.domain: prod's oneprofileapp.com), the distribution
  * answers at it and its www name too, with the certificate requested for both in ACM, and the www
  * name redirects to the domain (WWW_REDIRECT). The app and its links keep CloudFront's own domain
- * (url), which goes on answering: the domain is the download page's address.
+ * (url), which goes on answering: the domain is the site's address.
  */
 /** A CloudFront Function, on every request: one to the www name is sent, permanently, to the same path at `domain`. */
 export function wwwRedirect(domain: string): string {
@@ -92,7 +93,7 @@ export class Distribution extends Construct {
     this.distribution = new CloudFrontDistribution(this, "Cdn", {
       comment: `${prefix}: installers and updates`,
       defaultBehavior: behavior(CachePolicy.CACHING_OPTIMIZED),
-      // The download page, at the distribution's root (its address, with no file name in it).
+      // The site's home page, at the distribution's root (its address, with no file name in it).
       defaultRootObject: "index.html",
       additionalBehaviors: { "*latest*": behavior(changing) },
       // North America and Europe's edges: the cheapest class, and where the customers are.

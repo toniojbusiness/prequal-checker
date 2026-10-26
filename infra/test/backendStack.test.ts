@@ -618,7 +618,7 @@ for (const name of ENVIRONMENTS) {
       assert.equal(config.ViewerCertificate, undefined, "CloudFront's own certificate");
       template.resourceCountIs("AWS::CloudFront::Function", 0);
     }
-    assert.equal(config.DefaultRootObject, "index.html", "the download page at its root");
+    assert.equal(config.DefaultRootObject, "index.html", "the site's home page at its root");
     assert.equal(config.PriceClass, "PriceClass_100");
     assert.equal(config.Origins.length, 1);
     assert.ok(config.Origins[0]?.OriginAccessControlId, "origin access control");
@@ -793,8 +793,8 @@ for (const name of ENVIRONMENTS) {
     const downloadsAccess = downloads.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource }));
     const objects = (prefix: string) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${prefix}/*`]] });
     assert.deepEqual(downloadsAccess, [
-      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing"), { "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, "/index.html"]] }, objects("phone")] },
-    ], "the terms, the billing pages, the download page and the phone app: nothing else of the bucket (the releases are the releaser's), and no delete");
+      { actions: ["s3:PutObject"], resource: [objects("legal"), objects("billing"), ...["index.html", "downloads", "contact"].map((key) => ({ "Fn::Join": ["", [{ "Fn::GetAtt": ["DownloadsBucket", "Arn"] }, `/${key}`]] })), objects("site"), objects("phone")] },
+    ], "the terms, the billing pages, the site's pages and pictures and the phone app: nothing else of the bucket (the releases are the releaser's), and no delete");
     // Nothing of the account's but the stack's own and what the CDK's bootstrap made.
     for (const statement of statements) {
       const resource = JSON.stringify(statement.Resource);
