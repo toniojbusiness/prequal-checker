@@ -17,6 +17,7 @@ import type { FeatureProps } from "./feature.ts";
  *   legal/<name>.html, legal/<version>/<name>.html the terms and privacy pages (scripts/legal.mjs), cached as they say (5 minutes)
  *   index.html, downloads, contact                the site's pages (scripts/site.mjs), index.html served at the distribution's root
  *   site/<name>-<hash>.webp                       its pictures, never overwritten
+ *   ads/reddit/<file>                             the Reddit ads' videos and pictures (scripts/site.mjs), which the Ads API copies
  *
  * What changes from release to release (every name with "latest" in it) is cached a minute; the
  * rest a day by default, and as long as its Cache-Control says (a year, for an installer).
