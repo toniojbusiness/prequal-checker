@@ -146,6 +146,8 @@ const api: Api = {
   // Asked once, as the sidebar loads, before anything of it is drawn in it.
   language: ipcRenderer.sendSync("language:get"),
   setLanguage: (language) => ipcRenderer.invoke("language:set", language),
+  getImproveSites: () => ipcRenderer.invoke("improve-sites:get"),
+  setImproveSites: (on) => ipcRenderer.invoke("improve-sites:set", on),
   warnings: () => ipcRenderer.invoke("app:warnings"),
   background: () => ipcRenderer.invoke("background:get"),
   backendStatus: () => ipcRenderer.invoke("backend:status"),

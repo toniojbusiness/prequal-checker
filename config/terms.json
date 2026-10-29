@@ -1,6 +1,7 @@
 {
-  "$comment": "The terms of service and privacy policy customers accept, the one place they are written: the current version, which the backend asks every account to have accepted (POST /terms, GET /me), and where the documents are under each environment's downloads URL (its CloudFront distribution, config/backend.json's downloadsUrl), which the app's sign-up links and the backend answers with the terms. The backend and the app are both built with it. A new version is asked for at each account's next sign-in.",
-  "version": "2026-11",
+  "$comment": "The terms of service and privacy policy customers accept, the one place they are written: the current version, which the backend asks every account to have accepted (POST /terms, GET /me), and where the documents are under each environment's downloads URL (its CloudFront distribution, config/backend.json's downloadsUrl), which the app's sign-up links and the backend answers with the terms. siteOutcomes is the first version whose privacy policy says a customer's app tells the backend how its runs' sites ended (POST /site-outcomes): the app sends them, and the backend takes them, only for an account that accepted it or a later one. The backend and the app are both built with it. A new version is asked for at each account's next sign-in.",
+  "version": "2026-12",
+  "siteOutcomes": "2026-12",
   "documents": {
     "termsOfService": "legal/terms-of-service.html",
     "privacyPolicy": "legal/privacy-policy.html"

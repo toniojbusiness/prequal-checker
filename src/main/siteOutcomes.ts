@@ -1,5 +1,4 @@
 import type { Need, SiteOutcomeKind, SiteProblem, YoloState } from "../shared/types";
-import type { BackendEnvironment } from "./api/config";
 import { scrub, type ScrubContext } from "./report";
 
 /**
@@ -12,13 +11,6 @@ import { scrub, type ScrubContext } from "./report";
  * value typed (text in double quotes, or after "says:"), every link but its host, and anything past
  * REASON_LENGTH. Nothing says which account, profile or run it was.
  */
-
-/**
- * The environments whose customer builds tell their runs' outcomes: not prod yet, whose privacy
- * policy (legal/privacy-policy.md, 2026-11) says a customer's results stay on their computer.
- * Prod joins with the policy that says it sends them, which its customers accept first.
- */
-export const OUTCOME_ENVIRONMENTS: readonly BackendEnvironment[] = ["dev", "staging"];
 
 /** The longest reason sent: the backend's REASON_LENGTH. */
 export const REASON_LENGTH = 200;

@@ -152,18 +152,21 @@ test("the bundled POST /reports counts the report and indexes it in one transact
   assert.deepEqual([sent[1]?.body.userId, sent[1]?.body.note, sent[1]?.body.logs], ["user-123", "It froze", report.logs]);
 });
 
-test("the bundled POST /site-outcomes, the problem reports' function's too, counts the account's day and adds each site's, through the SDK it carries, from any app version", async () => {
+test("the bundled POST /site-outcomes, the problem reports' function's too, reads the account's terms, counts its day and adds each site's, through the SDK it carries, from any app version", async () => {
   sent.length = 0;
   const outcomes = { app: { version: "1.2.9", platform: "win32" }, outcomes: [{ siteId: "acme-signup", catalog: CATALOG_VERSION, kind: "failed", category: "page-changed", reason: 'Couldn\'t find the "Join" button' }, { siteId: "zen-signup", catalog: CATALOG_VERSION, kind: "made" }] };
   process.env.MIN_APP_VERSION_PARAMETER = "/prequal-checker/test/min-app-version";
+  accepted = CURRENT_TERMS;
   let response;
   try {
     response = await (await bundled("reportsCreate"))(signedIn("POST /site-outcomes", { sub: "user-123", token_use: "access" }, { body: JSON.stringify(outcomes), headers: { "x-app-version": "1.2.2", "x-installation-id": INSTALLATION } }));
   } finally {
     delete process.env.MIN_APP_VERSION_PARAMETER;
+    accepted = "2025-01";
   }
   assert.equal(response.statusCode, 202, response.body);
-  assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.UpdateItem", "DynamoDB_20120810.UpdateItem", "DynamoDB_20120810.UpdateItem"]);
+  assert.deepEqual(sent.map((call) => call.target), ["DynamoDB_20120810.GetItem", "DynamoDB_20120810.UpdateItem", "DynamoDB_20120810.UpdateItem", "DynamoDB_20120810.UpdateItem"]);
+  sent.shift();
   assert.deepEqual(sent[0]?.body.Key, { PK: { S: "SITEOUTCOMELIMIT#user-123" }, SK: { S: `DAY#${new Date().toISOString().slice(0, 10)}` } });
   assert.deepEqual(sent.slice(1).map((call) => (call.body.Key as { SK: { S: string } }).SK.S.replace(/^DAY#[\d-]+#/, "")).sort(), ["SITE#acme-signup", "SITE#zen-signup"]);
 });

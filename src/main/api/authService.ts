@@ -10,7 +10,7 @@ import type { BackendConfig } from "./config";
 import type { EmailChanged, EmailCodeSent, Me, TermsAccepted } from "./contract";
 import { referralCodeOf } from "./rewardsService";
 import { cognitoTimestamp, deviceSecret, SrpSession } from "../../shared/srp";
-import { documentUrl, TERMS } from "./terms";
+import { agreesToOutcomes, documentUrl, TERMS } from "./terms";
 
 /**
  * Signing in to the OneProfile account, with Cognito's user pool (docs/aws-architecture.md,
@@ -126,8 +126,8 @@ export class AuthService {
   private access: { token: string; expiresAt: number; refreshToken: string } | null = null;
   private refreshing: Promise<string | null> | null = null;
   private checking: Promise<void> | null = null;
-  /** The signed-in account's terms, as GET /me said them, for the refresh token they were asked with. */
-  private terms: { refreshToken: string; state: "accepted" | "required"; current: string } | null = null;
+  /** The signed-in account's terms, as GET /me said them, for the refresh token they were asked with: the current version, and the one the account last accepted (null for none). */
+  private terms: { refreshToken: string; state: "accepted" | "required"; current: string; accepted: string | null } | null = null;
   private lastEmail: string | null = null;
   /** The account this process made, by its email: its first sign-in shows its trial before the app (accessGate.ts). */
   private madeHere: string | null = null;
@@ -172,8 +172,17 @@ export class AuthService {
   /** The account for the sidebar. */
   view(): AuthView {
     const session = this.read().session;
-    const terms = session && this.terms?.refreshToken === session.refreshToken ? this.terms.state : session ? "unknown" : null;
-    return { available: !!this.cognito, email: session?.email ?? null, step: session ? null : stepOf(this.flow), terms, lastEmail: this.lastEmail, notice: this.notice, emailChange: session ? changeStepOf(this.emailChange) : null };
+    const known = session && this.terms?.refreshToken === session.refreshToken ? this.terms : null;
+    const terms = known ? known.state : session ? "unknown" : null;
+    // An account that accepted a version before the one that sends its sites' outcomes is told what changed as it is asked for it.
+    const outcomesAsked = known?.state === "required" && known.accepted !== null && !agreesToOutcomes(known.accepted) && agreesToOutcomes(known.current);
+    return { available: !!this.cognito, email: session?.email ?? null, step: session ? null : stepOf(this.flow), terms, ...(outcomesAsked ? { termsChange: "site-outcomes" as const } : {}), lastEmail: this.lastEmail, notice: this.notice, emailChange: session ? changeStepOf(this.emailChange) : null };
+  }
+
+  /** The terms version the signed-in account accepted, while it is the current one: null signed out, not known yet, or with a newer one to accept. */
+  acceptedTerms(): string | null {
+    const session = this.read().session;
+    return session && this.terms?.refreshToken === session.refreshToken && this.terms.state === "accepted" ? this.terms.accepted : null;
   }
 
   /**
@@ -319,7 +328,7 @@ export class AuthService {
     const version = this.terms?.refreshToken === session.refreshToken ? this.terms.current : TERMS.version;
     try {
       const answer = await api.post<TermsAccepted>("/terms", { version });
-      this.terms = { refreshToken: session.refreshToken, state: answer.terms.accepted === answer.terms.current ? "accepted" : "required", current: answer.terms.current };
+      this.terms = { refreshToken: session.refreshToken, state: answer.terms.accepted === answer.terms.current ? "accepted" : "required", current: answer.terms.current, accepted: answer.terms.accepted };
     } catch {
       throw new AuthProblem(msg("Your agreement couldn't be recorded: the backend didn't answer. Check your internet connection and try again."));
     }
@@ -638,11 +647,11 @@ export class AuthService {
       if (session.billingEmailPending) void this.syncBillingEmail(api);
       if (!me.terms) return;
       const { current, accepted } = me.terms;
-      this.terms = { refreshToken: session.refreshToken, state: accepted === current ? "accepted" : "required", current };
+      this.terms = { refreshToken: session.refreshToken, state: accepted === current ? "accepted" : "required", current, accepted };
       const ticked = this.agreed;
       if (this.terms.state === "required" && ticked && ticked.email === emailOf(session.email) && ticked.version === current) {
         const answer = await api.post<TermsAccepted>("/terms", { version: current });
-        this.terms = { ...this.terms, state: answer.terms.accepted === answer.terms.current ? "accepted" : "required" };
+        this.terms = { ...this.terms, state: answer.terms.accepted === answer.terms.current ? "accepted" : "required", accepted: answer.terms.accepted };
         this.agreed = null;
         // A new account, its terms accepted: the friend's code it was made with is entered now, before any plan.
         if (ticked.referral) await this.options.referred?.(ticked.referral).catch(() => undefined);

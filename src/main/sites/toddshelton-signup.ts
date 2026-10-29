@@ -1,19 +1,7 @@
-import { fillSteps } from "../adapters/stepFiller";
-import type { SignupAdapter } from "../adapters/types";
+import { shopifyAccountsSignup } from "./families/shopify-accounts";
 
 /**
- * Todd Shelton's own site: first and last name, email and password twice; "Create account" makes
- * it.
+ * Todd Shelton moved its own sign-up form to Shopify's new customer accounts, at
+ * account.toddshelton.com (October 2026): its /profile sends a visitor on to the email page.
  */
-export default {
-  kind: "signup",
-  id: "toddshelton-signup",
-  name: "Todd Shelton",
-  startUrl: "https://toddshelton.com/profile/signup",
-  allowedDomains: ["toddshelton.com"],
-  async fill(ctx) {
-    await ctx.cdp.waitFor('input#passwordConfirm', 30_000);
-    // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: 'form:has(input#passwordConfirm)', maxSteps: 2 });
-  },
-} satisfies SignupAdapter;
+export default shopifyAccountsSignup("toddshelton-signup", "Todd Shelton", "toddshelton.com", "account.toddshelton.com");

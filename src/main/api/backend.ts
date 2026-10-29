@@ -23,6 +23,7 @@ import { RunService } from "./runService";
 import { SessionService } from "./sessionService";
 import { SiteOutcomeService } from "./siteOutcomeService";
 import { SitesService } from "./sitesService";
+import { agreesToOutcomes } from "./terms";
 import { StatusService } from "./statusService";
 import { SubscriptionService } from "./subscriptionService";
 import { TesterService } from "./testerService";
@@ -48,6 +49,8 @@ export interface BackendOptions {
   busy?: () => boolean;
   /** What a site outcome's reason is scrubbed of as it is sent (report.ts' scrub): every value saved on the computer, the account's email. None: nothing but the shapes scrub knows. */
   scrubContext?: () => ScrubContext;
+  /** Whether Help improve sites is on (improveSites.ts): site outcomes are sent only while it is, and the account agreed to them. None: on. */
+  improveSites?: () => boolean;
   /** Opens a page in the system's browser (Stripe's, for the billing buttons): Electron's shell.openExternal, from main. */
   openUrl?: (url: string) => Promise<void>;
   fetch?: typeof fetch;
@@ -157,6 +160,7 @@ export class Backend {
     this.reports = new ReportService(this.api, open, { signedIn: () => this.auth.signedIn(), installationId: () => this.device.installationId() });
     this.outcomes = new SiteOutcomeService(this.api, {
       signedIn: () => this.auth.signedIn(),
+      allowed: () => agreesToOutcomes(this.auth.acceptedTerms()) && (options.improveSites?.() ?? true),
       app: { version: options.appVersion, platform: process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux" },
       context: options.scrubContext ?? (() => ({ secrets: [], home: "" })),
       ...(options.log ? { log: options.log } : {}),

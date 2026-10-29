@@ -1,7 +1,7 @@
 ---
 title: Terms of Service
-version: 2026-11
-effective: 2026-10-18
+version: 2026-12
+effective: 2026-10-29
 status: final
 ---
 
@@ -13,7 +13,7 @@ By ticking "I agree to the Terms of Service and Privacy Policy" when you create 
 
 OneProfile is an app you install on your own computer. You enter a profile (a person's name, date of birth, Social Security number, address, income, driver's license and similar details) once, and the app uses it to fill in sign-up forms and prequalification checks on third-party websites (stores, card issuers, lenders and other businesses that are not us, "Third-Party Sites"), in a browser window inside the app.
 
-- **It runs on your computer.** The app stores your profile, the passwords it creates or you save for Third-Party Sites, your Gmail connection and your results on your computer, encrypted with your operating system's key. They are not sent to our servers, unless you turn on backup, which sends your profiles encrypted on your computer with a passphrase only you know, so we can't read them. Our servers handle your account, your subscription, your devices and any backup, as the Privacy Policy explains.
+- **It runs on your computer.** The app stores your profile, the passwords it creates or you save for Third-Party Sites, your Gmail connection and your results on your computer, encrypted with your operating system's key. They are not sent to our servers, unless you turn on backup, which sends your profiles encrypted on your computer with a passphrase only you know, so we can't read them. The app does tell us how each site's run ended, with your details taken out and nothing that names you, so we can fix sites that stop working, unless you turn off Help improve sites. Our servers handle your account, your subscription, your devices, any backup and those site outcomes, as the Privacy Policy explains.
 - **It acts on your instructions.** Each run, whether of one site or many in a row, happens because you start it. When you run a site, the app sends that site the parts of your profile its form asks for, from your computer, as you would by typing them yourself. You are the one submitting each form, through the app. Likewise, if you turn on Inbox cleanup, the app unsubscribes you from the marketing email of the sites it signed you up for when you click **Clean up now** or, if you choose, after each scheduled run; each unsubscribe is your own request, sent from your computer to the email's sender.
 - **It is not a lender, broker or credit bureau.** We don't make credit decisions, arrange credit, recommend products, or give financial, legal or tax advice. Any offer, approval, account or decline comes from the Third-Party Site, under its own terms.
 

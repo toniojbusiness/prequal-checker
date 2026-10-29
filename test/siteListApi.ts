@@ -176,6 +176,8 @@ const api: Api = {
   setTheme: async () => {},
   language: "en",
   setLanguage: async () => {},
+  getImproveSites: async () => ({ offered: false, on: true }),
+  setImproveSites: async (on) => ({ offered: false, on }),
   warnings: async () => [],
   onWarning: on("warning"),
   background: async () => null,

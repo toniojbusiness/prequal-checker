@@ -1174,6 +1174,16 @@ export interface KeychainApi {
 }
 
 /**
+ * Help improve sites, as the Account card shows it: offered in a customer build whose account
+ * accepted the privacy policy that says its runs' sites' outcomes are sent (config/terms.json's
+ * siteOutcomes), and whether it is on (on unless turned off on this computer).
+ */
+export interface ImproveSitesView {
+  offered: boolean;
+  on: boolean;
+}
+
+/**
  * The OneProfile account, for the sidebar's Account card (src/main/api/authService.ts): who is signed
  * in and where a sign-up, sign-in or password reset is. Never a token, a password or a code.
  */
@@ -1186,6 +1196,12 @@ export interface AuthView {
   step: AuthStep | null;
   /** Signed in: whether the current terms are accepted, asked for now ("required"), or not known yet ("unknown"). */
   terms: "accepted" | "required" | "unknown" | null;
+  /**
+   * With terms asked for, what changed since the version the account last accepted, which the
+   * screen asking for them says: "site-outcomes", the app now tells OneProfile how each site's run
+   * ended (privacy policy, "Site outcomes"). Absent for a first acceptance or another change.
+   */
+  termsChange?: "site-outcomes";
   /** The email the last flow was for, to fill the sign-in form with. */
   lastEmail: string | null;
   /** Something the user should know that no request of theirs answered: a password changed, a sign-in that ended. */
@@ -2006,6 +2022,10 @@ export interface Api {
   readonly language: AppLanguage;
   /** Saves the app's language for this computer, the main process's words (its menu, notifications) taking it at once: the sidebar reloads in it. */
   setLanguage(language: AppLanguage): Promise<void>;
+  /** Help improve sites, the Account card's switch (src/main/improveSites.ts). */
+  getImproveSites(): Promise<ImproveSitesView>;
+  /** Turns Help improve sites on or off on this computer, from now on: off, the outcomes waiting are dropped. */
+  setImproveSites(on: boolean): Promise<ImproveSitesView>;
   /** What went wrong in the app this session, oldest first, in words for the user: a save that failed, a record that couldn't be read. */
   warnings(): Promise<string[]>;
   onWarning(callback: (message: string) => void): void;

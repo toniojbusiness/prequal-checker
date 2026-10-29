@@ -26,6 +26,12 @@ interface Queued extends Outcome {
 export interface SiteOutcomeServiceOptions {
   /** Whether an account is signed in: outcomes wait until one is, as the route needs its token. */
   signedIn: () => boolean;
+  /**
+   * Whether outcomes may be sent now: the signed-in account accepted the privacy policy that says
+   * they are (config/terms.json's siteOutcomes), and Help improve sites is on. Until then none is
+   * kept, and those waiting when it turns false are dropped, never sent.
+   */
+  allowed: () => boolean;
   /** The app's version and platform, sent with each request. */
   app: SiteOutcomesBody["app"];
   /** What every reason is scrubbed of as it is sent (report.ts' scrub): every value saved on the computer, the account's email, the home folder. */
@@ -63,7 +69,7 @@ export class SiteOutcomeService {
 
   /** Waits to send `outcome` of `siteId`, run from catalog `catalog` (a test run's when `test`). */
   add(siteId: string, catalog: string | null, test: boolean, outcome: Outcome): void {
-    if (!this.api || this.now() < this.fullUntil) return;
+    if (!this.api || this.now() < this.fullUntil || !this.options.allowed()) return;
     this.queue.push({ ...outcome, siteId, catalog, test, tries: 0 });
     if (this.queue.length > QUEUE_MOST) this.queue.splice(0, this.queue.length - QUEUE_MOST);
     if (this.queue.length >= OUTCOMES_PER_REQUEST) void this.flush();
@@ -108,6 +114,10 @@ export class SiteOutcomeService {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     if (!this.api || !this.queue.length || !this.options.signedIn()) return;
+    if (!this.options.allowed()) {
+      this.queue = [];
+      return;
+    }
     const taken = this.queue;
     this.queue = [];
     const context = this.options.context();
