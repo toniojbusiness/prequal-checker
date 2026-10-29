@@ -14,7 +14,7 @@ export default {
   id: "scotts-signup",
   name: "Scotts Miracle-Gro",
   startUrl: "https://scottsmiraclegro.com/login",
-  allowedDomains: ["scottsmiraclegro.com"],
+  allowedDomains: ["scottsmiraclegro.com", "pingone.com"],
   category: "services",
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail|username/i);

@@ -12,7 +12,7 @@ export default {
   id: "yogasix-signup",
   name: "YogaSix",
   startUrl: "https://members.yogasix.com/auth/register",
-  allowedDomains: ["yogasix.com"],
+  allowedDomains: ["yogasix.com", "xpoprod.com"],
   category: "fitness",
   platform: "xponential",
   async fill(ctx) {

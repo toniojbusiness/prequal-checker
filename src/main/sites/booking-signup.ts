@@ -61,7 +61,7 @@ export default {
   id: "booking-signup",
   name: "Booking.com",
   startUrl: "https://account.booking.com/sign-in",
-  allowedDomains: ["booking.com"],
+  allowedDomains: ["booking.com", "bstatic.com"],
   testRunSideEffect: "emails a 6-character code to your email",
   emailed: { from: ["booking.com"], code: CODE },
   async fill(ctx) {

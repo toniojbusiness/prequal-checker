@@ -18,7 +18,7 @@ export default {
   id: "midwayusa-signup",
   name: "MidwayUSA",
   startUrl: "https://www.midwayusa.com/account/authentication",
-  allowedDomains: ["midwayusa.com"],
+  allowedDomains: ["midwayusa.com", "mwstatic.com"],
   category: "retail-sports",
   async fill(ctx) {
     await declineCookies(ctx.cdp, { reject: /^accept & close$/i, timeoutMs: 5000 });

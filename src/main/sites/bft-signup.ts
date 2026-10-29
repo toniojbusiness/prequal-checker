@@ -13,7 +13,7 @@ export default {
   id: "bft-signup",
   name: "BFT (Body Fit Training)",
   startUrl: "https://members.bodyfittraining.com/auth/register",
-  allowedDomains: ["bodyfittraining.com"],
+  allowedDomains: ["bodyfittraining.com", "xpoprod.com"],
   category: "fitness",
   platform: "xponential",
   async fill(ctx) {

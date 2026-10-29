@@ -13,7 +13,7 @@ export default {
   id: "clubpilates-signup",
   name: "Club Pilates",
   startUrl: "https://members.clubpilates.com/auth/register",
-  allowedDomains: ["clubpilates.com"],
+  allowedDomains: ["clubpilates.com", "xpoprod.com"],
   category: "fitness",
   platform: "xponential",
   async fill(ctx) {

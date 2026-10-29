@@ -21,7 +21,7 @@ export default {
   id: "coasthotels-signup",
   name: "Coast Hotels (Coast Rewards)",
   startUrl: "https://www.coasthotels.com/guest-portal/sign-up",
-  allowedDomains: ["coasthotels.com"],
+  allowedDomains: ["coasthotels.com", "galaxy.tf"],
   category: "travel",
   emailed: { from: ["coasthotels.com"], link: "coasthotels.com" },
   async fill(ctx) {

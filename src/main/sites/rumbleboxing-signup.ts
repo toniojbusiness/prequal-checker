@@ -19,7 +19,7 @@ export default {
   id: "rumbleboxing-signup",
   name: "Rumble Boxing",
   startUrl: "https://members.rumbleboxinggym.com/auth/register",
-  allowedDomains: ["rumbleboxinggym.com"],
+  allowedDomains: ["rumbleboxinggym.com", "xpoprod.com"],
   category: "fitness",
   platform: "xponential",
   async fill(ctx) {

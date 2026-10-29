@@ -13,7 +13,7 @@ export default {
   id: "stretchlab-signup",
   name: "StretchLab",
   startUrl: "https://members.stretchlab.com/auth/register",
-  allowedDomains: ["stretchlab.com"],
+  allowedDomains: ["stretchlab.com", "xpoprod.com"],
   category: "fitness",
   platform: "xponential",
   async fill(ctx) {

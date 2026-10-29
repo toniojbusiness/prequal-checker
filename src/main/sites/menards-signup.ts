@@ -14,7 +14,7 @@ export default {
   id: "menards-signup",
   name: "Menards",
   startUrl: "https://www.menards.com/main/register.html",
-  allowedDomains: ["menards.com"],
+  allowedDomains: ["menards.com", "menardc.com"],
   async fill(ctx) {
     const form = "#createAccountForm";
     await ctx.cdp.waitFor(`${form} input[type="password"]`, 30_000);

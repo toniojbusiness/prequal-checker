@@ -16,7 +16,7 @@ export default {
   id: "cyclebar-signup",
   name: "CycleBar",
   startUrl: "https://members.cyclebar.com/auth/register",
-  allowedDomains: ["cyclebar.com"],
+  allowedDomains: ["cyclebar.com", "xpoprod.com"],
   category: "fitness",
   platform: "xponential",
   async fill(ctx) {
