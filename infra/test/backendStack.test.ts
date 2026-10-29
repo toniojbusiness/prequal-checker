@@ -24,7 +24,7 @@ const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "de
 /** The phone companion's functions: the computer's routes, the phone app's, and the relay's own. */
 const PHONE_FUNCTIONS = FUNCTIONS.slice(FUNCTIONS.indexOf("phonePairingStart"));
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /profiles/release", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/accounts/{userId}/limits", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "GET /billing/switch", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "POST /account/email", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup", "POST /phone/pairing", "GET /phone/pairing", "DELETE /phone/pairing", "POST /phone/pairs", "GET /phone/pairs", "DELETE /phone/pairs/{pairId}", "POST /phone/relay/ticket", "POST /phone/relay/send", "GET /phone/app/pairing", "POST /phone/app/pairing", "DELETE /phone/app/pair", "POST /phone/app/ticket", "POST /phone/app/send"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /profiles/release", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/accounts/{userId}/limits", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "GET /billing/switch", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "POST /site-outcomes", "GET /account/data", "DELETE /account", "POST /account/email", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup", "POST /phone/pairing", "GET /phone/pairing", "DELETE /phone/pairing", "POST /phone/pairs", "GET /phone/pairs", "DELETE /phone/pairs/{pairId}", "POST /phone/relay/ticket", "POST /phone/relay/send", "GET /phone/app/pairing", "POST /phone/app/pairing", "DELETE /phone/app/pair", "POST /phone/app/ticket", "POST /phone/app/send"];
 /** The phone app's routes: its own client's tokens alone. */
 const PHONE_ROUTES = ROUTES.filter((key) => key.includes(" /phone/app/"));
 /** The relay's routes (the WebSocket API's). */
@@ -434,6 +434,26 @@ for (const name of ENVIRONMENTS) {
     assert.deepEqual(Object.entries(permissions(template)).filter(([, statements]) => statements.some((st) => st.actions.includes("cognito-idp:AdminDeleteUser"))).map(([fn]) => fn), [`prequal-checker-${name}-accountDelete`]);
     // Only the owner's invites, a tester's and a Business account's, may make an account.
     assert.deepEqual(Object.entries(permissions(template)).filter(([, statements]) => statements.some((st) => st.actions.includes("cognito-idp:AdminCreateUser"))).map(([fn]) => fn).sort(), [`prequal-checker-${name}-adminBusinessCreate`, `prequal-checker-${name}-adminTestersCreate`]);
+  });
+
+  test(`${name}: the site outcomes' route is the problem reports' function's, as the Site problems panel is the Runs panel's (GET /admin/runs?view=sites): no function or integration more, and the stack within CloudFormation's 500 resources`, () => {
+    const resources = template.toJSON().Resources as Record<string, { Type: string; Properties: Record<string, any> }>;
+    const functionOf = (key: string) => {
+      const target = String((route(template, key).Target as { "Fn::Join"?: [string, Array<{ Ref?: string }>] } | undefined)?.["Fn::Join"]?.[1]?.[1]?.Ref ?? "");
+      const uri = resources[target]?.Properties.IntegrationUri;
+      const fn = resources[uri?.["Fn::GetAtt"]?.[0]];
+      return fn?.Properties.FunctionName;
+    };
+    assert.equal(functionOf("POST /site-outcomes"), `prequal-checker-${name}-reportsCreate`);
+    assert.equal(functionOf("POST /reports"), `prequal-checker-${name}-reportsCreate`);
+    assert.equal(functionOf("GET /admin/runs"), `prequal-checker-${name}-adminRuns`);
+    // Through POST /reports' own integration, a resource fewer, with its own permission to invoke the function.
+    assert.deepEqual(route(template, "POST /site-outcomes").Target, route(template, "POST /reports").Target);
+    const invokes = Object.values(resources).filter((r) => r.Type === "AWS::Lambda::Permission" && JSON.stringify(r.Properties.SourceArn).includes("/*/*/site-outcomes"));
+    assert.equal(invokes.length, 1);
+    // Any app version's, as a problem report is: no minimum version is read for it.
+    assert.equal(route(template, "POST /site-outcomes").AuthorizationType, "JWT");
+    assert.ok(Object.keys(resources).length < 500, `${Object.keys(resources).length} resources`);
   });
 
   test(`${name}: each function of a route the app calls is told the minimum app version's parameter and may read it alone; Stripe's webhook, the triggers, the sweep, the problem reports (which any version sends), the phone app's routes (the one published) and the relay's aren't, and no deploy makes it`, () => {

@@ -4,6 +4,7 @@ import { callerOf, networkOf } from "../lib/caller.ts";
 import { json, jsonBody, route, timestamp } from "../lib/http.ts";
 import { log as defaultLog, type Log } from "../lib/log.ts";
 import { type Limit, LOG_COUNT, nextDayAt, NOTE_LENGTH, REPORT_BYTES, REPORT_LIMITS, reportOf, type ReportItem, type Reports, reportsFromEnvironment, type StoredReport } from "../lib/reports.ts";
+import { OUTCOMES_ROUTE, outcomesHandler } from "../lib/siteOutcomeRoutes.ts";
 
 /** What the route is given: the clock, the reports, the environment's name and the log. Tests give their own. */
 export interface ReportOptions {
@@ -87,4 +88,7 @@ export function createHandler(options: ReportOptions = {}) {
   );
 }
 
-export const handler = createHandler();
+/** This function serves POST /site-outcomes too (siteOutcomeRoutes.ts), with the table's updates both need. */
+const reports = createHandler();
+const outcomes = outcomesHandler();
+export const handler = (event: APIGatewayProxyEventV2WithJWTAuthorizer) => (event.requestContext.routeKey === OUTCOMES_ROUTE ? outcomes(event) : reports(event));

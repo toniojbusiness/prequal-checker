@@ -4,6 +4,8 @@
  * later is optional here, and a service reads only what it knows.
  */
 
+import type { SiteOutcomeCounts, SiteOutcomeKind, SiteProblem } from "../../shared/types";
+
 /** An account's state, as the backend works it out (docs/aws-architecture.md, "Account states"): OWNER and TESTER are the owner's and a tester's (step 7b). */
 export const ACCOUNT_STATES = ["TRIAL", "ACTIVE", "PAST_DUE", "CANCELLED", "EXPIRED", "DISABLED", "OWNER", "TESTER"] as const;
 export type AccountState = (typeof ACCOUNT_STATES)[number];
@@ -673,6 +675,39 @@ export interface AdminOverview {
 export interface AdminRuns {
   days: { day: string; runStarted: number; runRetries: number; runCharged: number; trialSignups: number }[];
   totals: { runStarted: number; runRetries: number; runCharged: number; chargedCents: number; refunded: number; declined: number; trialSignups: number };
+}
+
+/** POST /site-outcomes: a run's sites, as each ended (src/main/siteOutcomes.ts). */
+export interface SiteOutcomesBody {
+  app: { version: string; platform: "darwin" | "win32" | "linux" };
+  test: boolean;
+  outcomes: { siteId: string; catalog: string | null; kind: SiteOutcomeKind; category?: SiteProblem; reason?: string }[];
+}
+
+/** Its answer: how many were taken. */
+export interface SiteOutcomesTaken {
+  accepted: number;
+}
+
+/** GET /admin/runs?view=sites: the owner's alone. */
+export interface AdminSiteProblems {
+  test: boolean;
+  since: string;
+  days: number;
+  totals: SiteOutcomeCounts & { sites: number };
+  sites: {
+    siteId: string;
+    week: SiteOutcomeCounts;
+    recent: SiteOutcomeCounts;
+    usual: SiteOutcomeCounts;
+    recentRate: number | null;
+    usualRate: number | null;
+    changed: boolean;
+    categories: { category: SiteProblem; count: number }[];
+    samples: { at: string; kind: SiteOutcomeKind; category: SiteProblem; reason: string | null; appVersion: string; platform: string; catalog: string | null }[];
+    lastProblemAt: string | null;
+    lastCatalog: string | null;
+  }[];
 }
 
 /** An account, as GET /admin/customers lists it. */

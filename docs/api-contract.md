@@ -28,7 +28,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /admin/business/{userId}/price` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
 | `POST /admin/business/{userId}/end` | token, active device, session, owner | built with OneProfile Business | `business.ts` | `businessService.ts` |
 | `GET /admin/overview` | token, active device, session, owner | built with the Admin dashboard | `dashboard.ts` | `adminService.ts` |
-| `GET /admin/runs` | token, active device, session, owner | built with the Admin dashboard | `dashboard.ts` | `adminService.ts` |
+| `GET /admin/runs` | token, active device, session, owner | built with the Admin dashboard; `?view=sites` with site outcomes | `dashboard.ts` | `adminService.ts` |
 | `GET /admin/customers` | token, active device, session, owner | built with the Admin dashboard | `dashboard.ts` | `adminService.ts` |
 | `POST /site-requests` | token, active device, session | built with site requests | `siteRequests.ts` | `adminService.ts` |
 | `GET /admin/site-requests` | token, active device, session, owner | built with site requests | `siteRequests.ts` | `adminService.ts` |
@@ -37,6 +37,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /reports/signed-out` | open, installation in the body | built with problem reports | `reports.ts` | `reportService.ts` |
 | `GET /admin/reports` | token, active device, session, owner | built with problem reports | `reports.ts` | `adminService.ts` |
 | `GET /admin/reports/{reportId}` | token, active device, session, owner | built with problem reports | `reports.ts` | `adminService.ts` |
+| `POST /site-outcomes` | token | built with site outcomes, in the problem reports' function | `reports.ts` | `siteOutcomeService.ts` |
 | `POST /billing/checkout` | token, the terms, not disabled, not never billed | 8, built | `payments.ts` | `upgradeService.ts` |
 | `POST /billing/portal` | token | 8, built | `payments.ts` | `upgradeService.ts` |
 | `GET /billing/switch` | token, the terms, not disabled, not never billed | built with paying the difference to yearly | `payments.ts` | `upgradeService.ts` |
@@ -193,6 +194,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 404 | `business_not_found` | No Business invitation of that user id |
 | 404 | `report_not_found` | `GET /admin/reports/{reportId}` for a report there is no longer (kept 90 days), or an id that isn't one |
 | 413 | `report_too_large` | `POST /reports` or `/reports/signed-out` with a body past 256 KB; `maxBytes` |
+| 413 | `outcomes_too_large` | `POST /site-outcomes` with a body past 64 KB; `maxBytes` |
 | 404 | `site_request_not_found` | `POST /admin/site-requests/{domain}` for a domain no account asked for |
 | 409 | `device_limit_reached` | The plan's devices are all in use; `maxDevices` |
 | 409 | `swap_limit_reached` | No device removals left this month; `nextSwapAt` |
@@ -221,6 +223,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `run_begun` | `POST /runs/{runId}/refund` for a run whose first site started: it isn't refunded |
 | 429 | `reports_limit` | `POST /reports` or `/reports/signed-out` past the day's reports (UTC): 5 an account, 5 an installation, and signed out 10 a network and 100 from everyone; `limit` (`account`, `installation`, `network`, `signed-out`), `perDay`, `nextReportAt` (the next day's start) |
 | 429 | `site_requests_limit` | `POST /site-requests` past the account's 5 a day (24 hours on from each); `perDay`, `nextRequestAt` (when it may ask again) |
+| 429 | `site_outcomes_limit` | `POST /site-outcomes` past the account's 10,000 outcomes a UTC day; `perDay`, `nextAt` (the next day's start) |
 | 400 | `computer_unidentified` | `POST /referrals/claim` without a machine key (`X-Machine-Key`) |
 | 404 | `referral_code_unknown` | `POST /referrals/claim` with a code that is no account's |
 | 409 | `referral_exists` | `POST /referrals/claim` for an account that entered a referral code already |
@@ -942,11 +945,27 @@ started (`runStarted`, by each one's `startedAt`; its free retries apart, `runRe
 (`runCharged`, whose charge stands, by when it was paid), and the trial's sign-ups taken
 (`trialSignups`, by `takenAt`); and over the 30 days the same, with what the charges came to
 (`chargedCents`) and how many of the runs started were `refunded` or `declined`. No other plan's
-runs are recorded (`POST /runs` writes nothing for them), and no site's outcome: which sites fail or
-show bot checks stays on the customer's computer.
+runs are recorded (`POST /runs` writes nothing for them); how each site went is `?view=sites`'s.
 
 ```json
 200 { "days": [{ "day": "2026-09-16", "runStarted": 0, "runRetries": 0, "runCharged": 0, "trialSignups": 2 }, …], "totals": { "runStarted": 42, "runRetries": 5, "runCharged": 39, "chargedCents": 195000, "refunded": 2, "declined": 1, "trialSignups": 104 } }
+```
+
+**`GET /admin/runs?view=sites`** (`&test=true` for the test runs'): the Site problems panel, from
+the site outcomes the apps sent (`POST /site-outcomes`), a query of their partition rather than the
+whole table: `since` (the first of the `days`, 30, UTC), the `totals` of every site that ran
+(`sites`, and its runs `made`, `exists` (an account there already), `skipped`, `failed` and
+`needsYou`), and `sites`, at most 200: each site that went much worse than usual (`changed`: its
+last 3 days' runs made or found an account at least 30 points less often than the 27 days before,
+with 3 runs and 10 runs in them at least), the most first, then each with problems in the last 7
+days, those with the most failures (`failed` and `skipped`) first. Each has its counts for the
+`week`, the `recent` 3 days and its `usual`, `recentRate` and `usualRate` (the share made or
+found, null for none), the week's `categories` (most first), its latest `samples` (up to 5, newest
+first: `at`, `kind`, `category`, `reason`, `appVersion`, `platform`, `catalog`), `lastProblemAt`
+and `lastCatalog` (the catalog its latest run came from).
+
+```json
+200 { "test": false, "since": "2026-09-29", "days": 30, "totals": { "made": 812, "exists": 17, "skipped": 21, "failed": 64, "needsYou": 38, "sites": 143 }, "sites": [{ "siteId": "acme-signup", "week": { "made": 2, "exists": 0, "skipped": 0, "failed": 9, "needsYou": 0 }, "recent": { … }, "usual": { … }, "recentRate": 0.1, "usualRate": 0.95, "changed": true, "categories": [{ "category": "page-changed", "count": 8 }], "samples": [{ "at": "2026-10-28T13:00:00Z", "kind": "failed", "category": "page-changed", "reason": "Couldn't find the \"…\" button", "appVersion": "1.3.7", "platform": "darwin", "catalog": "20261027T120000Z-3fa9c2b41d07" }], "lastProblemAt": "2026-10-28T13:00:00Z", "lastCatalog": "20261027T120000Z-3fa9c2b41d07" }] }
 ```
 
 Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
@@ -1080,6 +1099,30 @@ Token, active device, the account checks, session, owner. A report whole, as kep
 ```
 
 Errors: `404 report_not_found`, `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
+
+### `POST /site-outcomes`
+
+Token, nothing more: no account, device or session checks, and no `426 update_required` (an older
+app's outcomes say the same). A customer's app says how its runs' sites ended (aws-architecture.md,
+"Site outcomes, as built"): the `app`'s `version` and `platform`, whether these are `test` runs'
+(the app's test mode, which submits nothing: kept apart), and 1 to 50 `outcomes`, each a site's
+`siteId` (its file's name), the `catalog`'s version it ran from (or null), its `kind` (`made`,
+`account-exists`, `skipped`, `failed`, `needs-you`) and, for a kind that made no account, its
+`category` (`bot-check`, `blocked`, `access-denied`, `spam-filter`, `timeout`, `network`,
+`page-changed`, `code`, `question`, `review`, `error`) and optionally its `reason` (up to 400
+characters, kept as at most 200). The app scrubs the reason first (no profile value, email, code,
+page text, or link's path or query); the backend takes out text in double quotes, email
+addresses, links' paths and queries and runs of 4 digits or more again. Nothing names the account,
+profile or run: each outcome is added to its site's counts for the UTC day, with a few of its
+latest reasons, kept 30 days. Each UTC day, 10,000 outcomes an account (`429 site_outcomes_limit`),
+counted in an item of its own kept two days. Its reasons are never logged.
+
+```json
+{ "app": { "version": "1.3.7", "platform": "darwin" }, "test": false, "outcomes": [{ "siteId": "acme-signup", "catalog": "20261027T120000Z-3fa9c2b41d07", "kind": "failed", "category": "page-changed", "reason": "Couldn't find the \"…\" button" }, { "siteId": "zen-signup", "catalog": "20261027T120000Z-3fa9c2b41d07", "kind": "made" }] }
+202 { "accepted": 2 }
+```
+
+Errors: `400 bad_request`, `401 access_token_required`, `413 outcomes_too_large`, `429 site_outcomes_limit`.
 
 ### `POST /billing/checkout`
 

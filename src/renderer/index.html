@@ -342,6 +342,15 @@
               </header>
               <div id="runs-body" class="figures"></div>
             </section>
+            <!-- How sites went in customers' runs: those worse than usual, and those failing most this week (siteProblems.ts). -->
+            <section class="admin-panel" id="problems-card" aria-labelledby="problems-title" hidden>
+              <header class="admin-panel-head">
+                <h2 id="problems-title">Site problems</h2>
+                <p class="testers-summary" id="problems-summary" role="status"></p>
+              </header>
+              <p class="admin-panel-intro">How sites went in customers' runs over the last 30 days: those going much worse than usual first, then those with the most problems this week, with why. Each app sends how each site ended, without profile details, emails, codes, page text or links' details. Kept 30 days.</p>
+              <div id="problems-body" class="testers-body"></div>
+            </section>
             <!-- Every account: its plan, state and computers, searched by email (customers.ts). -->
             <section class="admin-panel" id="customers-card" aria-labelledby="customers-title" hidden>
               <header class="admin-panel-head">

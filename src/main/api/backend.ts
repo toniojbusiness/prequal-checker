@@ -1,6 +1,7 @@
 import path from "node:path";
 import { registryOf } from "../catalog";
 import type { Vault } from "../profiles";
+import type { ScrubContext } from "../report";
 import { AccessGate } from "./accessGate";
 import { AccountDataService } from "./accountDataService";
 import { AdminService, SiteRequestService } from "./adminService";
@@ -20,6 +21,7 @@ import { PromotionService } from "./promotionService";
 import { RewardsService } from "./rewardsService";
 import { RunService } from "./runService";
 import { SessionService } from "./sessionService";
+import { SiteOutcomeService } from "./siteOutcomeService";
 import { SitesService } from "./sitesService";
 import { StatusService } from "./statusService";
 import { SubscriptionService } from "./subscriptionService";
@@ -44,6 +46,8 @@ export interface BackendOptions {
   log?: (line: string) => void;
   /** Whether a site's run (or a YOLO run) is going: a trial's last sign-ups finish before the gate shows the plan choice (accessGate.ts). */
   busy?: () => boolean;
+  /** What a site outcome's reason is scrubbed of as it is sent (report.ts' scrub): every value saved on the computer, the account's email. None: nothing but the shapes scrub knows. */
+  scrubContext?: () => ScrubContext;
   /** Opens a page in the system's browser (Stripe's, for the billing buttons): Electron's shell.openExternal, from main. */
   openUrl?: (url: string) => Promise<void>;
   fetch?: typeof fetch;
@@ -52,7 +56,7 @@ export interface BackendOptions {
 /**
  * The app's backend (docs/aws-architecture.md) and every part of the app that talks to it, a
  * service a file: signing in, the subscription, this installation and the account's devices, the
- * session, the site catalog, profiles, OneProfile Run's runs, referrals and promo codes, the owner's testers, Business accounts and promo codes, problem reports, the status line,
+ * session, the site catalog, profiles, OneProfile Run's runs, referrals and promo codes, the owner's testers, Business accounts and promo codes, problem reports, sites' outcomes, the status line,
  * and the gate the app opens through (accessGate.ts): an account signed in, that the backend let in
  * within the last day. Nothing here runs until asked.
  *
@@ -90,6 +94,8 @@ export class Backend {
   readonly siteRequests: SiteRequestService;
   /** Reporting a problem, signed in or not. */
   readonly reports: ReportService;
+  /** Telling the backend how each site of a customer's runs ended, for the owner's Site problems panel (main.ts decides which runs). */
+  readonly outcomes: SiteOutcomeService;
   readonly rewards: RewardsService;
   readonly promotions: PromotionService;
   /** The account's data downloaded, and the account deleted. */
@@ -149,11 +155,17 @@ export class Backend {
     this.limits = new LimitsService(this.api, () => this.auth.signedIn());
     this.siteRequests = new SiteRequestService(this.api);
     this.reports = new ReportService(this.api, open, { signedIn: () => this.auth.signedIn(), installationId: () => this.device.installationId() });
+    this.outcomes = new SiteOutcomeService(this.api, {
+      signedIn: () => this.auth.signedIn(),
+      app: { version: options.appVersion, platform: process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux" },
+      context: options.scrubContext ?? (() => ({ secrets: [], home: "" })),
+      ...(options.log ? { log: options.log } : {}),
+    });
     this.rewards = new RewardsService(this.api, this.subscription, () => this.auth.signedIn());
     this.promotions = new PromotionService(this.api, () => this.auth.signedIn());
     this.data = new AccountDataService(this.api, this.auth);
     this.session = new SessionService(this.api, { signedIn: () => this.auth.signedIn() });
-    // Signed out, however (here, elsewhere, or removed), the devices, testers, Business accounts, rewards, promo codes and session known are another account's.
+    // Signed out, however (here, elsewhere, or removed), the devices, testers, Business accounts, rewards, promo codes, session and site outcomes waiting are another account's.
     this.auth.onChange((view) => {
       if (view.email) return;
       this.device.reset();
@@ -163,6 +175,7 @@ export class Backend {
       this.promotions.reset();
       this.session.reset();
       this.runs.reset();
+      this.outcomes.reset();
     });
     // The session is taken once this computer is one of the account's: as the app starts, and after a sign-in.
     this.device.onChange((view) => {

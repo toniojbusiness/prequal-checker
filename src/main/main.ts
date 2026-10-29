@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type GmailProfile, type GmailStatus, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type GmailProfile, type GmailStatus, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteOutcomeKind, type SiteProblem, type SiteProblemsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -55,6 +55,7 @@ import { ONE_PER_PERSON_PLATFORMS, type OtherProfile, personAccount } from "./on
 import { answersFromOthers } from "./sharedAnswers";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
+import { OUTCOME_ENVIRONMENTS, outcomeOf } from "./siteOutcomes";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
 import { missingReason } from "./adapters/questions";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
@@ -64,7 +65,7 @@ import { answerSiteQuestion, loadProfile, profileToSave, recordSiteQuestions, re
 import { endRunFolder, makeRunFolder, sweepRunFolders } from "./isolated";
 import { sealMoveFile } from "./moveFile";
 import { answerMoveDialogs, forgetMoveFile, registerMoveFileIpc } from "./moveFileIpc";
-import { logFiles, osName, type ReportBody } from "./report";
+import { logFiles, osName, type ReportBody, type ScrubContext } from "./report";
 import { registerReportIpc } from "./reportIpc";
 import { accountProfileStores, activeProfileId, addProfile, copyProfiles, deleteProfile, forgetAccountProfiles, onProfilesWritten, openProfiles, profileDir, profileId, profilePartition, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault, renameProfile, savedValuesHere, switchProfile, useAccount, VAULT_UNAVAILABLE, withProfile, withProfileId, type Vault } from "./profiles";
 import { KEEP, pruneUserData, sizeOfAsync } from "./retention";
@@ -325,6 +326,7 @@ function fixture(): SiteFixture | null {
 const snapshotAnswers: {
   overview: Promise<AdminFetched<OverviewFigures>> | AdminFetched<OverviewFigures>;
   runs: Promise<AdminFetched<RunsFigures>> | AdminFetched<RunsFigures>;
+  siteProblems: Promise<AdminFetched<SiteProblemsFigures>> | AdminFetched<SiteProblemsFigures>;
   customers: Promise<AdminFetched<CustomerRow[]>> | AdminFetched<CustomerRow[]>;
   requests: Promise<AdminFetched<SiteRequestRow[]>> | AdminFetched<SiteRequestRow[]>;
   suggest: () => Promise<string>;
@@ -339,6 +341,7 @@ const snapshotAnswers: {
   ? {
       overview: ADMIN_UNKNOWN,
       runs: ADMIN_UNKNOWN,
+      siteProblems: ADMIN_UNKNOWN,
       customers: ADMIN_UNKNOWN,
       requests: ADMIN_UNKNOWN,
       suggest: async () => "Thanks. We'll look at adding acme-outdoor.com.",
@@ -349,10 +352,15 @@ const snapshotAnswers: {
       quote: null,
     }
   : null;
-const snapshotAdmin: Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report"> | null = snapshotAnswers
+const snapshotAdmin: Pick<AdminService, "overview" | "runs" | "siteProblems" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report"> | null = snapshotAnswers
   ? {
       overview: async () => snapshotAnswers.overview,
       runs: async () => snapshotAnswers.runs,
+      // The test runs' as the shot's figures say, named as the app's sites name them.
+      siteProblems: async (test, name = () => null) => {
+        const answer = await snapshotAnswers.siteProblems;
+        return answer.data ? { ...answer, data: { ...answer.data, test, sites: answer.data.sites.map((site) => ({ ...site, name: name(site.siteId) ?? site.name })) } } : answer;
+      },
       customers: async () => snapshotAnswers.customers,
       siteRequests: async () => snapshotAnswers.requests,
       setSiteRequestStatus: async () => snapshotAnswers.requests,
@@ -435,6 +443,9 @@ function appendLog(name: string, line: string): void {
 /** How big a log in logs/ may grow. */
 const LOG_BYTES = 1_000_000;
 
+/** Where the Site problems panel opens a site's file: the repository's on GitHub (src/main/sites/<id>.ts). */
+const SITE_FILES_URL = "https://github.com/toniojbusiness/prequal-checker/blob/master/src/main/sites";
+
 /**
  * The app's backend (src/main/api/): made when first asked for, as most runs never ask. Its
  * sign-in, installation id and session are the real userData's (accountUserData), which
@@ -455,11 +466,21 @@ function backend(): Backend {
       },
       openUrl: (url) => shell.openExternal(url),
       busy: () => !!activeRun || !!sideRuns.size || yoloGoing(),
+      scrubContext,
     });
     if (!commandLine) backendApi.session.onChange(followSession);
     backendApi.updates.onChange(followUpdateRequired);
   }
   return backendApi;
+}
+
+/**
+ * What a problem report's logs, and a site outcome's reason, are scrubbed of before they leave the
+ * computer (report.ts' scrub): every profile's saved values on it, the account's email and the
+ * health check's address, and the home folder.
+ */
+function scrubContext(): ScrubContext {
+  return { secrets: [...savedValuesHere(), ...(signedInEmail() ? [signedInEmail()!] : []), ...(HEALTH_EMAIL ? [HEALTH_EMAIL] : [])], home: homedir() };
 }
 
 /** The email of the account signed in here, which a problem report goes with; null signed out (or in a snapshot's sign-in screens). */
@@ -1744,7 +1765,25 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     return { state: result.state === "failed" ? "failed" : "done", reason: redactReason(profile, result.message) };
   }
   const settled = recordOutcome(adapter, profile, result, mode, startedAt, !!queued.defer);
-  return { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
+  const ended: Settled = { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
+  tellOutcome(adapter, ended, !!limit?.passed());
+  return ended;
+}
+
+/**
+ * Tells the backend how a customer's run left its site (siteOutcomes.ts, POST /site-outcomes), for
+ * the owner's Site problems panel: a customer build's runs alone, from the sites of its signed
+ * catalog, a test mode's kept apart as test runs', in the environments that send them
+ * (OUTCOME_ENVIRONMENTS: not prod until its privacy policy says so). Never an internal build's (it runs the
+ * checkout's sites, for the owner's own runs, the spool runners and the workers adding sites), a
+ * sidebar test's (runSiteNow returns before it), nor a snapshot's.
+ */
+function tellOutcome(adapter: Adapter, ended: Settled, timedOut: boolean): void {
+  if (BUILD !== "customer" || snapshotAnswers || backendApi?.config.state !== "configured" || !OUTCOME_ENVIRONMENTS.includes(backendApi.config.environment)) return;
+  const outcome = outcomeOf({ ...ended, timedOut });
+  if (!outcome) return;
+  const sites = backendApi.sites.current().state;
+  backendApi.outcomes.add(adapter.id, sites.state === "ready" ? sites.version : null, trial, outcome);
 }
 
 /**
@@ -3483,6 +3522,14 @@ function registerIpc(): void {
       return filePath;
     },
     () => snapshotLimits ?? backend().limits,
+    {
+      name: (siteId) => adapters.find((a) => a.id === siteId)?.name ?? null,
+      // The site's file on GitHub, by its id alone (a kebab-case file name): never a link the page names, and none from a snapshot.
+      open: (siteId) => {
+        if (snapshotAnswers || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(siteId)) return;
+        void shell.openExternal(`${SITE_FILES_URL}/${siteId}.ts`);
+      },
+    },
   );
   registerReportIpc(fromSidebar, {
     app: () => ({
@@ -3496,7 +3543,7 @@ function registerIpc(): void {
     }),
     files: () => logFiles(app.getPath("userData"), process.platform, process.env.LOCALAPPDATA, PRODUCT_NAME),
     // Every profile's saved values on this computer, the account's email and the health check's address: none of them leaves in a log.
-    context: () => ({ secrets: [...savedValuesHere(), ...(signedInEmail() ? [signedInEmail()!] : []), ...(HEALTH_EMAIL ? [HEALTH_EMAIL] : [])], home: homedir() }),
+    context: scrubContext,
     account: () => signedInEmail(),
     send: (body) => (snapshotAnswers ? snapshotAnswers.report(body) : backend().reports.send(body)),
     shown: (open) => {
@@ -5048,6 +5095,45 @@ async function snapshotAdminPanels(both: (name: string) => Promise<void>, given:
   await nav("overview");
   await nav("runs");
   await both("admin-runs-offline");
+
+  // Site problems: two sites worse than usual, then the week's most problems, by real sites' ids so their names show.
+  const sample = (hours: number, kind: SiteOutcomeKind, category: SiteProblem, reason: string, platform = "darwin") => ({ at: new Date(Date.now() - hours * 3_600_000).toISOString(), kind, category, reason, appVersion: app.getVersion(), platform, catalog: "20261027T120000Z-3fa9c2b41d07" });
+  const outcomes = (made: number, failed: number, skipped = 0, needsYou = 0, exists = 0) => ({ made, exists, skipped, failed, needsYou });
+  const ids = appSites().map((a) => a.id);
+  const pick = (i: number) => ids[Math.min(i, ids.length - 1)] ?? `site-${i}`;
+  const problems: SiteProblemsFigures = {
+    test: false,
+    since: new Date(Date.now() - 29 * day).toISOString().slice(0, 10),
+    days: 30,
+    totals: { ...outcomes(812, 64, 21, 38, 17), sites: 143 },
+    sites: [
+      { siteId: pick(7), name: null, file: `src/main/sites/${pick(7)}.ts`, week: outcomes(2, 9), recent: outcomes(1, 9), usual: outcomes(41, 2), recentRate: 0.1, usualRate: 0.95, changed: true, categories: [{ category: "page-changed", count: 8 }, { category: "timeout", count: 1 }], samples: [sample(2, "failed", "page-changed", 'Couldn\'t find the "…" button'), sample(5, "failed", "page-changed", "Couldn't find the email box", "win32"), sample(30, "failed", "timeout", "Timed out waiting for the site's form")], lastProblemAt: null },
+      { siteId: pick(19), name: null, file: `src/main/sites/${pick(19)}.ts`, week: outcomes(6, 1, 4), recent: outcomes(2, 1, 4), usual: outcomes(30, 1), recentRate: 2 / 7, usualRate: 30 / 31, changed: true, categories: [{ category: "bot-check", count: 4 }, { category: "error", count: 1 }], samples: [sample(1, "skipped", "bot-check", "Please tick the box that says I'm not a robot, then click Continue in the sidebar")], lastProblemAt: null },
+      { siteId: pick(3), name: null, file: `src/main/sites/${pick(3)}.ts`, week: outcomes(11, 6, 0, 2), recent: outcomes(5, 3), usual: outcomes(40, 18, 0, 5), recentRate: 5 / 8, usualRate: 40 / 63, changed: false, categories: [{ category: "network", count: 6 }, { category: "code", count: 2 }], samples: [sample(3, "failed", "network", "net::ERR_CONNECTION_TIMED_OUT at https://www.example.com"), sample(9, "needs-you", "code", "Enter the code the site emailed you, then click Continue in the sidebar")], lastProblemAt: null },
+      { siteId: pick(42), name: null, file: `src/main/sites/${pick(42)}.ts`, week: outcomes(20, 0, 0, 3), recent: outcomes(8, 0, 0, 1), usual: outcomes(60, 0, 0, 6), recentRate: 8 / 9, usualRate: 60 / 66, changed: false, categories: [{ category: "question", count: 3 }], samples: [sample(20, "needs-you", "question", "Couldn't answer \"…\" from your profile")], lastProblemAt: null },
+    ],
+  };
+  answers.siteProblems = new Promise(() => undefined);
+  await nav("problems");
+  await both("admin-problems-loading");
+  answers.siteProblems = { state: "ready", data: problems, problem: null };
+  await nav("runs");
+  await nav("problems");
+  await both("admin-problems");
+  await js(`document.querySelector("#problems-card .problem-row .tester-action .link").click()`);
+  await settle();
+  await both("admin-problems-reasons");
+  sidebar.setBounds({ ...bounds, width: sidebar.getMinimumSize()[0]! });
+  await both("admin-problems-narrow");
+  sidebar.setBounds(bounds);
+  answers.siteProblems = { state: "ready", data: { ...problems, sites: [] }, problem: null };
+  await nav("runs");
+  await nav("problems");
+  await both("admin-problems-empty");
+  answers.siteProblems = offline;
+  await nav("runs");
+  await nav("problems");
+  await both("admin-problems-offline");
 
   const customers: CustomerRow[] = [
     { userId: "c0000000-0000-4000-8000-000000000001", email: "jordan.lee@example.com", createdAt: ago(0), signedIn: true, state: "TRIAL", plan: "trial", computers: 1, lastSeenAt: ago(0), limits: { maxProfiles: null, maxDevices: 2, set: { maxProfiles: "plan", maxDevices: "plan" }, defaults: { maxProfiles: null, maxDevices: 2 }, profiles: 1, computers: 1 } },
@@ -6984,7 +7070,7 @@ app.on("before-quit", (event) => {
     return;
   }
   if (quitWhenSettled || (!yoloGoing() && !activeRun && !sideRuns.size)) {
-    giveUpSession(event);
+    settleBackend(event);
     return;
   }
   event.preventDefault();
@@ -6998,17 +7084,22 @@ app.on("before-quit", (event) => {
   void Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 15_000))]).then(() => setTimeout(() => app.quit(), 1000));
 });
 /**
- * The account's session, given up as the app quits, so another computer can take it at once: a few
- * seconds at most, then the app quits whatever came of it. Kept while a spool runner of this
- * userData goes on, as the session is the installation's, which it shares (it lapses by itself
- * otherwise, 5 minutes after its last renewal).
+ * As the app quits, the account's session is given up, so another computer can take it at once,
+ * and the site outcomes waiting are sent (tellOutcome): a few seconds at most, then the app quits
+ * whatever came of them. The session is kept while a spool runner of this userData goes on, as it
+ * is the installation's, which it shares (it lapses by itself otherwise, 5 minutes after its last
+ * renewal).
  */
-let sessionGivenUp = false;
-function giveUpSession(event: { preventDefault(): void }): void {
-  if (sessionGivenUp || !backendApi?.session.holds() || liveRunner(app.getPath("userData"))) return;
-  sessionGivenUp = true;
+let backendSettled = false;
+function settleBackend(event: { preventDefault(): void }): void {
+  if (backendSettled || !backendApi) return;
+  const session = backendApi.session.holds() && !liveRunner(app.getPath("userData"));
+  const outcomes = backendApi.outcomes.pending() > 0;
+  if (!session && !outcomes) return;
+  backendSettled = true;
   event.preventDefault();
-  void backendApi.session.end().finally(() => app.quit());
+  const settling = Promise.allSettled([session ? backendApi.session.end() : null, outcomes ? backendApi.outcomes.flush() : null]);
+  void Promise.race([settling, new Promise((resolve) => setTimeout(resolve, 5000))]).finally(() => app.quit());
 }
 
 // A Keychain helper still waiting on macOS's question (keychain.ts) ends with the app.

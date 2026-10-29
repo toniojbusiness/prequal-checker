@@ -219,6 +219,8 @@ const api: Api = {
   },
   getAdminOverview: () => ipcRenderer.invoke("admin:overview"),
   getAdminRuns: () => ipcRenderer.invoke("admin:runs"),
+  getSiteProblems: (test) => ipcRenderer.invoke("admin:site-problems", test === true),
+  openSiteFile: (siteId) => ipcRenderer.send("admin:site-file", String(siteId)),
   getCustomers: () => ipcRenderer.invoke("admin:customers"),
   setLimits: (userId, limits) => ipcRenderer.invoke("admin:limits", userId, limits),
   getSiteRequests: () => ipcRenderer.invoke("admin:site-requests"),

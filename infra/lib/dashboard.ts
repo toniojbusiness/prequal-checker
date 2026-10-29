@@ -10,8 +10,9 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
 /**
  * The owner's Admin dashboard (docs/api-contract.md, GET /admin/overview, GET /admin/customers and
  * GET /admin/runs): every account with its plan, state and computers, how many of each, the new
- * ones a day, the monthly recurring revenue, and the runs the backend records. Each reads the whole
- * table (a scan, alone of the functions); the overview and customers the user pool's listing and its
+ * ones a day, the monthly recurring revenue, the runs the backend records, and how customers' runs'
+ * sites went (GET /admin/runs?view=sites). Each reads the whole table (a scan, alone of the
+ * functions; the sites' view a query); the overview and customers the user pool's listing and its
  * owners' group, and the overview Stripe's subscriptions too. Every one
  * refuses any account but the owner's, as its token says (backend/src/lib/roles.ts), and none
  * writes anything.
@@ -39,7 +40,8 @@ export class Dashboard extends Construct {
     api.route("GET", "/admin/customers", customers.function);
 
     // Reads the owner's partition and the whole table: Run's run records and the trial's sign-ups.
-    const runs = new BackendFunction(this, "Runs", { ...props, handler: "adminRuns", description: "GET /admin/runs: the runs the backend records, a day at a time", environment: { TABLE_NAME: data.table.tableName }, ...reading });
+    // And with ?view=sites, the Site problems panel: the site outcomes' days (a query of their partition).
+    const runs = new BackendFunction(this, "Runs", { ...props, handler: "adminRuns", description: "GET /admin/runs: the runs the backend records, a day at a time; ?view=sites, how their sites went", environment: { TABLE_NAME: data.table.tableName }, ...reading });
     data.grant(runs.role, "dynamodb:Query", "dynamodb:Scan");
     api.route("GET", "/admin/runs", runs.function);
   }

@@ -50,6 +50,8 @@ const SECTIONS: ReadonlyArray<{ pk: string; sk?: string; name: string; id?: stri
   { pk: "AUDIT", name: "changesToYourAccess" },
   { pk: "REPORTS", name: "problemsReported" },
   { pk: "REPORTLIMIT#", sk: "DAY#", name: "problemsReportedToday", id: "day" },
+  // How many sites' outcomes its apps sent that day: the outcomes themselves name no account.
+  { pk: "SITEOUTCOMELIMIT#", sk: "DAY#", name: "siteOutcomesSentToday", id: "day" },
   { pk: "REFERRALCODE#", name: "yourReferralCode", id: "code" },
   { pk: "TRIALCOMPUTER#", name: "trialComputers", id: "computer" },
 ];

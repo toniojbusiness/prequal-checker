@@ -1570,6 +1570,66 @@ export interface RunsFigures {
   totals: { runStarted: number; runRetries: number; runCharged: number; chargedCents: number; refunded: number; declined: number; trialSignups: number };
 }
 
+/**
+ * How a site's run ended, as the app tells the backend after each site (src/main/siteOutcomes.ts,
+ * POST /site-outcomes): an account made (or a prequalification or quote done), one there already,
+ * skipped (a bot wall, an anti-spam list), failed, or under Needs you.
+ */
+export const SITE_OUTCOME_KINDS = ["made", "account-exists", "skipped", "failed", "needs-you"] as const;
+export type SiteOutcomeKind = (typeof SITE_OUTCOME_KINDS)[number];
+
+/**
+ * Why a site's run made no account, in a word (the backend's siteOutcomes.ts PROBLEM_CATEGORIES): a
+ * bot check, the connection blocked, an Access Denied page, an anti-spam list, the time limit, the
+ * site unreachable, the page not as the site's file expects, an emailed code, a question, something
+ * to review, or anything else.
+ */
+export const SITE_PROBLEMS = ["bot-check", "blocked", "access-denied", "spam-filter", "timeout", "network", "page-changed", "code", "question", "review", "error"] as const;
+export type SiteProblem = (typeof SITE_PROBLEMS)[number];
+
+/** How many of a site's runs ended each way. */
+export interface SiteOutcomeCounts {
+  made: number;
+  exists: number;
+  skipped: number;
+  failed: number;
+  needsYou: number;
+}
+
+/** A site, as the Site problems panel lists it (GET /admin/runs?view=sites). */
+export interface SiteProblemRow {
+  siteId: string;
+  /** Its name, where this app has the site; null otherwise. */
+  name: string | null;
+  /** Its file in the repository: src/main/sites/<siteId>.ts. */
+  file: string;
+  /** The last 7 days', the last 3 days', and its usual (the 27 days before those). */
+  week: SiteOutcomeCounts;
+  recent: SiteOutcomeCounts;
+  usual: SiteOutcomeCounts;
+  /** The share of its runs that made an account or found one: recently and usually; null for none. */
+  recentRate: number | null;
+  usualRate: number | null;
+  /** Whether its recent runs went much worse than its usual. */
+  changed: boolean;
+  /** The week's problems by category, most first. */
+  categories: { category: SiteProblem; count: number }[];
+  /** The week's latest reasons, newest first. */
+  samples: { at: string; kind: SiteOutcomeKind; category: SiteProblem; reason: string; appVersion: string; platform: string; catalog: string | null }[];
+  lastProblemAt: string | null;
+}
+
+/** The Site problems panel's figures: customers' runs, or the test runs'. */
+export interface SiteProblemsFigures {
+  test: boolean;
+  /** The first day read (UTC) and how many. */
+  since: string;
+  days: number;
+  totals: SiteOutcomeCounts & { sites: number };
+  /** The sites that changed first, the most first; then those with the week's most failures. */
+  sites: SiteProblemRow[];
+}
+
 /** An account, as the Customers panel lists it. */
 export interface CustomerRow {
   userId: string;
@@ -2094,6 +2154,10 @@ export interface Api {
   getAdminOverview(): Promise<AdminFetched<OverviewFigures>>;
   /** The runs the backend records, a day at a time, asked of the backend now: the owner's alone. */
   getAdminRuns(): Promise<AdminFetched<RunsFigures>>;
+  /** How sites went in customers' runs (or with `test`, test runs'), asked of the backend now: the owner's alone. */
+  getSiteProblems(test: boolean): Promise<AdminFetched<SiteProblemsFigures>>;
+  /** Opens a site's file in the repository on GitHub, in the browser. */
+  openSiteFile(siteId: string): void;
   /** Every account, asked of the backend now: the owner's alone. */
   getCustomers(): Promise<AdminFetched<CustomerRow[]>>;
   /** Sets an account's people and computers (docs/profile-limits.md): the owner's alone. A refusal throws, in words. */

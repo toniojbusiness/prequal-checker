@@ -1,7 +1,7 @@
-import { type AdminFetched, CUSTOMER_PLANS, CUSTOMER_STATES, type CustomerPlan, type CustomerRow, type CustomerState, type OverviewFigures, type ReportApp, type ReportDetail, type ReportRow, type RunsFigures, SITE_REQUEST_STATUSES, type SiteRequestRow, type SiteRequestStatus } from "../../shared/types";
+import { type AdminFetched, CUSTOMER_PLANS, CUSTOMER_STATES, type CustomerPlan, type CustomerRow, type CustomerState, type OverviewFigures, type ReportApp, type ReportDetail, type ReportRow, type RunsFigures, SITE_OUTCOME_KINDS, SITE_PROBLEMS, SITE_REQUEST_STATUSES, type SiteOutcomeCounts, type SiteOutcomeKind, type SiteProblem, type SiteProblemsFigures, type SiteRequestRow, type SiteRequestStatus } from "../../shared/types";
 import { ApiError, type ApiClient } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
-import type { AdminOverview, AdminRuns, CustomerList, ReportList, ReportWhole, SiteRequestChanged, SiteRequestDomain, SiteRequestList, SiteSuggested } from "./contract";
+import type { AdminOverview, AdminRuns, AdminSiteProblems, CustomerList, ReportList, ReportWhole, SiteRequestChanged, SiteRequestDomain, SiteRequestList, SiteSuggested } from "./contract";
 import { limitsViewOf } from "./limitsService";
 
 /** Nothing known: not asked yet, or not the owner's account. */
@@ -11,8 +11,8 @@ export const UNKNOWN = { state: "unknown", data: null, problem: null } as const;
 const FIGURES_TIMEOUT_MS = 30_000;
 
 /**
- * The owner's Admin figure panels (docs/api-contract.md, GET /admin/overview, GET /admin/runs,
- * GET /admin/customers and the /admin/site-requests routes): what the backend answers, made safe to show, or why it
+ * The owner's Admin figure panels (docs/api-contract.md, GET /admin/overview, GET /admin/runs and
+ * its ?view=sites, GET /admin/customers and the /admin/site-requests routes): what the backend answers, made safe to show, or why it
  * couldn't be had. A display of the backend's answers: it refuses each of them for any account but
  * the owner's, so nothing here decides who may. Asked each time a panel opens; nothing is kept, so
  * a sign-out leaves nothing of another account's.
@@ -31,6 +31,14 @@ export class AdminService {
   /** The runs the backend records, a day at a time. Never throws. */
   async runs(): Promise<AdminFetched<RunsFigures>> {
     return this.fetched(async (api) => runsOf(await api.get<AdminRuns>("/admin/runs", { timeoutMs: FIGURES_TIMEOUT_MS, retries: 1 })));
+  }
+
+  /**
+   * How sites went in customers' runs (`test`: the test runs'), the sites that changed and those
+   * failing most, each named as this app's sites name it (`name`, null for one it hasn't). Never throws.
+   */
+  async siteProblems(test: boolean, name: (siteId: string) => string | null = () => null): Promise<AdminFetched<SiteProblemsFigures>> {
+    return this.fetched(async (api) => siteProblemsOf(await api.get<AdminSiteProblems>(`/admin/runs?view=sites${test ? "&test=true" : ""}`, { timeoutMs: FIGURES_TIMEOUT_MS, retries: 1 }), test, name));
   }
 
   /** Every account, newest first. Never throws. */
@@ -153,6 +161,27 @@ function runsOf(answer: AdminRuns): RunsFigures {
     ),
     totals: { runStarted: count(totals?.runStarted), runRetries: count(totals?.runRetries), runCharged: count(totals?.runCharged), chargedCents: count(totals?.chargedCents), refunded: count(totals?.refunded), declined: count(totals?.declined), trialSignups: count(totals?.trialSignups) },
   };
+}
+
+/** A site's id as its file is named (scripts/sites.mjs): what may be shown and linked to. */
+const SITE_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const share = (value: unknown) => (typeof value === "number" && value >= 0 && value <= 1 ? value : null);
+const countsOf = (counts: Partial<SiteOutcomeCounts> | undefined): SiteOutcomeCounts => ({ made: count(counts?.made), exists: count(counts?.exists), skipped: count(counts?.skipped), failed: count(counts?.failed), needsYou: count(counts?.needsYou) });
+
+/** The site problems the panel can show, each site named by `name`. */
+function siteProblemsOf(answer: AdminSiteProblems, test: boolean, name: (siteId: string) => string | null): SiteProblemsFigures {
+  const sites = (Array.isArray(answer?.sites) ? answer.sites : []).flatMap((site) => {
+    if (typeof site?.siteId !== "string" || !SITE_ID.test(site.siteId)) return [];
+    const categories = (Array.isArray(site.categories) ? site.categories : []).flatMap((entry) => (SITE_PROBLEMS.includes(entry?.category as SiteProblem) ? [{ category: entry.category, count: count(entry.count) }] : []));
+    const samples = (Array.isArray(site.samples) ? site.samples : []).flatMap((sample) => {
+      const at = time(sample?.at);
+      return at && SITE_OUTCOME_KINDS.includes(sample.kind as SiteOutcomeKind) && SITE_PROBLEMS.includes(sample.category as SiteProblem)
+        ? [{ at, kind: sample.kind, category: sample.category, reason: text(sample.reason), appVersion: text(sample.appVersion), platform: text(sample.platform), catalog: typeof sample.catalog === "string" ? sample.catalog : null }]
+        : [];
+    });
+    return [{ siteId: site.siteId, name: name(site.siteId), file: `src/main/sites/${site.siteId}.ts`, week: countsOf(site.week), recent: countsOf(site.recent), usual: countsOf(site.usual), recentRate: share(site.recentRate), usualRate: share(site.usualRate), changed: site.changed === true, categories, samples, lastProblemAt: time(site.lastProblemAt) }];
+  });
+  return { test: answer?.test === true || test, since: text(answer?.since), days: count(answer?.days), totals: { ...countsOf(answer?.totals), sites: count(answer?.totals?.sites) }, sites };
 }
 
 /** The listed accounts the panel can show. */
