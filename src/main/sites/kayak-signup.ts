@@ -38,7 +38,7 @@ export default {
   id: "kayak-signup",
   name: "KAYAK",
   startUrl: "https://www.kayak.com/login",
-  allowedDomains: ["kayak.com"],
+  allowedDomains: ["kayak.com", "r9cdn.net"],
   emailed: { from: ["kayak.com"] },
   async fill(ctx) {
     const { cdp } = ctx;

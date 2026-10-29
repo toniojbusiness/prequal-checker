@@ -50,7 +50,7 @@ export default {
   id: "disney-signup",
   name: "MyDisney (Disney Cruise Line, Disneyland, Walt Disney World, shopDisney)",
   startUrl: "https://disneyworld.disney.go.com/login",
-  allowedDomains: ["disney.go.com", "registerdisney.go.com"],
+  allowedDomains: ["disney.go.com", "registerdisney.go.com", "disney.com"],
   // Seen in a real run: the create button leads to a code emailed by Disney's member services
   // (memberservices@wdw.twdc.com), typed by Gmail.
   emailed: { from: ["twdc.com", "disney.com", "disney.go.com"] },

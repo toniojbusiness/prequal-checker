@@ -11,7 +11,7 @@ export default {
   id: "gabes-signup",
   name: "Gabe's",
   startUrl: "https://members.gabesstores.com/auth",
-  allowedDomains: ["gabesstores.com"],
+  allowedDomains: ["gabesstores.com", "younity360-gabes.herokuapp.com"],
   category: "retail-general",
   async fill(ctx) {
     const form = ':is(div, section, form):has(#input-email-registration):not(:has(#input-email-login))';

@@ -13,7 +13,7 @@ export default {
   id: "pinterest-signup",
   name: "Pinterest",
   startUrl: "https://www.pinterest.com/",
-  allowedDomains: ["pinterest.com"],
+  allowedDomains: ["pinterest.com", "pinimg.com"],
   category: "entertainment",
   async fill(ctx) {
     await clickButtonIfShown(ctx.cdp, /^sign up$/i, 20_000);

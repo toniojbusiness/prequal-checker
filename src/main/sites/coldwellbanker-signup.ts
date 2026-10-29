@@ -11,7 +11,7 @@ export default {
   id: "coldwellbanker-signup",
   name: "Coldwell Banker",
   startUrl: "https://www.coldwellbankerhomes.com/sign-up/",
-  allowedDomains: ["coldwellbankerhomes.com"],
+  allowedDomains: ["coldwellbankerhomes.com", "cbhomes.com"],
   category: "services",
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);

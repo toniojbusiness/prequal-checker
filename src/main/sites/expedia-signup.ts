@@ -53,7 +53,7 @@ export default {
   id: "expedia-signup",
   name: "Expedia, Hotels.com and Vrbo",
   startUrl: "https://www.expedia.com/signup",
-  allowedDomains: ["expedia.com"],
+  allowedDomains: ["expedia.com", "travel-assets.com"],
   testRunSideEffect: "emails a 6-digit code to your email",
   emailed: { from: ["expedia.com"] },
   async fill(ctx) {

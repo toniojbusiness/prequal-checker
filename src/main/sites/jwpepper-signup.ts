@@ -12,7 +12,7 @@ export default {
   id: "jwpepper-signup",
   name: "J.W. Pepper",
   startUrl: "https://www.jwpepper.com/api/io/login",
-  allowedDomains: ["jwpepper.com"],
+  allowedDomains: ["jwpepper.com", "vtex.com", "vtexassets.com", "vtex.com.br"],
   category: "retail-hobbies",
   async fill(ctx) {
     await clickLink(ctx.cdp, /^sign up now$/i);

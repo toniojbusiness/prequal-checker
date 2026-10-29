@@ -28,7 +28,7 @@ export default {
   id: "stubhub-signup",
   name: "StubHub",
   startUrl: "https://my.stubhub.com/secure/login",
-  allowedDomains: ["stubhub.com"],
+  allowedDomains: ["stubhub.com", "vggcdn.net"],
   async fill(ctx) {
     await clickButton(ctx.cdp, /^create an account$/i, 30_000);
     await ctx.cdp.waitFor(`${FORM} input[name="firstName"]`, 15_000);
