@@ -358,13 +358,14 @@ $50 (`runsBegin`'s or the webhook's log: `referral credited`), which their next 
 their next renewal's invoice (the webhook's `credits put on an invoice`; Stripe's customer
 **Balance** shows it).
 
-## 10. Email: forgotten passwords only
+## 10. Email: forgotten passwords and changed emails only
 
-OneProfile emails one thing: the code for a forgotten password, which Cognito sends itself with its
-own sender (`COGNITO_DEFAULT`, from `no-reply@verificationemail.com`), in every environment. There
-is nothing to set up: no domain, no SES identity, no production access. Cognito's sender allows 50
-emails a day a user pool, plenty for password resets alone; past it, a reset is refused for the day
-(the app says "Too many tries").
+OneProfile emails two things, both codes Cognito sends itself with its own sender
+(`COGNITO_DEFAULT`, from `no-reply@verificationemail.com`), in every environment: a forgotten
+password's, and a changed email's, to the new address alone (the Account card's **Change email**:
+it proves the address is the customer's; the old one gets nothing). There is nothing to set up: no
+domain, no SES identity, no production access. Cognito's sender allows 50 emails a day a user pool,
+plenty for those; past it, a reset or a change is refused for the day (the app says "Too many tries").
 
 A reset signs out every computer on the account: the user pool's post confirmation trigger
 (`postConfirmation`, `backend/src/handlers/postConfirmation.ts`) calls Cognito's
@@ -694,7 +695,7 @@ take drafts, for review.
 
 The terms promise notice of a new version before it takes effect, by email or in the app (section
 16 of the terms). The app's own acceptance screen is that notice: OneProfile emails customers
-nothing but a forgotten password's code (section 10 above), so no email goes out before step 3. A new
+nothing but a forgotten password's code and a changed email's (section 10 above), so no email goes out before step 3. A new
 price is a promise of its own: section 6 of the terms says customers are emailed 30 days before it.
 
 A correction that changes no one's rights (a typo) can be published under the same version, and
@@ -1035,7 +1036,7 @@ export AWS_PROFILE=prequal-main AWS_REGION=us-east-1 CDK_DEPLOY_ACCOUNT=97603332
 ```
 
 `<owner email>` is the captain's own address for the app. Nothing here sets up email: the only
-email OneProfile sends is a forgotten password's code, from Cognito's own sender (section 10).
+email OneProfile sends is a forgotten password's code, or a changed email's, from Cognito's own sender (section 10).
 
 ### Before either release
 

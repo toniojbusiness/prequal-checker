@@ -1189,7 +1189,18 @@ export interface AuthView {
   lastEmail: string | null;
   /** Something the user should know that no request of theirs answered: a password changed, a sign-in that ended. */
   notice: string | null;
+  /** Signed in, the account's email being changed (the Account card's Change email): its step, or null with none under way. */
+  emailChange: EmailChangeStep | null;
 }
+
+/**
+ * A change of the signed-in account's email, as it stands: the password typed was right, and the
+ * account asks for its authenticator's code too ("authenticator", asked again with both); the code
+ * was emailed to the new address `email` ("code"; `sentTo` as Cognito masks it); or a new code
+ * needs the password typed again, as the last proof of it is too old ("password"). Until the code
+ * is entered, the account's email is as it was.
+ */
+export type EmailChangeStep = { kind: "authenticator"; email: string } | { kind: "code"; email: string; sentTo: string | null } | { kind: "password"; email: string };
 
 /**
  * Whether the app opens (src/main/api/accessGate.ts): nothing of a profile, its sites, runs,
@@ -1996,6 +2007,18 @@ export interface Api {
   signOut(): Promise<AuthView>;
   /** Ends the step under way, back to signed out. */
   cancelAuth(): Promise<AuthView>;
+  /**
+   * Changes the signed-in account's email to `email` once `password` proves it is the owner's (and
+   * `code`, the authenticator's, where the account asks for one): the backend checks no other
+   * account has it, and Cognito emails a code there, which confirmEmailChange takes.
+   */
+  startEmailChange(email: string, password: string, code: string): Promise<AuthView>;
+  /** Emails the change's code again (the one before stops working): the password typed again where its proof is too old. */
+  resendEmailCode(): Promise<AuthView>;
+  /** The code emailed to the new address: the account's email is it from now on, and the sign-in here goes on. */
+  confirmEmailChange(code: string): Promise<AuthView>;
+  /** Gives the change up: the email stays as it was. */
+  cancelEmailChange(): Promise<AuthView>;
   /** Opens the terms of service or privacy policy in the browser. */
   openAccountDocument(document: AccountDocument): void;
   /** The account as it changes outside a request: a sign-in that ended. */

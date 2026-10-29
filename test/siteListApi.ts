@@ -45,7 +45,7 @@ const none = () => {};
 /** No phone paired: the Phone card's view in a build with a backend, signed in. */
 const noPhone: PhoneView = { state: "ready", remote: true, pairs: [], max: 5, pairing: null, connected: false, problem: null };
 const noSchedule: ScheduleView = { schedule: null, next: null, last: null, openAtLogin: false, loginItems: false };
-const noAccount: AuthView = { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null };
+const noAccount: AuthView = { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null, emailChange: null };
 const noBackend = async (): Promise<AuthView> => {
   throw new Error("This build of the app has no account service to sign in to.");
 };
@@ -211,6 +211,10 @@ const api: Api = {
   acceptTerms: noBackend,
   signOut: async () => noAccount,
   cancelAuth: async () => noAccount,
+  startEmailChange: async () => noAccount,
+  resendEmailCode: async () => noAccount,
+  confirmEmailChange: async () => noAccount,
+  cancelEmailChange: async () => noAccount,
   openAccountDocument: none,
   onAuth: on("auth"),
   onPlan: on("plan"),

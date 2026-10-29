@@ -24,7 +24,7 @@ const FUNCTIONS = ["preSignUp", "postConfirmation", "health", "me", "terms", "de
 /** The phone companion's functions: the computer's routes, the phone app's, and the relay's own. */
 const PHONE_FUNCTIONS = FUNCTIONS.slice(FUNCTIONS.indexOf("phonePairingStart"));
 /** Every route. */
-const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /profiles/release", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/accounts/{userId}/limits", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "GET /billing/switch", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup", "POST /phone/pairing", "GET /phone/pairing", "DELETE /phone/pairing", "POST /phone/pairs", "GET /phone/pairs", "DELETE /phone/pairs/{pairId}", "POST /phone/relay/ticket", "POST /phone/relay/send", "GET /phone/app/pairing", "POST /phone/app/pairing", "DELETE /phone/app/pair", "POST /phone/app/ticket", "POST /phone/app/send"];
+const ROUTES = ["GET /health", "GET /me", "POST /terms", "POST /devices/register", "GET /devices", "DELETE /devices/{installationId}", "POST /sessions/lease", "DELETE /sessions/lease", "POST /profiles/claim", "POST /profiles/release", "POST /trial/signups", "GET /sites", "POST /admin/testers", "GET /admin/testers", "DELETE /admin/testers/{userId}", "POST /admin/accounts/{userId}/limits", "POST /admin/business", "GET /admin/business", "POST /admin/business/{userId}/price", "POST /admin/business/{userId}/end", "GET /admin/overview", "GET /admin/customers", "GET /admin/runs", "POST /site-requests", "GET /admin/site-requests", "POST /admin/site-requests/{domain}", "POST /billing/checkout", "POST /billing/portal", "GET /billing/switch", "POST /runs", "POST /runs/{runId}/begin", "POST /runs/{runId}/refund", "POST /webhooks/stripe", "POST /referrals/claim", "POST /promotions/redeem", "POST /admin/promotions", "GET /admin/promotions", "POST /admin/promotions/{promotionId}/end", "POST /reports", "POST /reports/signed-out", "GET /admin/reports", "GET /admin/reports/{reportId}", "GET /account/data", "DELETE /account", "POST /account/email", "GET /backup", "GET /backup/versions", "GET /backup/versions/{versionId}", "POST /backup/upload", "DELETE /backup", "POST /phone/pairing", "GET /phone/pairing", "DELETE /phone/pairing", "POST /phone/pairs", "GET /phone/pairs", "DELETE /phone/pairs/{pairId}", "POST /phone/relay/ticket", "POST /phone/relay/send", "GET /phone/app/pairing", "POST /phone/app/pairing", "DELETE /phone/app/pair", "POST /phone/app/ticket", "POST /phone/app/send"];
 /** The phone app's routes: its own client's tokens alone. */
 const PHONE_ROUTES = ROUTES.filter((key) => key.includes(" /phone/app/"));
 /** The relay's routes (the WebSocket API's). */
@@ -163,10 +163,12 @@ for (const name of ENVIRONMENTS) {
       // The account's data downloaded, a click now and then; and deleted, a few of Stripe's calls.
       "GET /account/data": business,
       "DELETE /account": billing,
+      // The account's email changed, a click now and then, each of which emails a code.
+      "POST /account/email": business,
     };
     assert.deepEqual(stage.Properties.RouteSettings, throttled);
     const routeIds = Object.entries(template.findResources("AWS::ApiGatewayV2::Route")).filter(([, route]) => Object.keys(throttled).includes(route.Properties.RouteKey as string)).map(([id]) => id);
-    assert.equal(routeIds.length, 16);
+    assert.equal(routeIds.length, 17);
     const stageId = Object.keys(template.findResources("AWS::ApiGatewayV2::Stage"))[0]!;
     for (const id of routeIds) assert.ok((byId(template, stageId) as { DependsOn?: string[] }).DependsOn?.includes(id), `the stage waits for ${id}, which its route settings name`);
     const format = JSON.parse((stage.Properties.AccessLogSettings as { Format: string }).Format) as Record<string, string>;
@@ -223,12 +225,13 @@ for (const name of ENVIRONMENTS) {
     // The table's items alone: not its index, and no scan or batch. The fingerprint secret is read
     // by the functions that key what the app fingerprints (computers, profiles, a run's or a sign-up's person), and no other.
     const fingerprint = { actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"], resource: { Ref: "FingerprintSecret" } };
-    // GET /me reads Stripe's key too, for a subscription written before discounts were.
+    // GET /me reads Stripe's key too, for a subscription written before discounts were; and for
+    // POST /account/email, in its function, the customer's email set, and which user has an email.
     const meStripeKey = {
       actions: ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"],
       resource: { "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":secretsmanager:", { Ref: "AWS::Region" }, ":", { Ref: "AWS::AccountId" }, `:secret:prequal-checker/${name}/stripe-secret-key-??????`]] },
     };
-    assert.deepEqual(calls("me"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint, meStripeKey]);
+    assert.deepEqual(calls("me"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint, meStripeKey, { actions: ["cognito-idp:AdminGetUser"], resource: pool }]);
     assert.deepEqual(calls("terms"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }]);
     // A trial's sign-up: the account's query, its person's claim keyed, whether the site's was taken for them, and the transaction that takes one.
     assert.deepEqual(calls("trialSignups"), [{ actions: ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"], resource: table }, fingerprint]);
@@ -458,9 +461,9 @@ for (const name of ENVIRONMENTS) {
     const keying = ["me", "devicesRegister", "profilesClaim", "runsStart", "trialSignups", "referralsClaim"];
     for (const fn of keying) assert.deepEqual(variables(fn).FINGERPRINT_SECRET_ARN, { Ref: "FingerprintSecret" }, fn);
     for (const fn of FUNCTIONS.filter((fn) => !keying.includes(fn))) assert.equal(variables(fn).FINGERPRINT_SECRET_ARN, undefined, fn);
-    // The user pool, to the device and owner routes that ask it.
-    for (const fn of ["devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminSiteRequestsList", "adminReportsList", "billingCheckout", "accountData", "accountDelete"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
-    for (const fn of ["me", "terms", "trialSignups", "devicesList", "sessionsLease", "sessionsRelease", "profilesClaim", "siteRequestsCreate", "adminSiteRequestsStatus", "billingPortal", "billingSwitch", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsGet"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
+    // The user pool, to the device and owner routes that ask it, and the email's change (GET /me's function).
+    for (const fn of ["me", "devicesRegister", "devicesRemove", "adminTestersCreate", "adminTestersList", "adminTestersCancel", "adminBusinessCreate", "adminBusinessList", "adminBusinessPrice", "adminBusinessEnd", "adminOverview", "adminCustomers", "adminSiteRequestsList", "adminReportsList", "billingCheckout", "accountData", "accountDelete"]) assert.deepEqual(variables(fn).USER_POOL_ID, { Ref: "UserPool" }, fn);
+    for (const fn of ["terms", "trialSignups", "devicesList", "sessionsLease", "sessionsRelease", "profilesClaim", "siteRequestsCreate", "adminSiteRequestsStatus", "billingPortal", "billingSwitch", "runsStart", "runsBegin", "runsRefund", "runsSweep", "stripeWebhook", "referralsClaim", "promotionsRedeem", "adminPromotionsCreate", "adminPromotionsList", "adminPromotionsEnd", "reportsCreate", "adminReportsGet"]) assert.equal(variables(fn).USER_POOL_ID, undefined, fn);
     // No function is told of an email sender.
     for (const fn of FUNCTIONS) assert.ok(!Object.keys(variables(fn)).some((variable) => variable.startsWith("CODE_EMAIL")), fn);
     // Stripe's key by its name, to the payment functions (and GET /me, reading a discount); the webhook's secret by its ARN, to the webhook; never a value.
