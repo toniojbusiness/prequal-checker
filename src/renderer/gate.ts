@@ -265,7 +265,9 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     const { box, label } = agreement();
     const submit = h("button", { className: "primary gate-submit", type: "submit", textContent: "Continue" });
     const problem = problemBox();
-    const el = h("form", { className: "gate-form", noValidate: true }, h("h2", { className: "gate-title", textContent: "Accept the terms" }), note("To go on, agree to the Terms of Service and Privacy Policy."), label, problem, submit);
+    // What changed since the version the account accepted, where the screen knows it.
+    const changed = auth?.termsChange === "site-outcomes" ? [note("What's new: the app now tells OneProfile how each site's run ended (the site, and a failure's reason with your details taken out), so broken sites get fixed. Never your profiles, emails or codes. You can turn it off on the Account card: Help improve sites.")] : [];
+    const el = h("form", { className: "gate-form", noValidate: true }, h("h2", { className: "gate-title", textContent: changed.length ? "We updated the Privacy Policy" : "Accept the terms" }), note("To go on, agree to the Terms of Service and Privacy Policy."), ...changed, label, problem, submit);
     el.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!box.checked) return say(problem, "Tick the box to agree to the Terms of Service and Privacy Policy.");

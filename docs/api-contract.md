@@ -203,6 +203,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 409 | `profile_limit_reached` | The people the account covers (a tester's 2; no plan has a limit, unless the owner or an override set one) are all claimed; `max`, `swapsLeft`, `swapsPer30Days`, `nextSwapAt`, `replaceable` (whether a swap could give one up for this person). Answered to a save's claim (`draft`), the app doesn't save the details |
 | 409 | `profile_swap_limit_reached` | `POST /profiles/claim` with `swap`, and no person swaps left in 30 days; `nextSwapAt` |
 | 409 | `profile_not_claimed` | `POST /runs` or `POST /trial/signups` for a person (`fingerprint`) the account didn't claim: a profile edited into another person past the plan's. The app claims it first (`POST /profiles/claim`) |
+| 403 | `site_outcomes_not_agreed` | `POST /site-outcomes` from an account that hasn't accepted the terms that say outcomes are sent (config/terms.json's `siteOutcomes`); `from` |
 | 403 | `trial_signups_used` | `POST /trial/signups` for a new site once the trial's sign-ups are all taken; `trial` (its counts) |
 | 409 | `no_billing_account` | `POST /billing/portal` for an account that never subscribed: it has no Stripe customer |
 | 409 | `no_switch` | `GET /billing/switch` for an account with no Pro subscription on and renewing to move between monthly and yearly |
@@ -1102,8 +1103,11 @@ Errors: `404 report_not_found`, `403 owner_required`, the device and account che
 
 ### `POST /site-outcomes`
 
-Token, nothing more: no account, device or session checks, and no `426 update_required` (an older
-app's outcomes say the same). A customer's app says how its runs' sites ended (aws-architecture.md,
+Token and the account's terms, nothing more: no other account, device or session checks, and no
+`426 update_required` (an older app's outcomes say the same). Only from an account that accepted
+the privacy policy that says outcomes are sent, config/terms.json's `siteOutcomes` (2026-12) or a
+later version: otherwise `403 site_outcomes_not_agreed` with `from`, that version, which an app
+from before it (1.3.8, sending from dev and staging) gets and drops. A customer's app says how its runs' sites ended (aws-architecture.md,
 "Site outcomes, as built"): the `app`'s `version` and `platform`, whether these are `test` runs'
 (the app's test mode, which submits nothing: kept apart), and 1 to 50 `outcomes`, each a site's
 `siteId` (its file's name), the `catalog`'s version it ran from (or null), its `kind` (`made`,
@@ -1122,7 +1126,7 @@ counted in an item of its own kept two days. Its reasons are never logged.
 202 { "accepted": 2 }
 ```
 
-Errors: `400 bad_request`, `401 access_token_required`, `413 outcomes_too_large`, `429 site_outcomes_limit`.
+Errors: `400 bad_request`, `401 access_token_required`, `403 site_outcomes_not_agreed`, `413 outcomes_too_large`, `429 site_outcomes_limit`.
 
 ### `POST /billing/checkout`
 

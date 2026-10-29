@@ -88,7 +88,7 @@ export function createHandler(options: ReportOptions = {}) {
   );
 }
 
-/** This function serves POST /site-outcomes too (siteOutcomeRoutes.ts), with the table's updates both need. */
+/** This function serves POST /site-outcomes too (siteOutcomeRoutes.ts), with the table's updates both need, and the account's terms it reads. */
 const reports = createHandler();
 const outcomes = outcomesHandler();
 export const handler = (event: APIGatewayProxyEventV2WithJWTAuthorizer) => (event.requestContext.routeKey === OUTCOMES_ROUTE ? outcomes(event) : reports(event));

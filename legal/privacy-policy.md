@@ -1,7 +1,7 @@
 ---
 title: Privacy Policy
-version: 2026-11
-effective: 2026-10-18
+version: 2026-12
+effective: 2026-10-29
 status: final
 ---
 
@@ -10,10 +10,11 @@ This Privacy Policy explains what information OneProfile ("OneProfile", "we", "u
 ## In short
 
 - **Your profile never reaches us in a form we can read.** Your name, date of birth, Social Security number, address, income, driver's license, the passwords saved for sites, your Gmail connection and your results stay on your computer, encrypted. Our servers never receive them, unless you turn on backup: then your profiles are encrypted on your computer with a passphrase only you know before they are sent, so we can't read them. A phone you pair is shown your runs and how they went, encrypted end to end, and never your profiles' details.
+- **How sites go, without your details.** Once you accept this version, the app tells us how each site's run ended: which site, whether an account was made, and for one that wasn't, why, in a line with your details taken out. It never says who you are, which profile ran, or what you typed, and we keep it only as each site's daily totals, for about 30 days, to find and fix sites that stop working. You can turn it off: **Help improve sites**, on the Account card (section 4, "Site outcomes").
 - **Our servers hold your account, not your identity:** your email address, your plan and trial, your computers, and records that keep plans to their limits, charge OneProfile Run's runs, and keep accounts secure.
 - **Gmail is read on your computer only,** with read-only access, to finish your sign-ups and, if you turn on Inbox cleanup, to unsubscribe you from those sites' marketing email. Nothing from your email reaches us.
 - **Stripe handles payments.** We never see your card number.
-- **No ads, no trackers, no selling.** We don't sell or share your information for advertising, and the app and these pages contain no analytics or tracking.
+- **No ads, no trackers, no selling.** We don't sell or share your information for advertising, and the app and these pages contain no analytics or tracking of you: site outcomes say how sites go, not what you do.
 
 ## 1. Information that stays on your computer
 
@@ -22,10 +23,10 @@ The app keeps the following on your computer only, encrypted with your operating
 - **Your profiles:** each person's name, date of birth, Social Security number, address, phone, email, income, employment and employer, housing, education, citizenship, driver's license, security question answers and the other details you enter.
 - **Passwords** the app creates for, or you save for, the sites it signs you up to.
 - **Your Gmail connection:** the Google OAuth client you set up, and Google's tokens (section 2).
-- **Your results:** which sites you ran, their outcomes and the accounts made, the health check's findings, and the app's run logs.
+- **Your results:** which sites you ran, their outcomes and the accounts made, the health check's findings, and the app's run logs. How each site's run ended is also sent to us without anything that names you, unless you turn it off (section 4, "Site outcomes"); the rest of your results never are.
 - **Inbox cleanup's record,** if you turn it on: which senders it unsubscribed you from and how that went (section 2).
 
-We have no route, service or copy that receives any of it in a form we can read, so we can't see, recover or disclose it. Deleting a profile in the app deletes it, and uninstalling the app and deleting its data folder removes the rest.
+We have no route, service or copy that receives any of it in a form we can read (site outcomes, section 4, carry none of it), so we can't see, recover or disclose it. Deleting a profile in the app deletes it, and uninstalling the app and deleting its data folder removes the rest.
 
 **Backup, if you turn it on.** Backup is optional and off until you turn it on in the app. It keeps a copy of your profiles (their details, passwords, saved site passwords, Site questions answers and site outcomes; never your Gmail connection, YOLO history or logs) on our servers, to protect them if your computer is lost and to keep them in sync on your account's computers. The app encrypts the copy on your computer before sending it, with a key made from a backup passphrase you choose (scrypt, then AES-256-GCM). We never receive the passphrase or the key, so we can't read your backup, and **if you forget the passphrase, neither you nor we can restore it**. Each computer you restore it on keeps the key it made, encrypted with that computer's own key, so it can keep the backup in sync without asking for the passphrase again. You can delete your backup in the app at any time (section 11).
 
@@ -79,10 +80,20 @@ To run your account and keep each plan to its limits, our servers (on Amazon Web
 | Security signals | When your account starts a session or adds a computer: the installation, a one-way hash of your network block, and your country | To detect a shared or misused account |
 | Your backup | If you turn on backup: your profiles as the app encrypted them on your computer with your backup passphrase, which we never receive, so we can't read them; each version's size and when it was made | To keep your profiles backed up and in sync on your account's computers, and to restore them on a new one |
 | Paired phones | If you pair a phone: for each, the kind of phone it said it is (such as "iPhone") and its platform, Amazon Cognito's id of its sign-in device, the computer it is paired with and when; a pairing offer while the computer shows its code (10 minutes); while the phone app or the desktop app is open, its connection to our relay and since when; one-time tickets to connect with, as one-way hashes, for a minute; and how many pairing and relay requests were made in each hour or minute. Never what your computer and phone say to each other, which is encrypted end to end and passed on without being kept | To let your phone see and start your computer's runs, to keep it to the phone and computer you paired, and to keep requests to a reasonable number |
+| Site outcomes | Unless you turn off Help improve sites: how each site's run ended, added into that site's totals for the day, with a few of its latest reasons (see "Site outcomes" below); nothing in them names your account, a profile or a run. And how many outcomes your account sent that day | To find and fix sites that stop working, and to keep outcomes to a reasonable number a day |
 | Codes we email you | A one-way hash of each code we send to confirm a new computer or to move your session to another computer (made with a secret key of ours, so the code can't be worked out from it), the attempts made, and when codes were sent | To confirm the computer is yours, and to limit how many codes are sent |
 | Request logs | For each request the app makes to our servers: the time, what was asked, the result, your IP address, the app's user agent, and your account id. Never your password, tokens or what the request carried | To operate, secure and fix the Service |
 
 We get this information from you (your email address and the names you choose), from the app on your computer (the rest), from Stripe (your subscription's status), and from us (any tester access we give you).
+
+**Site outcomes.** Once you accept this version of the policy (2026-12), after each site of a run, the app tells us how it ended, so we can see which sites stopped working and fix them. Until you accept it, nothing is sent.
+
+- **What is sent, for each site:** the site's id in the app (such as `acme-signup`), the version of the app's site list it ran from, the app's version and your computer's platform (macOS, Windows or Linux), whether it was a test run, and how it ended: an account made, an account already there, left out, failed, or waiting on you. For one that made no account, also a category in a word (such as "timeout" or "page-changed") and the reason the app gave, in one line of at most 200 characters.
+- **What is taken out first, on your computer:** before a reason is sent, the app takes out your profiles' details and everything else saved on your computer for them, email addresses, codes and long numbers, passwords, keys and tokens, whatever a site's page said or a value typed, every link's path and query (leaving only the site's address), and your computer's user folder. Our servers check it again, taking out any email address, link's path or query, quoted text or long number left in it.
+- **What is never sent:** your name, email address, date of birth, Social Security number or any other profile value, which profile or person ran, the accounts made or their passwords, codes, email, or a page's contents.
+- **What we keep:** each outcome is added into its site's totals for the day (how many runs of each kind and category), with a few of that day's latest reasons, each with the app version, platform and site list it came from. They are kept with no account, profile, run, IP address or installation, and deleted about 30 days after their day. The request carries your sign-in, as every request does, which we use only to count how many outcomes your account sent that day, to keep them to a reasonable number; that count is kept a day (deleted within 2 days).
+- **How we use them:** only to find and fix sites that stop working, in our own Site problems list. Never to decide anything about you, for advertising, or to train AI models, and never sold or shared for advertising.
+- **How to turn it off:** untick **Help improve sites** on the Account card (under **Your data**). From then on nothing more is sent from that computer, and outcomes not yet sent are dropped. It is on for each computer until you turn it off there. Outcomes already sent can't be picked out to delete, as nothing in them says they were yours; they are gone within about 30 days.
 
 **Downloads and updates.** The app and its updates are downloaded from our content delivery network (Amazon CloudFront), and, while you are signed in, the sites the app runs from our storage (Amazon S3); each receives your IP address and the file requested in order to deliver it. At its start and every hour, the app also fetches from CloudFront the notice it shows across the top of its window, with no account details or credentials of any kind. We haven't turned on logs of these downloads. These policy pages are served by CloudFront too, and set no cookies.
 
@@ -98,6 +109,7 @@ We use the information in section 4 to:
 - enforce each plan's limits on computers, people and sessions, and the one trial per account and computer;
 - protect accounts and the Service from sharing, fraud and abuse, including by asking for an emailed code or suspending an account for review;
 - email you about your account: confirmation and sign-in codes, security alerts, billing problems, and changes to the Service, its prices, these terms or this policy;
+- find and fix sites that stop working, from site outcomes (section 4);
 - operate, troubleshoot and improve the Service, answer your requests, and meet legal obligations.
 
 We don't currently send marketing email; if we start, you will be able to unsubscribe from it at any time. We don't use your information for advertising, and we don't make decisions about you that have legal or similarly significant effects by automated means alone. We don't use the information we hold to train AI models.
@@ -125,6 +137,7 @@ Our servers are in the United States (Amazon Web Services' US East region). The 
 | Site requests | While your account exists, then deleted with it |
 | Problem reports | 90 days, or until you delete your account (with the ones sent signed out from its computers) |
 | Security signals | 30 days |
+| Site outcomes | Each site's daily totals and reasons, about 30 days after their day; how many your account sent in a day, a day (deleted within 2 days) |
 | Emailed code hashes | 10 minutes (deleted soon after); when codes were sent, a day |
 | Request logs | About 90 days |
 | Paired phones | Until you unpair the phone (from the phone or the computer) or delete your account; pairing offers, connections, tickets and request counts a few hours at most (deleted within 2 days) |
@@ -146,7 +159,8 @@ Whatever state you live in, you can:
 - **delete what's on your computer** by deleting profiles in the app (with their Inbox cleanup records), disconnecting Gmail, or uninstalling the app and deleting its data folder;
 - **delete your backup** in the app (**Backup… > Delete backup**): it is deleted from our servers at once, with every earlier version;
 - **remove a computer** from your account in the app;
-- **unpair a phone** from the phone app or the computer's Phone card: what we hold about the pairing is deleted at once.
+- **unpair a phone** from the phone app or the computer's Phone card: what we hold about the pairing is deleted at once;
+- **stop sending site outcomes** from a computer by turning off **Help improve sites** on its Account card (section 4).
 
 We answer requests made to us within 45 days. To protect your account, we confirm a request comes from you, usually by email from your account's address; the app's Download and Delete account need you signed in, and deleting needs your password typed again. We won't treat you differently for using any of these rights.
 
@@ -154,7 +168,7 @@ We answer requests made to us within 45 days. To protect your account, we confir
 
 We honor the rights below for every customer, whether or not a law requires it of a business our size.
 
-**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs and security signals); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in); and, if you turn on backup, your profiles in encrypted form, which we can't read. We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can get a copy of your information and delete your account yourself, in the app (section 11), or make a request by messaging us on Telegram: @toniojx (https://t.me/toniojx), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
+**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs, security signals, and site outcomes, which are kept naming no one); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in); and, if you turn on backup, your profiles in encrypted form, which we can't read. We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can get a copy of your information and delete your account yourself, in the app (section 11), or make a request by messaging us on Telegram: @toniojx (https://t.me/toniojx), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
 
 **Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by messaging us on Telegram: @toniojx (https://t.me/toniojx).
 

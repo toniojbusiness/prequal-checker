@@ -174,6 +174,8 @@ const api: Api = {
   setEditing: none,
   getTheme: async () => "light",
   setTheme: async () => {},
+  getImproveSites: async () => ({ offered: false, on: true }),
+  setImproveSites: async (on) => ({ offered: false, on }),
   warnings: async () => [],
   onWarning: on("warning"),
   background: async () => null,

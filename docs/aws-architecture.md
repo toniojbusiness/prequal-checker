@@ -1305,9 +1305,14 @@ the owner sees which sites fail or changed and decides what to fix; nothing turn
   gathered for 30 seconds, 50 a request, tried again up to four times (1 to 30 minutes apart) only
   where the backend couldn't be reached or was busy, never one that may have been taken; the rest
   waiting are sent as the app quits (5 seconds at most, with the session given up). Never shown,
-  never holding up a run. Signed out, those waiting are forgotten. **Not from prod yet**
-  (`OUTCOME_ENVIRONMENTS`): prod's privacy policy (2026-11) says a customer's results stay on their
-  computer, so prod's customer builds send nothing until a policy that says they do is accepted.
+  never holding up a run. Signed out, those waiting are forgotten. **Only once agreed**: from every
+  environment, but only for an account that accepted the privacy policy that says outcomes are sent
+  (config/terms.json's `siteOutcomes`, 2026-12, which an account accepted 2026-11 is asked for at
+  its next sign-in, told what changed), and while **Help improve sites** is on (the Account card,
+  `src/main/improveSites.ts`, on unless turned off on that computer). The outcome service checks
+  both as it keeps an outcome and as it sends, so those waiting when either turns false are
+  dropped; the backend refuses an account that hasn't accepted it (`403 site_outcomes_not_agreed`),
+  reading its ACCOUNT item.
 - **Kept a site a day** (`backend/src/lib/siteOutcomes.ts`): one item a site and UTC day
   (`SITEOUTCOMES`, a test run's `SITEOUTCOMES#TEST`), its counts and categories added (`ADD`) and a
   few of its latest reasons, each in one of 5 slots by its hash (the same reason always the same

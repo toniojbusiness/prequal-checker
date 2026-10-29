@@ -10,7 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type BackendStatus, type BusinessPanelView, type GmailProfile, type GmailStatus, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteOutcomeKind, type SiteProblem, type SiteProblemsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type ImproveSitesView, type BackendStatus, type BusinessPanelView, type GmailProfile, type GmailStatus, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteOutcomeKind, type SiteProblem, type SiteProblemsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -55,7 +55,9 @@ import { ONE_PER_PERSON_PLATFORMS, type OtherProfile, personAccount } from "./on
 import { answersFromOthers } from "./sharedAnswers";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
-import { OUTCOME_ENVIRONMENTS, outcomeOf } from "./siteOutcomes";
+import { outcomeOf } from "./siteOutcomes";
+import { ImproveSites } from "./improveSites";
+import { agreesToOutcomes } from "./api/terms";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
 import { missingReason } from "./adapters/questions";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
@@ -443,6 +445,12 @@ function appendLog(name: string, line: string): void {
 /** How big a log in logs/ may grow. */
 const LOG_BYTES = 1_000_000;
 
+/** Help improve sites (improveSites.ts): the account's userData's, as its sign-in is, read when first asked for. */
+let improveSitesChoice: ImproveSites | null = null;
+function improveSites(): ImproveSites {
+  return (improveSitesChoice ??= new ImproveSites(path.join(accountUserData, "improve-sites.json")));
+}
+
 /** Where the Site problems panel opens a site's file: the repository's on GitHub (src/main/sites/<id>.ts). */
 const SITE_FILES_URL = "https://github.com/toniojbusiness/prequal-checker/blob/master/src/main/sites";
 
@@ -467,6 +475,7 @@ function backend(): Backend {
       openUrl: (url) => shell.openExternal(url),
       busy: () => !!activeRun || !!sideRuns.size || yoloGoing(),
       scrubContext,
+      improveSites: () => improveSites().enabled(),
     });
     if (!commandLine) backendApi.session.onChange(followSession);
     backendApi.updates.onChange(followUpdateRequired);
@@ -1773,17 +1782,28 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
 /**
  * Tells the backend how a customer's run left its site (siteOutcomes.ts, POST /site-outcomes), for
  * the owner's Site problems panel: a customer build's runs alone, from the sites of its signed
- * catalog, a test mode's kept apart as test runs', in the environments that send them
- * (OUTCOME_ENVIRONMENTS: not prod until its privacy policy says so). Never an internal build's (it runs the
- * checkout's sites, for the owner's own runs, the spool runners and the workers adding sites), a
- * sidebar test's (runSiteNow returns before it), nor a snapshot's.
+ * catalog, a test mode's kept apart as test runs', once the account accepted the privacy policy
+ * that says so and while Help improve sites is on (the outcome service checks both, as it keeps and
+ * as it sends). Never an internal build's (it runs the checkout's sites, for the owner's own runs,
+ * the spool runners and the workers adding sites), a sidebar test's (runSiteNow returns before
+ * it), nor a snapshot's.
  */
 function tellOutcome(adapter: Adapter, ended: Settled, timedOut: boolean): void {
-  if (BUILD !== "customer" || snapshotAnswers || backendApi?.config.state !== "configured" || !OUTCOME_ENVIRONMENTS.includes(backendApi.config.environment)) return;
+  if (BUILD !== "customer" || snapshotAnswers || backendApi?.config.state !== "configured") return;
   const outcome = outcomeOf({ ...ended, timedOut });
   if (!outcome) return;
   const sites = backendApi.sites.current().state;
   backendApi.outcomes.add(adapter.id, sites.state === "ready" ? sites.version : null, trial, outcome);
+}
+
+/**
+ * Help improve sites as the Account card shows it: offered where tellOutcome sends, in a customer
+ * build with a backend whose signed-in account accepted the privacy policy that says so, and
+ * whether it is on.
+ */
+function improveSitesView(): ImproveSitesView {
+  const offered = BUILD === "customer" && !snapshotAnswers && backend().config.state === "configured" && agreesToOutcomes(backend().auth.acceptedTerms());
+  return { offered, on: improveSites().enabled() };
 }
 
 /**
@@ -3848,6 +3868,17 @@ function registerIpc(): void {
   ipcMain.handle("theme:get", (event) => {
     fromSidebar(event);
     return nativeTheme.themeSource;
+  });
+  // Help improve sites, the Account card's switch: offered in a customer build with a backend, whose account agreed to its sites' outcomes being sent.
+  ipcMain.handle("improve-sites:get", (event): ImproveSitesView => {
+    fromSidebar(event);
+    return improveSitesView();
+  });
+  ipcMain.handle("improve-sites:set", (event, on: unknown): ImproveSitesView => {
+    fromSidebar(event);
+    if (typeof on !== "boolean") throw new Error("Help improve sites is on or off");
+    improveSites().set(on);
+    return improveSitesView();
   });
   ipcMain.handle("theme:set", async (event, theme: unknown) => {
     fromSidebar(event);

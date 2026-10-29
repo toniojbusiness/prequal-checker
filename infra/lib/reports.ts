@@ -38,16 +38,17 @@ export class Reports extends Construct {
     const environment = { TABLE_NAME: data.table.tableName, REPORTS_BUCKET: this.bucket.bucketName };
 
     // Counts the report against its day's limits and puts its index item (a transaction of updates
-    // and a put), puts the report in the bucket, and takes back an index item whose report couldn't be put.
+    // and a put), puts the report in the bucket, and takes back an index item whose report couldn't be put;
+    // reads the account's terms for POST /site-outcomes.
     const create = new BackendFunction(this, "Create", { ...props, handler: "reportsCreate", description: "POST /reports, POST /reports/signed-out: a problem reported from the app; POST /site-outcomes: how a run's sites ended", environment });
-    data.grant(create.role, "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
+    data.grant(create.role, "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem");
     create.role.addToPrincipalPolicy(new PolicyStatement({ actions: ["s3:PutObject"], resources: [this.bucket.arnForObjects("reports/*")] }));
     // A few a day an account or installation, which the table holds to; signed out, open to anyone, so kept slower.
     api.route("POST", "/reports", create.function, { anyVersion: true, throttle: { rateLimit: 2, burstLimit: 5 } });
     api.route("POST", "/reports/signed-out", create.function, { open: true, anyVersion: true, throttle: { rateLimit: 1, burstLimit: 3 } });
     // How customers' runs' sites ended (backend/src/lib/siteOutcomes.ts), in the same function as the
     // stack's resources are few: each site's day of counts updated (made where it is the day's
-    // first), and the account's day of outcomes counted, with the same grants; through POST
+    // first), and the account's day of outcomes counted, once its terms say they are sent, with the same grants; through POST
     // /reports' integration, a resource fewer, with a throttle of its own (the stage's).
     api.route("POST", "/site-outcomes", create.function, { anyVersion: true, sharing: "POST /reports" });
 

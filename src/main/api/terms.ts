@@ -7,7 +7,16 @@ import type { BackendConfig } from "./config";
  * the version the backend asks for, and where the documents are under each environment's downloads
  * URL (its CloudFront distribution). The backend is built with the same file.
  */
-export const TERMS: { version: string; documents: { termsOfService: string; privacyPolicy: string } } = terms;
+export const TERMS: { version: string; siteOutcomes: string; documents: { termsOfService: string; privacyPolicy: string } } = terms;
+
+/**
+ * Whether an account that accepted the terms `accepted` (null for none known) agreed to its app
+ * telling the backend how its runs' sites ended: TERMS.siteOutcomes' version or a later one, whose
+ * privacy policy says so. Versions are a year and month, so they compare as text.
+ */
+export function agreesToOutcomes(accepted: string | null): boolean {
+  return accepted !== null && accepted >= TERMS.siteOutcomes;
+}
 
 /**
  * Where `document` is published for the backend this build was made for (`<downloadsUrl>/legal/...`),
