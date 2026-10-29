@@ -1,4 +1,7 @@
-import { magentoSignup } from "./families/magento";
+import { shopifyAccountsSignup } from "./families/shopify-accounts";
 
-/** QuickJack (portable car lifts), on Magento (no reCAPTCHA module): its create button reads "Create Account". */
-export default { ...magentoSignup("quickjack-signup", "QuickJack", "https://www.quickjack.com/customer/account/create/"), category: "retail-tools" };
+/**
+ * QuickJack (portable car lifts) moved from Magento to Shopify's customer accounts on shopify.com
+ * (October 2026): its own /account/profile sends a visitor on to the email page.
+ */
+export default { ...shopifyAccountsSignup("quickjack-signup", "QuickJack", "quickjack.com", "shopify.com", "77498482934"), category: "retail-tools" };

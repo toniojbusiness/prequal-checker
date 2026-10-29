@@ -1,5 +1,62 @@
+import { clickLink } from "../../adapters/kit/links";
+import { clickButtonIfShown } from "../../adapters/kit/popups";
 import { fillSteps, waitForSettledPage } from "../../adapters/stepFiller";
-import type { SignupAdapter } from "../../adapters/types";
+import type { AdapterContext, SignupAdapter } from "../../adapters/types";
+import { DEEP, type Cdp } from "../../cdp";
+
+/** The store's email box. */
+const EMAIL_BOX = 'input[type="email"], input[name="email"], input[autocomplete="email"]';
+
+/** Clicks Shop's card's "Use email instead", a button or a link, if it shows; returns whether it did. */
+async function clickUseEmailInstead(cdp: Cdp): Promise<boolean> {
+  const clicked =
+    (await clickButtonIfShown(cdp, /^use email instead$/i, 2000)) ||
+    (await clickLink(cdp, /^use email instead$/i, 2000).then(
+      () => true,
+      (err) => {
+        if (err instanceof DOMException && err.name === "AbortError") throw err;
+        return false;
+      },
+    ));
+  if (clicked) await waitForSettledPage(cdp, null, 5000);
+  return clicked;
+}
+
+/**
+ * An email that has a Shop account turns the email page into Shop's "Continue with shop" card,
+ * with the email on it, as it is typed (since October 2026), which hides the store's "Continue":
+ * the card's "Use email instead" sends the email on to the store's own code page. So the email is
+ * typed first here, and the card, if it comes, is answered before the filler takes the page. Shop
+ * is never signed in to. `click` is clickUseEmailInstead, but in tests.
+ */
+export async function useEmailInstead(ctx: AdapterContext, click = clickUseEmailInstead): Promise<void> {
+  const { cdp } = ctx;
+  try {
+    await cdp.waitFor(EMAIL_BOX, 15_000);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return; // Not the email page: the filler judges it.
+  }
+  // Key by key, as Shop looks the address up as it is typed.
+  await cdp.fill(EMAIL_BOX, ctx.profile.email, { keyByKey: true });
+  try {
+    // Shop's lookup can take several seconds to answer.
+    await cdp.waitUntil(`(() => { ${DEEP} return /\\buse email instead\\b/i.test(document.body?.innerText ?? ""); })()`, 10_000, "Shop's card");
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return; // No card: the store's own "Continue" is there for the filler.
+  }
+  // "Use email instead" sends the email on at once, with the page's "Email me with news and
+  // offers" as it is: unticked first, as the filler would.
+  const unticked = await cdp.evaluate<number>(`(() => { ${DEEP}
+    const boxes = deepAll('input[type="checkbox"]').filter(el => el.checked && /\\b(news|offers)\\b/i.test(el.labels?.[0]?.innerText ?? el.getAttribute("aria-label") ?? ""));
+    boxes.forEach(el => el.click());
+    return boxes.length;
+  })()`);
+  if (unticked) ctx.log("Email me with news and offers: an optional marketing box the site had ticked, so it is unticked");
+  if (await click(cdp)) ctx.log("Shop offered to sign in with this email: used the email instead");
+  else ctx.log("Shop offered to sign in with this email, but its \"Use email instead\" took no click");
+}
 
 /**
  * Stores on Shopify's customer accounts, served from the store's own account domain
@@ -70,6 +127,7 @@ export function shopifyAccountsSignup(id: string, name: string, domain: string, 
       const signedInAt = new RegExp(shopId
         ? `^https://(${host(accountHost)}/${shopId}/account|${storePages})`
         : `^https://(${host(accountHost)}/(?!authentication)|${storePages})`);
+      await useEmailInstead(ctx);
       const outcome = await fillSteps(ctx, { next: /^continue$/i, submit: /^submit$/i, signUp: true, signedInAt, maxSteps: 3 });
       return outcome === "unrecognized-page" && (await signedIn()) ? "submitted" : outcome;
     },
