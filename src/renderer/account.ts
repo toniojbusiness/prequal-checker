@@ -1,5 +1,5 @@
 import { claimRefusal, countdown, dollars, type PlanAction, type PlanStatus, planStatus, REFERRAL_CREDIT, REPLACE_PERSON, replaceQuestion, SWITCH_ACTIONS, termLines } from "../shared/plan";
-import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, PlanView, ProfileClaimView, RewardsView, RunPaymentView, SessionView, SwitchQuoteView, UpgradeView } from "../shared/types";
+import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, EmailChangeStep, PlanView, ProfileClaimView, RewardsView, RunPaymentView, SessionView, SwitchQuoteView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -23,6 +23,9 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * account's session and its screen is closed, a line says which, with the link that opens the
  * screen again (session.ts). `onPlan` is told each plan the card learns, null signed out: the
  * owner's Admin view (admin.ts) is offered from it.
+ *
+ * Its email has Change email, which asks for the new address and the password, then for the code
+ * emailed there; until it's entered the email is as it was, and Cancel leaves it so.
  *
  * Under it, the account's referral link with Copy link and what its referrals earned (a friend
  * who joins with it and pays gets the account a $50 credit), and before a plan is chosen, Have a
@@ -79,6 +82,10 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let dataSaid: { text: string; error: boolean } | null = null;
   let downloading = false;
   let deletePanel: HTMLElement | null = null;
+  /** Change email's panel while it is open, and the step it was made for (kept, so what was typed in it outlasts a render); what a new code's sending said. */
+  let emailPanel: HTMLElement | null = null;
+  let emailPanelFor: string | null = null;
+  let emailSaid: string | null = null;
 
   const button = (className: string, text: string, onClick: () => void) => {
     const b = h("button", { className, type: "button", textContent: text });
@@ -516,6 +523,179 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (view?.email) render();
   }
 
+  /** The account's email, with Change email (while its panel is closed); the panel under it while open. */
+  function emailParts(): HTMLElement[] {
+    const email = view?.email ?? "";
+    const change = emailPanel ? [] : [button("link", "Change email", () => openEmailPanel())];
+    const row = h("p", { className: "account-devices account-email-row" }, h("span", { className: "account-email", textContent: email, title: email }), ...change);
+    return [row, ...(emailPanel ? [emailPanel] : [])];
+  }
+
+  /** Opens Change email's panel for the step the main process says (none yet: the new address and password), its first field ready to type in. */
+  function openEmailPanel(): void {
+    const step = view?.emailChange ?? null;
+    emailPanel = step?.kind === "code" ? emailCodeForm(step) : emailStartForm(step);
+    emailPanelFor = stepKey(step);
+    render();
+    emailPanel?.querySelector<HTMLInputElement>("input:not([hidden]):not([type=checkbox])")?.focus();
+  }
+
+  const stepKey = (step: EmailChangeStep | null) => (step ? `${step.kind}|${step.email}` : "start");
+
+  function closeEmailPanel(): void {
+    emailPanel = null;
+    emailPanelFor = null;
+    emailSaid = null;
+  }
+
+  /** What a Change email request answered: the next step's panel, or, the email changed (or the change gone), the panel closed. */
+  function showEmailStep(next: AuthView): void {
+    view = next;
+    if (!next.emailChange) closeEmailPanel();
+    else if (stepKey(next.emailChange) !== emailPanelFor) {
+      emailSaid = null;
+      openEmailPanel();
+      return;
+    }
+    render();
+  }
+
+  /**
+   * The new address and the password (and the authenticator's code, where the account asks for
+   * it): Send code has the backend check the address and email its code there. Asked again with
+   * the address filled in, where a new code needs the password again ("password").
+   */
+  function emailStartForm(step: EmailChangeStep | null): HTMLElement {
+    const address = h("input", { type: "email", name: "new-email", autocomplete: "email", spellcheck: false, value: step?.email ?? "", ariaLabel: "New email" });
+    const password = h("input", { type: "password", name: "email-password", autocomplete: "current-password", ariaLabel: "Your password" });
+    const code = h("input", { name: "email-authenticator", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, className: "code-input", placeholder: "6-digit code", ariaLabel: "Authenticator code" });
+    const codeField = h("label", { className: "field", hidden: step?.kind !== "authenticator" }, h("span", { textContent: "Authenticator code" }), code);
+    const problem = h("div", { className: "form-error", role: "alert", hidden: true });
+    const back = button("secondary", "Cancel", () => cancelEmail());
+    const go = h("button", { className: "primary", type: "submit", textContent: "Send code" });
+    const words = step?.kind === "password"
+      ? `To send a new code to ${step.email}, enter your password again.`
+      : "We'll email a code to the new address. Your email stays as it is until you enter the code.";
+    const el = h(
+      "form",
+      { className: "account-code account-email-change", noValidate: true, ariaLabel: "Change your email" },
+      h("p", { className: "account-subhead", textContent: "Change your email" }),
+      h("p", { className: "account-line", textContent: words }),
+      h("label", { className: "field" }, h("span", { textContent: "New email" }), address),
+      h("label", { className: "field" }, h("span", { textContent: "Your password" }), password),
+      codeField,
+      problem,
+      h("div", { className: "account-actions" }, back, go),
+    );
+    el.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const empty = [address, password, ...(codeField.hidden ? [] : [code])].find((input) => !input.value.trim());
+      if (empty) {
+        empty.focus();
+        return;
+      }
+      go.disabled = true;
+      back.disabled = true;
+      go.textContent = "Sending…";
+      problem.hidden = true;
+      api.startEmailChange(address.value, password.value, codeField.hidden ? "" : code.value).then(
+        (next) => {
+          go.disabled = false;
+          back.disabled = false;
+          go.textContent = "Send code";
+          if (next.emailChange?.kind === "authenticator") {
+            view = next;
+            codeField.hidden = false;
+            problem.hidden = false;
+            problem.textContent = "Enter the code from your authenticator app too.";
+            code.focus();
+            return;
+          }
+          showEmailStep(next);
+        },
+        (err) => {
+          go.disabled = false;
+          back.disabled = false;
+          go.textContent = "Send code";
+          problem.hidden = false;
+          problem.textContent = cleanError(err);
+        },
+      );
+    });
+    return el;
+  }
+
+  /** The code emailed to the new address: Change email makes it the account's; Send a new code emails another (the one before stops working). */
+  function emailCodeForm(step: Extract<EmailChangeStep, { kind: "code" }>): HTMLElement {
+    const code = h("input", { name: "email-code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, className: "code-input", placeholder: "6-digit code", ariaLabel: "Code" });
+    const problem = h("div", { className: "form-error", role: "alert", hidden: true });
+    const said = h("p", { className: "account-line", role: "status", hidden: !emailSaid, textContent: emailSaid ?? "" });
+    const back = button("secondary", "Cancel", () => cancelEmail());
+    const go = h("button", { className: "primary", type: "submit", textContent: "Change email" });
+    const resend = button("link", "send a new code", () => {
+      resend.disabled = true;
+      problem.hidden = true;
+      api.resendEmailCode().then(
+        (next) => {
+          resend.disabled = false;
+          if (next.emailChange?.kind === "code") {
+            emailSaid = "A new code is on its way. The one before no longer works.";
+            said.textContent = emailSaid;
+            said.hidden = false;
+          }
+          showEmailStep(next);
+        },
+        (err) => {
+          resend.disabled = false;
+          problem.hidden = false;
+          problem.textContent = cleanError(err);
+        },
+      );
+    });
+    const el = h(
+      "form",
+      { className: "account-code account-email-change", noValidate: true, ariaLabel: "Enter the code emailed to your new address" },
+      h("p", { className: "account-subhead", textContent: "Check your email" }),
+      h("p", { className: "account-line", textContent: `Enter the 6-digit code we emailed to ${step.email}. Until you do, you sign in with your current email.` }),
+      h("label", { className: "field" }, h("span", { textContent: "Code" }), code),
+      h("p", { className: "account-line account-resend" }, h("span", { textContent: "Didn't get it? Check your spam folder, or " }), resend),
+      said,
+      problem,
+      h("div", { className: "account-actions" }, back, go),
+    );
+    el.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!code.value.trim()) {
+        code.focus();
+        return;
+      }
+      go.disabled = true;
+      back.disabled = true;
+      go.textContent = "Changing…";
+      problem.hidden = true;
+      api.confirmEmailChange(code.value).then(
+        (next) => showEmailStep(next),
+        (err) => {
+          go.disabled = false;
+          back.disabled = false;
+          go.textContent = "Change email";
+          problem.hidden = false;
+          problem.textContent = cleanError(err);
+        },
+      );
+    });
+    return el;
+  }
+
+  /** Change email given up: the email stays as it was. */
+  function cancelEmail(): void {
+    closeEmailPanel();
+    // Closed at once: a render before the main process answers doesn't open it again.
+    if (view) view = { ...view, emailChange: null };
+    render();
+    void api.cancelEmailChange().then(show, () => undefined);
+  }
+
   /**
    * The account's data: Download, which saves everything the backend holds about the account where
    * the user picks, and Delete account (not for the owner's), which opens the panel that asks
@@ -670,7 +850,12 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const needsDevice = signedIn && (devices?.state === "limit" || managing);
     const screen = signedIn && view.terms !== "required" ? accountStatus() : null;
     const needsPlan = !!screen && !screen.line && screen.kind !== "trial";
-    const folded = signedIn && view.terms !== "required" && !needsDevice && !needsPlan && !payment && !deletePanel;
+    // A change of the email under way (asked before the window loaded again): its panel opens.
+    if (signedIn && view.emailChange && !emailPanel) {
+      openEmailPanel();
+      return;
+    }
+    const folded = signedIn && view.terms !== "required" && !needsDevice && !needsPlan && !payment && !deletePanel && !emailPanel;
     card.classList.toggle("folded", folded);
     if (signedIn) {
       // Asked again for each account, and once its terms are accepted, which starts a new account's trial.
@@ -699,7 +884,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       const elsewhere = view.terms === "accepted" ? sessionLine() : null;
       const accepted = view.terms === "accepted";
       body.replaceChildren(
-        h("p", { className: "account-email", textContent: view.email ?? "", title: view.email ?? "" }),
+        ...emailParts(),
         ...(screen ? [statusElement(screen)] : []),
         ...(accepted && screen?.line ? promotionParts() : []),
         ...(paid ? [paid] : []),
@@ -744,6 +929,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     dataSaid = null;
     downloading = false;
     deletePanel = null;
+    closeEmailPanel();
     body.replaceChildren(...notice);
   }
 

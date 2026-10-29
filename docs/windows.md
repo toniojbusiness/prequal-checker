@@ -120,7 +120,7 @@ wrong, even a misaligned button, is worth a note with a screenshot.
       `https://ds8hgu56nq2pu.cloudfront.net`).
 - [ ] Two accounts, each a Gmail address you can read (`you+pc1@gmail.com` works: Gmail delivers
       plus-addresses to your inbox), for a forgotten password's code, the one email OneProfile
-      sends. The first is the owner's, unrestricted and never billed, for the device and session
+      sends but a changed email's code. The first is the owner's, unrestricted and never billed, for the device and session
       steps; the second an ordinary one, for the checkout.
 
 - [ ] The Mac has the same release installed (the `.dmg` beside the `.exe`), for the session step.

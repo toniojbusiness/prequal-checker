@@ -4643,7 +4643,7 @@ async function snapshotInboxCleanup(both: (name: string) => Promise<void>): Prom
 async function snapshotAccount(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
   const js = (code: string) => inSnapshotPage(code);
-  const show = (view: Partial<AuthView>) => ui.send("auth:status", { available: true, email: null, step: null, terms: null, lastEmail: null, notice: null, ...view } satisfies AuthView);
+  const show = (view: Partial<AuthView>) => ui.send("auth:status", { available: true, email: null, step: null, terms: null, lastEmail: null, notice: null, emailChange: null, ...view } satisfies AuthView);
   const click = (text: string) => js(`[...document.querySelectorAll("#account-card button")].find((b) => b.textContent === ${JSON.stringify(text)}).click()`);
   await js(`document.querySelector(".sidebar").scrollTop = 0`);
   await snapshotGateScreens(both, show);
@@ -5337,7 +5337,7 @@ async function fillOverview(person: ProfileInput, names: [string, string], size:
   const { sites, records } = fixture()!;
   const now = Date.now();
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
-  ui.send("auth:status", { available: true, email: person.email, step: null, terms: "accepted", lastEmail: null, notice: null } satisfies AuthView);
+  ui.send("auth:status", { available: true, email: person.email, step: null, terms: "accepted", lastEmail: null, notice: null, emailChange: null } satisfies AuthView);
   ui.send("plan:status", { state: "ACTIVE", plan: "pro", maxProfiles: null, usage: null, role: null, testerEndsAt: null, businessPriceCents: null, businessEndsAt: null, allowed: true, reason: "subscription_active", trialSignupsLeft: null, trialSignups: null, periodEnd: new Date(now + 19 * 86_400_000).toISOString(), cancelAtPeriodEnd: false, graceEndsAt: null, followedBy: null, interval: null } satisfies PlanView);
   ui.send("gmail:status", { ...NO_GMAIL, clientId: "123456789012-example.apps.googleusercontent.com", connected: true, account: person.email, connecting: false });
   const checked = sites.map((s, i): HealthSite => ({ id: s.id, name: s.name, kind: s.kind, state: "checked", outcome: "passed", reason: "It reached its final step.", startedAt: at(420 - i / 10), endedAt: at(419 - i / 10) }));

@@ -35,6 +35,8 @@ export class Api extends Construct {
   private readonly throttled: Record<string, { ThrottlingRateLimit: number; ThrottlingBurstLimit: number }> = {};
   /** The phone app's routes' authorizer: the phone app's client's tokens, and no other's. */
   private readonly phoneAuthorizer: HttpUserPoolAuthorizer;
+  /** Each route's integration, by route key, which a route of the same function may share (route's `sharing`). */
+  private readonly integrations: Record<string, { integration: HttpLambdaIntegration; fn: LambdaFunction }> = {};
 
   constructor(scope: Construct, id: string, props: FeatureProps & { auth: Auth; phoneOrigin: string }) {
     super(scope, id);
@@ -116,16 +118,22 @@ export class Api extends Construct {
    * route (`fromApp` false: Stripe's webhook) or it answers every version (`anyVersion`: a problem
    * report, which the Update required screen sends too). A `phone` route (the phone app's) takes the
    * phone app's client's tokens alone, and answers every version: the phone app is always the one
-   * published.
+   * published. A route `sharing` another of `fn`'s ("POST /reports") uses that route's integration
+   * rather than one of its own: a resource fewer, as the stack's are few (docs/deployment.md).
    */
-  route(method: keyof typeof HttpMethod, path: string, fn: LambdaFunction, options: { open?: boolean; phone?: boolean; throttle?: { rateLimit: number; burstLimit: number }; fromApp?: boolean; anyVersion?: boolean } = {}): void {
+  route(method: keyof typeof HttpMethod, path: string, fn: LambdaFunction, options: { open?: boolean; phone?: boolean; throttle?: { rateLimit: number; burstLimit: number }; fromApp?: boolean; anyVersion?: boolean; sharing?: string } = {}): void {
     if (options.fromApp !== false && !options.anyVersion && !options.phone) {
       fn.addEnvironment("MIN_APP_VERSION_PARAMETER", this.minimumAppVersion.name);
       fn.addToRolePolicy(new PolicyStatement({ actions: ["ssm:GetParameter"], resources: [this.minimumAppVersion.arn] }));
     }
     const name = `${method}${path.replace(/[^A-Za-z0-9]/g, "")}`;
     const authorizer = options.open ? new HttpNoneAuthorizer() : options.phone ? this.phoneAuthorizer : undefined;
-    const routes = this.httpApi.addRoutes({ path, methods: [HttpMethod[method]], integration: new HttpLambdaIntegration(name, fn), ...(authorizer ? { authorizer } : {}) });
+    const shared = options.sharing ? this.integrations[options.sharing] : undefined;
+    if (options.sharing && !shared) throw new Error(`${method} ${path} shares ${options.sharing}'s integration, which isn't routed yet`);
+    if (shared && shared.fn !== fn) throw new Error(`${method} ${path} shares ${options.sharing}'s integration, which is another function's`);
+    const integration = shared?.integration ?? new HttpLambdaIntegration(name, fn);
+    this.integrations[`${method} ${path}`] = { integration, fn };
+    const routes = this.httpApi.addRoutes({ path, methods: [HttpMethod[method]], integration, ...(authorizer ? { authorizer } : {}) });
     if (!options.throttle) return;
     this.throttled[`${method} ${path}`] = { ThrottlingRateLimit: options.throttle.rateLimit, ThrottlingBurstLimit: options.throttle.burstLimit };
     // A stage's route settings name routes that must be there first: CloudFormation refuses a key it can't find.

@@ -1,0 +1,156 @@
+import { DEEP } from "../cdp";
+
+/**
+ * A test run's guard (AdapterContext.testRun): what tells, before a step's button is clicked, that
+ * the step may be the final one whatever the button says (stepFiller's testRunStopsAt). The page's
+ * side is read with STEP_WORDING; what it says is judged here.
+ */
+
+/** What a step says, as STEP_WORDING reads it. */
+export interface StepWording {
+  /** The text on screen, a block (a paragraph, a list item, a box) a line, in page order. */
+  lines: string[];
+  /**
+   * What sits behind something on screen: the names a link, button or icon carries without
+   * showing them (aria-label, title, a tooltip's data-*), the text of what it opens (aria-controls,
+   * aria-describedby, a "#id" href or data-target, a popover), a closed <details>, a tooltip.
+   */
+  behind: string[];
+}
+
+/**
+ * Wording that says the step may send the check itself, beside whatever button it has: a
+ * soft-inquiry, credit-report or consumer-report disclosure, an insurance score, an authorization
+ * to obtain the user's credit information, or a "By clicking ..." consent naming the
+ * pre-qualification, the pre-approval, the rate check, the credit or a consumer report. Purefy's
+ * last step, "What is your social security number?" with "This is a soft inquiry, and it will not
+ * affect your credit score.", has only a "Next", which sends it. Nationwide's "The basics" says
+ * "use consumer reports ... including credit reports ... a credit-based insurance score"; State
+ * Farm's Applicant Info "Consumer reports, including credit and insurance loss history reports,
+ * will be ordered"; Allstate's About you "By clicking 'get started', you authorize Allstate to
+ * obtain consumer reports".
+ */
+export const SENDS_CHECK = [
+  /\bsoft (credit )?(inquiry|inquiries|pull|check)\b/i,
+  /\bcredit reports?\b/i,
+  /\bconsumer (credit )?reports?\b|\bconsumer reporting agenc/i,
+  /\binsurance (credit )?scores?\b/i,
+  /\bfair credit reporting act\b|\bFCRA\b/,
+  /\bauthori[sz]e\b[^.]{0,160}\bto (obtain|order|request|access|pull|review|check|use)\b/i,
+  /\b(we|they) (may|will|might) (also )?(obtain|order|request|access|pull|review|check)\b[^.]{0,160}\b(credit|reports?|scores?)\b/i,
+  /\bby (clicking|selecting|submitting|tapping|pressing|continuing)\b[^.]{0,200}\b(pre-?qualif|pre-?approv|check my rate|credit|consumer reports?|insurance score)/i,
+];
+
+/**
+ * The name of a credit disclosure, where its text sits behind a link, a button or a fold that
+ * names it: Nationwide's "Credit Notice", a "Consumer Report Disclosure", a "Credit
+ * authorization", two words between at most. Not a credit card's own disclosures.
+ */
+export const DISCLOSURE_NAME = /\b(credit(?![- ]cards?\b)|consumer[- ]reports?|consumer reporting|insurance[- ]scores?)(\s+[\w'’&-]+){0,2}?\s+(notices?|disclosures?|authori[sz]ations?|consents?)\b/i;
+
+/** A prequalification's own button that names the check (a "Next: Check my rate"). */
+export const CHECK_BUTTON = /\b(check (my |your )?rates?|pre-?qualif|pre-?approv|see (my |your )?(offers|rates?))\b/i;
+
+/** A quote's button that reads as showing it: "Get my quote", "See your price", "View quotes", "Calculate". */
+export const QUOTE_BUTTON = /^((see|get|view|show|reveal) (my |your |the )?(quotes?|prices?|pricing|rates?|premiums?)|calculate( (my |your )?(quote|price|rate|premium))?)\b/i;
+
+/**
+ * A quote's wording that the step's button asks for the quote: "By clicking 'Get my quote' ...",
+ * or that what it sends is "used to provide you with insurance quotes" (Allstate's About you).
+ */
+export const SENDS_QUOTE = [
+  /\bby (clicking|selecting|submitting|tapping|pressing|continuing)\b[^.]{0,200}\b(quotes?|prices?|pricing|premiums?)\b/i,
+  /\b(used|needed) to (provide|give|generate|calculate|prepare|show) (you )?(with )?(your |an? )?(insurance )?(quotes?|prices?|premiums?)\b/i,
+];
+
+/** A box that agrees to a credit or consumer-report check: State Farm's consumerReportConsent, a "credit authorization". */
+export const CHECK_CONSENT_BOX = /consumer ?reports?|credit ?(check|report|pull|inquiry|authori[sz]ation|consent)|insurance ?score|fcra/i;
+
+/** What a step is to a test run: a prequalification's, or a quote's ("own-next" where the site gave its own `next`, which names a step). */
+export type GuardedStep = "prequal" | "quote" | "quote-own-next";
+
+/** A line's sentences, each trimmed. */
+function sentences(line: string): string[] {
+  return line.split(/\n+|(?<=[.!?])\s+/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+}
+
+/** The first sentence of `texts` a pattern of `res` finds, a long one cut to 160 characters around what it found, or "". */
+function firstSaying(texts: readonly string[], res: readonly RegExp[]): string {
+  for (const text of texts) {
+    for (const said of sentences(text)) {
+      const found = res.map((re) => re.exec(said)).find((m) => m !== null);
+      if (!found) continue;
+      if (said.length <= 160) return said;
+      const from = Math.max(0, Math.min(found.index - 60, said.length - 160));
+      return `${from ? "..." : ""}${said.slice(from, from + 160)}${from + 160 < said.length ? "..." : ""}`;
+    }
+  }
+  return "";
+}
+
+/**
+ * Why a test run must not click the step's `button` (its text), as the step may be the final one
+ * whatever the button says: a prequalification's CHECK_BUTTON or a quote's QUOTE_BUTTON (not where
+ * the site's own `next` names it), SENDS_CHECK wording or a DISCLOSURE_NAME on screen or behind
+ * something on it, a quote's SENDS_QUOTE wording, or a CHECK_CONSENT_BOX among `boxes` (the
+ * step's checkboxes on screen, by their name and PageField.haystack). Empty when nothing says so.
+ */
+export function testStopReason(step: GuardedStep, wording: StepWording, button: string, boxes: ReadonlyArray<{ name: string; haystack: string }> = []): string {
+  if (step === "prequal" && CHECK_BUTTON.test(button)) return `its button "${button}" names the check`;
+  if (step === "quote" && QUOTE_BUTTON.test(button)) return `its button "${button}" shows the quote`;
+  const box = boxes.find((b) => CHECK_CONSENT_BOX.test(b.haystack));
+  if (box) return `it holds the box "${box.name.slice(0, 120)}", which agrees to a credit or consumer report`;
+  const quote = step !== "prequal";
+  const said = firstSaying(wording.lines, [...SENDS_CHECK, DISCLOSURE_NAME, ...(quote ? SENDS_QUOTE : [])]);
+  if (said) return `it says "${said}"`;
+  const behind = firstSaying(wording.behind, [...SENDS_CHECK, DISCLOSURE_NAME]);
+  return behind ? `it holds "${behind}" behind a link or button` : "";
+}
+
+/**
+ * Page-side: the step's StepWording. Only what is on screen, or would be with the page scrolled
+ * down, counts as a line: a flow that keeps its steps side by side (Capital One's) lays the ones not
+ * showing past the window's edge, and their words aren't this step's. Text in shadow roots counts.
+ * What is behind something counts where that something is on screen, or (a tooltip, a closed
+ * <details>) where the nearest box drawn around it is.
+ */
+export const STEP_WORDING = `(() => {
+  ${DEEP}
+  const across = r => r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth;
+  const clean = s => (s || "").replace(/[\\u200b-\\u200d\\u2060\\ufeff]/g, "").replace(/\\s+/g, " ").trim();
+  const up = el => el.parentElement || el.getRootNode().host || null;
+  const displays = new Map();
+  const display = el => { if (!displays.has(el)) displays.set(el, getComputedStyle(el).display); return displays.get(el); };
+  // A text's block: its nearest box that isn't inline, so "By clicking <strong>Next</strong>, I
+  // consent ..." reads as one line.
+  const blockOf = el => { for (let at = el; at; at = up(at)) if (!/^(inline|contents)$/.test(display(at))) return at; return el; };
+  const roots = [document.body, ...deepAll("*").filter(el => el.shadowRoot).map(el => el.shadowRoot)].filter(Boolean);
+  const blocks = new Map();
+  for (const root of roots) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const el = node.parentElement;
+      if (!el || !node.textContent.trim() || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) continue;
+      if (!across(el.getBoundingClientRect()) || getComputedStyle(el).visibility === "hidden") continue;
+      const block = blockOf(el);
+      if (!blocks.has(block)) blocks.set(block, []);
+      blocks.get(block).push(node.textContent);
+    }
+  }
+  const lines = [...blocks.values()].map(parts => clean(parts.join(""))).filter(Boolean);
+  const behind = [];
+  const NAMES = ["aria-label", "title", "aria-description", "data-tooltip", "data-tip", "data-title", "data-content", "data-bs-content", "data-original-title", "data-bs-original-title"];
+  const OPENS = ["aria-controls", "aria-describedby", "aria-details", "popovertarget"];
+  const TRIGGERS = "a, button, summary, [role=button], [role=link], [aria-haspopup], [aria-expanded], [popovertarget], [data-toggle], [data-bs-toggle], [data-target], [data-bs-target], " + [...NAMES, ...OPENS].map(a => "[" + a + "]").join(", ");
+  for (const el of deepAll(TRIGGERS)) {
+    if (!across(el.getBoundingClientRect())) continue;
+    for (const a of NAMES) { const v = clean(el.getAttribute(a)); if (v) behind.push(v); }
+    const ids = OPENS.map(a => el.getAttribute(a) || "")
+      .concat([el.getAttribute("data-target"), el.getAttribute("data-bs-target"), el.tagName === "A" ? el.getAttribute("href") : ""].map(s => /^#[\\w-]+$/.test(s || "") ? s.slice(1) : ""))
+      .join(" ").split(/\\s+/).filter(Boolean);
+    for (const id of ids) { const target = byId(el, id); if (target) behind.push(clean(target.textContent).slice(0, 4000)); }
+  }
+  const placed = el => { for (let at = el; at; at = up(at)) if (at.getClientRects().length) return across(at.getBoundingClientRect()); return false; };
+  for (const el of deepAll("[role=tooltip], details:not([open])")) if (placed(el)) behind.push(clean(el.textContent).slice(0, 4000));
+  return { lines, behind: behind.filter(Boolean) };
+})()`;

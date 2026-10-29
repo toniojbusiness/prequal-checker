@@ -52,6 +52,7 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | `POST /admin/promotions/{promotionId}/end` | token, active device, session, owner | built with promo codes and referrals | `rewards.ts` | `promotionService.ts` |
 | `GET /account/data` | token | built with your data | `dataRights.ts` | `accountDataService.ts` |
 | `DELETE /account` | token, the password proved in the last 5 minutes, not the owner | built with your data | `dataRights.ts` | `accountDataService.ts` |
+| `POST /account/email` | token; a new address, the password proved in the last 5 minutes | built with Change email, in `GET /me`'s function | `account.ts` | `authService.ts` |
 | `GET /backup` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
 | `GET /backup/versions` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
 | `GET /backup/versions/{versionId}` | token, active device, the account checks | built with backups | `backups.ts` | `backupService.ts` |
@@ -172,7 +173,11 @@ a handler a route in `backend/src/handlers/`. Why each exists is in
 | 401 | `access_token_required` | An ID token, or a token without a subject, in place of an access token |
 | 401 | `signed_out` | The token is from a sign-in the account's password reset ended (issued before its `signedOutAt`): the app signs out, saying the password was reset |
 | 401 | `account_deleted` | Every route that reads the account, for a token of an account its owner deleted (`DELETE /account`), however new: the app signs out, saying so |
-| 403 | `recent_sign_in_required` | `DELETE /account` with a token whose sign-in didn't prove the password in the last 5 minutes (its `auth_time`); `maxAgeMinutes` |
+| 403 | `recent_sign_in_required` | `DELETE /account`, or `POST /account/email` with a new address, with a token whose sign-in didn't prove the password in the last 5 minutes (its `auth_time`); `maxAgeMinutes` |
+| 400 | `email_syntax`, `email_no_domain`, `email_no_mail` | `POST /account/email` with an address of the wrong shape, or whose domain doesn't exist or takes no email (as the pre sign-up trigger checks one); `503 email_unchecked` where DNS didn't answer |
+| 409 | `email_taken`, `email_unchanged` | `POST /account/email` with another account's address (as it is asked, or as its code is entered), or the account's own |
+| 400 | `code_mismatch`, `code_expired` | `POST /account/email` with a code that isn't the latest emailed, or one past its time |
+| 429 | `too_many_attempts` | `POST /account/email`, Cognito's limit of codes or tries reached: wait a few minutes; `502 code_not_sent` where its email couldn't be sent |
 | 403 | `owner_cannot_delete` | `DELETE /account` for the owner's account |
 | 403 | `terms_required` | The current terms aren't accepted; `current` |
 | 403 | `account_disabled`, `account_expired`, `review_required` | The account's state, above; `account_expired` adds `reason` |
@@ -1275,6 +1280,36 @@ once deleted (its mark, with a token from before), what is left is seen to.
 ```
 
 Errors: `403 recent_sign_in_required`, `403 owner_cannot_delete`, `401 signed_out`, `403 device_removed`.
+
+### `POST /account/email`
+
+Token. The account's email changed by its owner (the Account card's Change email,
+`backend/src/lib/accountEmail.ts`), in three requests:
+
+- `{"email": "<the new address>"}`, from a sign-in that proved the password in the last 5 minutes
+  (the app signs in again for it, with the password typed on the card): the address checked as a
+  new account's is (its shape and its domain's DNS) and refused where it is the account's already
+  or another account's (by the user pool's email alias); then Cognito's `UpdateUserAttributes`,
+  with the caller's own access token, sets it pending and emails a code there, to it alone. The
+  account's email is as it was until the code is entered (the pool's `keepOriginal`), so a change
+  given up needs nothing undone. Asked again, a new code is emailed, and the one before stops working
+  (Cognito's `GetUserAttributeVerificationCode` would email the old address, so it isn't used).
+- `{"code": "<the 6 digits>"}`: Cognito's `VerifyUserAttribute`, with the caller's token, makes the
+  address the account's (refused `409 email_taken` where another account took it meanwhile), then
+  the account's Stripe customer, if it has one, gets it as its email. The sign-in goes on: no
+  token is revoked.
+- `{}`: the Stripe customer's email set to the account's again, where a change answered `billing`
+  `"pending"` (Stripe didn't answer then); the app asks at its next sign-in check.
+
+```json
+200 { "sentTo": "n***@e***" }
+200 { "email": "new@example.com", "billing": "updated" | "none" | "pending" }
+```
+
+Errors: `403 recent_sign_in_required`, `400 email_syntax`, `400 email_no_domain`, `400 email_no_mail`,
+`503 email_unchecked`, `409 email_taken`, `409 email_unchanged`, `400 code_mismatch`, `400
+code_expired`, `429 too_many_attempts`, `502 code_not_sent`, `401 signed_out`, `401 account_deleted`,
+`403 device_removed`.
 
 ### `POST /trial/signups`
 

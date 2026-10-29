@@ -56,7 +56,7 @@ export class BackendStack extends Stack {
     const distribution = new Distribution(this, "Distribution", feature);
     const api = new Api(this, "Api", { ...feature, auth, phoneOrigin: distribution.url });
     const features = { ...feature, api, data };
-    new Account(this, "Account", { ...features, downloadsUrl: distribution.url });
+    new Account(this, "Account", { ...features, auth, downloadsUrl: distribution.url });
     // Made before the devices and the account's data, whose removal and deletion close connections to the phone relay.
     const phones = new Phones(this, "Phones", features);
     new Devices(this, "Devices", { ...features, auth, relay: phones.stage });

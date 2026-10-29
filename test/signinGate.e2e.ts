@@ -207,6 +207,53 @@ void app.whenReady().then(async () => {
       await page.until(`!!document.querySelector("input[name=password]")?.getClientRects().length`, "the sign-in screen");
     });
 
+    await check("Change email on the Account card: the new address and the password, then the code emailed there alone; Cancel keeps the email, and once the code is entered the app stays signed in with the new one", async () => {
+      const { page } = open!;
+      const MOVED = "alex.moved@example.com";
+      await signIn(page, SECOND);
+      await page.until(SIGNED_IN, "the second account's app");
+      const cardEmail = () => page.js<string>(`document.querySelector("#account-card .account-email")?.textContent ?? ""`);
+      assert.equal(await cardEmail(), SECOND.email);
+      // Cancelled before any code: nothing sent, the email as it was.
+      await click(page, "Change email");
+      await page.until(`!!document.querySelector("input[name=new-email]")?.getClientRects().length`, "Change email's form");
+      await page.shot("8a-change-email");
+      await click(page, "Cancel");
+      await page.until(`!document.querySelector("input[name=new-email]")`, "the form closed");
+      // A wrong password, then another account's address: said on the form, nothing emailed.
+      await click(page, "Change email");
+      await fill(page, { "new-email": MOVED, "email-password": "Not-The-Password-1" }, "Send code");
+      await page.until(`[...document.querySelectorAll(".account-email-change .form-error")].some((e) => !e.hidden && e.textContent.includes("That password isn't right"))`, "the wrong password's error");
+      await fill(page, { "new-email": MAIN.email, "email-password": SECOND.password }, "Send code");
+      await page.until(`[...document.querySelectorAll(".account-email-change .form-error")].some((e) => !e.hidden && e.textContent.includes("Another OneProfile account has that email"))`, "the taken address's error");
+      assert.equal(fake.emailed.length, 0, "nothing emailed");
+      await fill(page, { "new-email": MOVED, "email-password": SECOND.password }, "Send code");
+      await page.until(`!!document.querySelector("input[name=email-code]")?.getClientRects().length && document.body.innerText.includes(${JSON.stringify(`emailed to ${MOVED}`)})`, "the code step");
+      assert.deepEqual(fake.emailed.map((e) => e.to), [MOVED], "the code went to the new address alone");
+      assert.equal(await cardEmail(), SECOND.email, "the email is as it was until the code is entered");
+      await page.shot("8b-change-email-code");
+      // A wrong code is said; a new one sent replaces it.
+      await fill(page, { "email-code": "999999" }, "Change email");
+      await page.until(`[...document.querySelectorAll(".account-email-change .form-error")].some((e) => !e.hidden && e.textContent.includes("That code isn't right"))`, "the wrong code's error");
+      await click(page, "send a new code");
+      await page.until(`document.body.innerText.includes("A new code is on its way")`, "the new code's line");
+      assert.equal(fake.emailed.length, 2);
+      await fill(page, { "email-code": fake.emailed[1]!.code }, "Change email");
+      await page.until(`document.querySelector("#account-card .account-email")?.textContent === ${JSON.stringify(MOVED)} && document.body.innerText.includes("Your email is now ${MOVED}")`, "the new email on the card");
+      assert.ok(await page.js<boolean>(SIGNED_IN), "still signed in");
+      assert.equal(fake.users.get(MOVED)?.username !== undefined && !fake.users.has(SECOND.email), true);
+      await page.shot("8c-email-changed");
+      // The new email signs in; the old one is no account's.
+      await click(page, "Sign out");
+      await page.until(`!!document.querySelector("input[name=password]")?.getClientRects().length`, "the sign-in screen");
+      await signIn(page, { email: SECOND.email, password: SECOND.password });
+      await page.until(`[...document.querySelectorAll(".form-error")].some((e) => !e.hidden && e.textContent.includes("don't match"))`, "the old email refused");
+      await signIn(page, { email: MOVED, password: SECOND.password });
+      await page.until(SIGNED_IN, "signed in with the new email");
+      await click(page, "Sign out");
+      await page.until(`!!document.querySelector("input[name=password]")?.getClientRects().length`, "the sign-in screen");
+    });
+
     await check("an account whose trial's sign-ups are used gets the plan step, and nothing of the app", async () => {
       const { page } = open!;
       await signIn(page, ENDED);

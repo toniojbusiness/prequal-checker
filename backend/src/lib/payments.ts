@@ -232,6 +232,8 @@ export interface IntervalSwitchQuote {
 export interface PaymentProvider {
   /** The provider's customer for an account, made for it (once: a retry within a day gets the same one) with its email, for receipts, and its user id. */
   createCustomer(account: { userId: string; email: string | null }): Promise<string>;
+  /** Sets the customer's email, for receipts, to the account's as it changed (POST /account/email): one deleted already is no error. */
+  updateCustomerEmail(customerId: string, email: string): Promise<void>;
   /** The customer's subscriptions that still bill or give access (active, trialing, past_due, unpaid), newest first. */
   liveSubscriptions(customerId: string): Promise<ProviderSubscription[]>;
   /**

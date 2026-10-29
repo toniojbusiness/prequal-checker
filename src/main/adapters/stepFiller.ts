@@ -9,6 +9,7 @@ import { missingFor, missingHandOff, plan, planSignUp, questionText, type Answer
 import { HOLDS_VALUE, redactor } from "./redact";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
 import { prequalResult, submitDecision } from "./softPull";
+import { STEP_WORDING, testStopReason, type StepWording } from "./testStop";
 import { describeReplies, type SiteReply } from "../siteReplies";
 import type { AdapterContext } from "./types";
 
@@ -76,6 +77,13 @@ export interface StepRules {
    */
   newPassword?: string;
   maxSteps?: number;
+  /**
+   * Quotes only (fillQuote sets it), for a test run: a step whose page carries credit or
+   * consumer-report wording, or whose button reads as showing the quote, is the last it fills
+   * (testRunStopsAt). `ownNext`: `next` is the site's own, so a button it names moves between
+   * steps whatever it reads (LawnStarter's "SEE MY PRICE" asks for the property next).
+   */
+  quote?: { ownNext: boolean };
 
   // A site's own rules, for what the global tables don't cover (docs/adding-a-site.md). Each
   // stays in the site file until a second site needs it; an engine task then moves it into the
@@ -2816,16 +2824,22 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.prequalSubmit.report({ sent: true, wording: redact(decision.wording), outcome });
       return "submitted";
     }
+    // An optional question we can't answer is skipped rather than answered with Next.
+    const skip = recognised === 0 && rules.skip ? scan.buttons.find((b) => rules.skip!.test(b.text)) : undefined;
+    const advance = skip ?? next;
+    // A test run never sends a step that may be the final one, whatever its button reads: it
+    // stops there before anything on it goes to the user (State Farm's consumer report consent).
+    const stopAt = ctx.testRun && advance ? await testRunStopsAt(ctx, rules, scan, advance) : "";
+    if (stopAt) {
+      ctx.log(`Page ${page}: test mode: stopped at the final step, as ${redact(stopAt)}, so "${advance!.text}" isn't clicked`);
+      return "final-step";
+    }
     if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
     if (unknown.length) {
       await handOff(needs(unknown));
       handedOff = scan.signature;
       continue; // rescan: the user may also have moved to the next page
     }
-
-    // An optional question we can't answer is skipped rather than answered with Next.
-    const skip = recognised === 0 && rules.skip ? scan.buttons.find((b) => rules.skip!.test(b.text)) : undefined;
-    const advance = skip ?? next;
     if (!advance && recognised === 0 && handedOff !== scan.signature) {
       // No field, and no button to go on with: the page may still be loading (Gap's email
       // lookup, after its Continue, shows only "Back" and a spinner for a few seconds), so it
@@ -2879,12 +2893,6 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       handedOff = scan.signature;
       continue;
     }
-    // A test run never sends a step that may be the final one, whatever its button reads.
-    const stopAt = ctx.testRun ? await testRunStopsAt(ctx, rules, scan, advance) : "";
-    if (stopAt) {
-      ctx.log(`Page ${page}: test mode: stopped at the final step, as ${redact(stopAt)}, so "${advance.text}" isn't clicked`);
-      return "final-step";
-    }
     const sentAt = Date.now();
     const alertsBefore = await alertsNow(ctx);
     await clickPastCover(ctx, sel(advance.pqId));
@@ -2916,61 +2924,28 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
 }
 
 /**
- * Wording on a step of a prequalification or quote that says it may send the check itself, beside
- * whatever button it has: a soft-inquiry or credit-report disclosure, an authorization to obtain
- * the user's credit information, or a "By clicking ..." consent naming the pre-qualification, the
- * pre-approval, the rate check or the credit. Purefy's last step, "What is your social security
- * number?" with "This is a soft inquiry, and it will not affect your credit score.", has only a
- * "Next", which sends it.
- */
-const SENDS_CHECK = [
-  /\bsoft (credit )?(inquiry|inquiries|pull|check)\b/i,
-  /\bcredit report\b/i,
-  /\bauthori[sz]e\b[^.]{0,160}\bto obtain\b/i,
-  /\bby (clicking|selecting|submitting|tapping|pressing|continuing)\b[^.]{0,200}\b(pre-?qualif|pre-?approv|check my rate|credit)/i,
-];
-/** A step's own button that names the check (a "Next: Check my rate"). */
-const CHECK_BUTTON = /\b(check (my |your )?rates?|pre-?qualif|pre-?approv|see (my |your )?(offers|rates?))\b/i;
-
-/**
- * The text of a page that is on screen, or would be with the page scrolled down: a flow that keeps
- * its steps side by side (Capital One's) lays the ones not showing past the window's edge, and
- * their words aren't this step's.
- */
-const ON_SCREEN_TEXT = `(() => {
-  const out = [];
-  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-    const el = node.parentElement;
-    if (!el || !node.textContent.trim()) continue;
-    const r = el.getBoundingClientRect();
-    if (!r.width || !r.height || r.right <= 0 || r.left >= innerWidth || getComputedStyle(el).visibility === "hidden") continue;
-    out.push(node.textContent.trim());
-  }
-  return out.join("\\n");
-})()`;
-
-/**
  * Why a test run (AdapterContext.testRun) must not click `button` on the step `scan`, as it may
- * be the final one whatever it says: a prequalification's or quote's step that asks the SSN (on
- * screen) or shows SENDS_CHECK wording or a CHECK_BUTTON, and a sign-up's step with a terms or
- * consent box on screen. Empty when it may be clicked.
+ * be the final one whatever it says: a step that asks the SSN (on screen), a sign-up's step with a
+ * terms or consent box on screen, and a prequalification's or quote's step that testStopReason
+ * stops at (credit, consumer-report or insurance-score wording or a box agreeing to one, on screen
+ * or behind a link, button, fold or tooltip on it; a button that names the check or shows the
+ * quote). Empty when it may be clicked.
  */
 async function testRunStopsAt(ctx: AdapterContext, rules: StepRules, scan: PageScan, button: PageScan["buttons"][number]): Promise<string> {
   const onScreen = async (f: PageField) => ctx.cdp.evaluate<boolean>(`(el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; })(${query(sel(f.pqId))})`);
+  for (const f of scan.fields) {
+    if (planFor(f, ctx, rules).question === "ssn" && (await onScreen(f))) return "it asks your Social Security number";
+  }
   if (rules.signUp) {
     for (const f of scan.fields) {
       if (f.control === "checkbox" && TERMS_BOX.test(f.haystack) && !NOT_TERMS.test(f.haystack) && (await onScreen(f))) return `it holds the terms box "${fieldName(f)}"`;
     }
-    return "";
+    if (!rules.quote) return "";
   }
-  if (CHECK_BUTTON.test(button.text)) return `its button "${button.text}" names the check`;
-  for (const f of scan.fields) {
-    if (planFor(f, ctx, rules).question === "ssn" && (await onScreen(f))) return "it asks your Social Security number";
-  }
-  const text = await ctx.cdp.evaluate<string>(ON_SCREEN_TEXT);
-  const said = text.split(/\n+|(?<=[.!?])\s+/).find((line) => SENDS_CHECK.some((re) => re.test(line)));
-  return said ? `it says "${said.replace(/\s+/g, " ").trim().slice(0, 120)}"` : "";
+  const boxes: Array<{ name: string; haystack: string }> = [];
+  for (const f of scan.fields) if (f.control === "checkbox" && (await onScreen(f))) boxes.push({ name: fieldName(f), haystack: f.haystack });
+  const step = !rules.quote ? "prequal" : rules.quote.ownNext ? "quote-own-next" : "quote";
+  return testStopReason(step, await ctx.cdp.evaluate<StepWording>(STEP_WORDING), button.text, boxes);
 }
 
 /**

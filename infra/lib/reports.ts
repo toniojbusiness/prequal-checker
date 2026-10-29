@@ -47,8 +47,9 @@ export class Reports extends Construct {
     api.route("POST", "/reports/signed-out", create.function, { open: true, anyVersion: true, throttle: { rateLimit: 1, burstLimit: 3 } });
     // How customers' runs' sites ended (backend/src/lib/siteOutcomes.ts), in the same function as the
     // stack's resources are few: each site's day of counts updated (made where it is the day's
-    // first), and the account's day of outcomes counted, with the same grants.
-    api.route("POST", "/site-outcomes", create.function, { anyVersion: true });
+    // first), and the account's day of outcomes counted, with the same grants; through POST
+    // /reports' integration, a resource fewer, with a throttle of its own (the stage's).
+    api.route("POST", "/site-outcomes", create.function, { anyVersion: true, sharing: "POST /reports" });
 
     // Reads the owner's partition and the reports' index, and the user pool's accounts for their emails.
     const list = new BackendFunction(this, "List", { ...props, handler: "adminReportsList", description: "GET /admin/reports: the problems customers reported", environment: { TABLE_NAME: data.table.tableName, USER_POOL_ID: auth.userPool.userPoolId } });

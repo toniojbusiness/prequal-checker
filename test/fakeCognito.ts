@@ -1,7 +1,8 @@
 // A stand-in for Cognito's user pool API and the backend's GET /me and POST /terms, on a loopback
 // port, for authService.test.ts, and for the real app in signinGate.e2e.ts: the few other routes
 // a signed-in app asks for as it opens (GET /health, the device's registration and list, the
-// session's lease) answer as the backend would for a computer that is the account's. The backup
+// session's lease) answer as the backend would for a computer that is the account's; and POST
+// /account/email, the email changed by the code it "emails" (kept in `emailed`). The backup
 // routes (backup.e2e.ts) keep each account's versions in memory, behind links to this server that
 // hold an upload to its size, its SHA-256 and the version it replaces, as S3 does. Its SRP is
 // the server's side for real: it keeps only verifiers, and checks every password and device proof
@@ -111,8 +112,20 @@ export class FakeCognito {
   failNext: { type: string; message: string } | null = null;
   /** Where DELETE /account answers this status and code once, as the backend would refuse it. */
   deleteFails: { status: number; error: string } | null = null;
+  /** The codes POST /account/email emailed, to the new address each was for. */
+  readonly emailed: Array<{ to: string; code: string }> = [];
+  /** The emails the Stripe customers were set to (POST /account/email), in turn. */
+  readonly billingEmails: string[] = [];
+  /** While set, Stripe doesn't answer POST /account/email: its billing is "pending". */
+  billingDown = false;
+  /** How recently a sign-in must have proved the password for POST /account/email {email}: the backend's 5 minutes. */
+  recentSignInMs = 5 * 60_000;
+  /** Each user's email pending its code (keepOriginal), by user name. */
+  private readonly pendingEmails = new Map<string, { email: string; code: string }>();
+  /** When each access token's sign-in proved the password (its auth_time), ms. */
+  private readonly authTimes = new Map<string, number>();
   private readonly pending = new Map<string, Pending>();
-  private readonly refreshTokens = new Map<string, { username: string; deviceKey: string | undefined; revoked: boolean }>();
+  private readonly refreshTokens = new Map<string, { username: string; deviceKey: string | undefined; revoked: boolean; authTime: number }>();
   private readonly accessTokens = new Map<string, string>();
   /** Upload links handed out, by their token: whose, and what the upload must be. */
   private readonly uploads = new Map<string, { user: User; size: number; sha256: string; ifMatch: string | null }>();
@@ -212,6 +225,7 @@ export class FakeCognito {
     if (req.method === "POST" && req.url === "/sessions/lease") return send(200, { session: { sessionId: `session-${user.username}`, leaseUntil: "2099-01-01T00:00:00Z", renewEverySeconds: 120 } });
     if (req.method === "DELETE" && req.url === "/sessions/lease") return send(204, {});
     if (req.method === "GET" && req.url === "/account/data") return send(200, { userId: user.username, signIn: { email: user.email } });
+    if (req.method === "POST" && req.url === "/account/email") return this.changeEmail(user, String(req.headers.authorization ?? "").replace(/^Bearer /, ""), JSON.parse(text || "{}") as Record<string, unknown>, send);
     if (req.method === "DELETE" && req.url === "/account") {
       if (this.deleteFails) {
         const { status, error } = this.deleteFails;
@@ -223,6 +237,36 @@ export class FakeCognito {
     }
     if (req.url === "/backup" || req.url?.startsWith("/backup/")) return this.backup(req, text, user, send);
     send(404, { error: "not_found", message: `The stand-in doesn't answer ${req.method} ${req.url}` });
+  }
+
+  /** POST /account/email as the backend answers it (backend/src/lib/accountEmail.ts): a code "emailed" to the new address, then entered. */
+  private changeEmail(user: User, token: string, body: Record<string, unknown>, send: (status: number, value: unknown) => void): void {
+    const billed = () => {
+      if (this.billingDown) return "pending";
+      this.billingEmails.push(user.email);
+      return "updated";
+    };
+    if (typeof body.email === "string") {
+      if (Date.now() - (this.authTimes.get(token) ?? 0) > this.recentSignInMs) return send(403, { error: "recent_sign_in_required", maxAgeMinutes: 5 });
+      const email = body.email;
+      if (email === user.email) return send(409, { error: "email_unchanged" });
+      if (this.users.has(email)) return send(409, { error: "email_taken" });
+      const code = String(100000 + this.emailed.length + 1);
+      this.pendingEmails.set(user.username, { email, code });
+      this.emailed.push({ to: email, code });
+      return send(200, { sentTo: mask(email) });
+    }
+    if (typeof body.code === "string") {
+      const waiting = this.pendingEmails.get(user.username);
+      if (!waiting || waiting.code !== body.code) return send(400, { error: "code_mismatch" });
+      if (this.users.has(waiting.email)) return send(409, { error: "email_taken" });
+      this.pendingEmails.delete(user.username);
+      this.users.delete(user.email);
+      user.email = waiting.email;
+      this.users.set(user.email, user);
+      return send(200, { email: user.email, billing: billed() });
+    }
+    send(200, { email: user.email, billing: billed() });
   }
 
   /** The backup routes (docs/api-contract.md), the account's versions kept in `user.backups`. */
@@ -401,13 +445,14 @@ export class FakeCognito {
   private tokens(user: User, deviceKey: string | undefined) {
     const access = jwt({ sub: user.username, token_use: "access", n: randomBytes(4).toString("hex") });
     this.accessTokens.set(access, user.username);
+    this.authTimes.set(access, Date.now());
     let newDevice: { DeviceKey: string; DeviceGroupKey: string } | undefined;
     if (!deviceKey) {
       newDevice = { DeviceKey: `us-east-1_${randomUUID()}`, DeviceGroupKey: `-${randomBytes(6).toString("hex")}` };
       user.devices.set(newDevice.DeviceKey, { groupKey: newDevice.DeviceGroupKey });
     }
     const refresh = `refresh-${randomBytes(16).toString("hex")}`;
-    this.refreshTokens.set(refresh, { username: user.username, deviceKey: deviceKey ?? newDevice?.DeviceKey, revoked: false });
+    this.refreshTokens.set(refresh, { username: user.username, deviceKey: deviceKey ?? newDevice?.DeviceKey, revoked: false, authTime: Date.now() });
     return { AuthenticationResult: { AccessToken: access, IdToken: jwt({ sub: user.username, email: user.email, token_use: "id" }), RefreshToken: refresh, ExpiresIn: 3600, TokenType: "Bearer", ...(newDevice ? { NewDeviceMetadata: newDevice } : {}) }, ChallengeParameters: {} };
   }
 
@@ -417,7 +462,9 @@ export class FakeCognito {
     if (token.deviceKey && params.DEVICE_KEY !== token.deviceKey) throw new Refused("NotAuthorizedException", "Invalid Refresh Token");
     const access = jwt({ sub: token.username, token_use: "access", n: randomBytes(4).toString("hex") });
     this.accessTokens.set(access, token.username);
-    const user = [...this.users.values()].find((u) => u.username === token.username)!;
+    this.authTimes.set(access, token.authTime);
+    const user = [...this.users.values()].find((u) => u.username === token.username);
+    if (!user) throw new Refused("NotAuthorizedException", "User does not exist.");
     return { AuthenticationResult: { AccessToken: access, IdToken: jwt({ sub: user.username, email: user.email, token_use: "id" }), ExpiresIn: 3600, TokenType: "Bearer" }, ChallengeParameters: {} };
   }
 }
