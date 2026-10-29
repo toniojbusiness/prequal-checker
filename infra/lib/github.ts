@@ -77,12 +77,6 @@ export class Deployer extends Construct {
       ],
       [stack.formatArn({ service: "cloudformation", resource: "stack", resourceName: `${stack.stackName}/*` })],
     );
-    // Its nested stacks (PrequalChecker-<env>-<area>, no other environment's), only to read: CDK's
-    // change set includes theirs, and CloudFormation updates them with the execution role.
-    allow(
-      ["cloudformation:DescribeStacks", "cloudformation:DescribeStackEvents", "cloudformation:DescribeStackResources", "cloudformation:ListStackResources", "cloudformation:GetTemplate", "cloudformation:DescribeChangeSet"],
-      [stack.formatArn({ service: "cloudformation", resource: "stack", resourceName: `${stack.stackName}-*/*` })],
-    );
     // What the CDK CLI reads of the bootstrap: its stack, and its version, which the template checks.
     allow(["cloudformation:DescribeStacks"], [stack.formatArn({ service: "cloudformation", resource: "stack", resourceName: "CDKToolkit/*" })]);
     allow(["ssm:GetParameter", "ssm:GetParameters"], [stack.formatArn({ service: "ssm", resource: "parameter", resourceName: `cdk-bootstrap/${CDK_QUALIFIER}/version` })]);

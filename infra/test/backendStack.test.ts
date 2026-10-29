@@ -833,14 +833,6 @@ for (const name of ENVIRONMENTS) {
     assert.ok(!actions.includes("kms:Sign"), "signs no catalog");
     const changeSets = statements.find((st) => [st.Action].flat().includes("cloudformation:ExecuteChangeSet"));
     assert.deepEqual(changeSets?.Resource, arnOf("cloudformation", `stack/PrequalChecker-${name}/*`), "its own stack's change sets alone");
-    // Its nested stacks', which CDK's change set includes, only to read: this environment's alone.
-    const nested = statements.filter((st) => JSON.stringify(st.Resource).includes(`stack/PrequalChecker-${name}-*/*`));
-    assert.deepEqual(nested.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource })), [
-      {
-        actions: ["cloudformation:DescribeChangeSet", "cloudformation:DescribeStackEvents", "cloudformation:DescribeStackResources", "cloudformation:DescribeStacks", "cloudformation:GetTemplate", "cloudformation:ListStackResources"],
-        resource: arnOf("cloudformation", `stack/PrequalChecker-${name}-*/*`),
-      },
-    ]);
     const passRole = statements.find((st) => [st.Action].flat().includes("iam:PassRole"));
     assert.match(JSON.stringify(passRole?.Resource), /role\/cdk-hnb659fds-cfn-exec-role-/);
     assert.deepEqual(passRole?.Condition, { StringEquals: { "iam:PassedToService": "cloudformation.amazonaws.com" } });
