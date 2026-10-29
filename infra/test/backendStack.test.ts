@@ -55,15 +55,23 @@ function only(template: Template, type: string): { Properties: Record<string, un
   return found[0] as ReturnType<typeof only>;
 }
 
+type Statement = { Action: string | string[]; Resource: unknown; Condition?: unknown };
+
+/** The statements of the role `id` in `template`: its own inline policies' (its Policies), then those of each AWS::IAM::Policy naming it. */
+function roleStatements(template: Template, id: string): Statement[] {
+  type Inline = { PolicyName: string; PolicyDocument: { Statement: Statement[] } };
+  type Policy = { Properties: { Roles: Array<{ Ref: string }>; PolicyDocument: { Statement: Statement[] } } };
+  const inline = ((template.toJSON().Resources[id]?.Properties?.Policies ?? []) as Inline[]).flatMap((p) => p.PolicyDocument.Statement);
+  const separate = (Object.values(template.findResources("AWS::IAM::Policy")) as Policy[]).filter((p) => p.Properties.Roles.some((r) => r.Ref === id)).flatMap((p) => p.Properties.PolicyDocument.Statement);
+  return [...inline, ...separate];
+}
+
 /** What each function's role may do, and on what, by the function's name. */
 function permissions(template: Template): Record<string, Array<{ actions: string[]; resource: unknown }>> {
-  type Policy = { Properties: { Roles: Array<{ Ref: string }>; PolicyDocument: { Statement: Array<{ Action: string | string[]; Resource: unknown }> } } };
-  const policies = Object.values(template.findResources("AWS::IAM::Policy")) as Policy[];
   const byFunction: Record<string, Array<{ actions: string[]; resource: unknown }>> = {};
   for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
     const role = (fn.Properties.Role as { "Fn::GetAtt": [string, string] })["Fn::GetAtt"][0];
-    const statements = policies.filter((p) => p.Properties.Roles.some((r) => r.Ref === role)).flatMap((p) => p.Properties.PolicyDocument.Statement);
-    byFunction[fn.Properties.FunctionName as string] = statements.map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource }));
+    byFunction[fn.Properties.FunctionName as string] = roleStatements(template, role).map((st) => ({ actions: [st.Action].flat().sort(), resource: st.Resource }));
   }
   return byFunction;
 }
@@ -453,7 +461,25 @@ for (const name of ENVIRONMENTS) {
     assert.equal(invokes.length, 1);
     // Any app version's, as a problem report is: no minimum version is read for it.
     assert.equal(route(template, "POST /site-outcomes").AuthorizationType, "JWT");
-    assert.ok(Object.keys(resources).length < 500, `${Object.keys(resources).length} resources`);
+    // The stack's budget, within CloudFormation's 500: what the fold of the functions' policies into
+    // their roles left (prod's one more, its www redirect). A feature's new resources raise it, knowingly.
+    assert.ok(Object.keys(resources).length <= (name === "prod" ? 436 : 435), `${Object.keys(resources).length} resources`);
+  });
+
+  test(`${name}: each function's grants are one inline policy of its role's, grants, not a policy beside it; the only separate policies are the sign-out of the user pool's trigger (which the pool names), the deployer's, the releaser's and the publisher's`, () => {
+    const resources = template.toJSON().Resources as Record<string, { Type: string; Properties: Record<string, any> }>;
+    for (const fn of Object.values(template.findResources("AWS::Lambda::Function"))) {
+      const role = resources[(fn.Properties.Role as { "Fn::GetAtt": [string, string] })["Fn::GetAtt"][0]]!;
+      assert.deepEqual(role.Properties.Policies.map((p: { PolicyName: string }) => p.PolicyName), ["grants"], fn.Properties.FunctionName);
+      assert.ok(role.Properties.Policies[0].PolicyDocument.Statement.length > 0, fn.Properties.FunctionName);
+    }
+    const separate = Object.entries(template.findResources("AWS::IAM::Policy")).map(([id, p]) => ({ id, roles: p.Properties.Roles.map((r: { Ref: string }) => r.Ref) }));
+    assert.equal(separate.length, 4, JSON.stringify(separate));
+    const roleOf = (fn: string) => (Object.values(template.findResources("AWS::Lambda::Function")).find((f) => f.Properties.FunctionName === `prequal-checker-${name}-${fn}`)!.Properties.Role as { "Fn::GetAtt": [string, string] })["Fn::GetAtt"][0];
+    const signOut = separate.filter((p) => p.id.startsWith("AuthPostConfirmationSignOut"));
+    assert.deepEqual(signOut.map((p) => p.roles), [[roleOf("postConfirmation")]]);
+    const named = (roleName: string) => Object.entries(template.findResources("AWS::IAM::Role")).find(([, r]) => JSON.stringify(r.Properties.RoleName ?? "").includes(roleName))?.[0];
+    for (const roleName of ["-deployer", "-releaser", "-catalog-publisher"]) assert.equal(separate.filter((p) => p.roles.includes(named(roleName))).length, 1, roleName);
   });
 
   test(`${name}: each function of a route the app calls is told the minimum app version's parameter and may read it alone; Stripe's webhook, the triggers, the sweep, the problem reports (which any version sends), the phone app's routes (the one published) and the relay's aren't, and no deploy makes it`, () => {
@@ -724,12 +750,10 @@ for (const name of ENVIRONMENTS) {
 }
 
 /** The role named `roleName` in `template`: its trust and its policies' statements. */
-function roleNamed(template: Template, roleName: string): { trust: any[]; maxSession: unknown; statements: Array<{ Action: string | string[]; Resource: unknown; Condition?: unknown }> } {
+function roleNamed(template: Template, roleName: string): { trust: any[]; maxSession: unknown; statements: Statement[] } {
   const [id, role] = Object.entries(template.findResources("AWS::IAM::Role")).find(([, r]) => r.Properties.RoleName === roleName) ?? [];
   assert.ok(id && role, roleName);
-  type Policy = { Properties: { Roles: Array<{ Ref: string }>; PolicyDocument: { Statement: Array<{ Action: string | string[]; Resource: unknown; Condition?: unknown }> } } };
-  const statements = (Object.values(template.findResources("AWS::IAM::Policy")) as Policy[]).filter((p) => p.Properties.Roles.some((r) => r.Ref === id)).flatMap((p) => p.Properties.PolicyDocument.Statement);
-  return { trust: role.Properties.AssumeRolePolicyDocument.Statement, maxSession: role.Properties.MaxSessionDuration, statements };
+  return { trust: role.Properties.AssumeRolePolicyDocument.Statement, maxSession: role.Properties.MaxSessionDuration, statements: roleStatements(template, id) };
 }
 
 /**

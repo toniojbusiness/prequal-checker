@@ -1,5 +1,5 @@
 import { Duration, RemovalPolicy } from "aws-cdk-lib";
-import { Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
+import { type AddToPrincipalPolicyResult, PolicyDocument, type PolicyStatement, Role, type RoleProps, ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { ApplicationLogLevel, Architecture, Code, Function as LambdaFunction, LoggingFormat, Runtime, SystemLogLevel } from "aws-cdk-lib/aws-lambda";
 import { LogGroup } from "aws-cdk-lib/aws-logs";
 import { Construct } from "constructs";
@@ -15,20 +15,42 @@ export interface FeatureProps {
 }
 
 /**
+ * A role whose statements are one inline policy of its own, `grants` (the role's Policies), not an
+ * AWS::IAM::Policy beside it: one resource fewer per role, against the stack's 500. Every grant comes
+ * here (a table's `grant`, a secret's `grantRead`, `addToRolePolicy`). The name must differ from
+ * the separate policy's a deployed role had: CloudFormation adds this one as it updates the role,
+ * and deletes that one only after, so a name they shared would be deleted with it.
+ */
+export class InlineRole extends Role {
+  private readonly inline: PolicyDocument;
+
+  constructor(scope: Construct, id: string, props: RoleProps) {
+    const grants = new PolicyDocument();
+    super(scope, id, { ...props, inlinePolicies: { ...props.inlinePolicies, grants } });
+    this.inline = grants;
+  }
+
+  override addToPrincipalPolicy(statement: PolicyStatement): AddToPrincipalPolicyResult {
+    this.inline.addStatements(statement);
+    return { statementAdded: true, policyDependable: this };
+  }
+}
+
+/**
  * A Lambda function running backend/src/handlers/<handler>.ts, with its own log group and its own
  * role, which may only write that log group: a feature grants it whatever else it needs (a table's
  * read, a secret) and nothing more.
  */
 export class BackendFunction extends Construct {
   readonly function: LambdaFunction;
-  readonly role: Role;
+  readonly role: InlineRole;
 
   constructor(scope: Construct, id: string, props: FeatureProps & { handler: string; description: string; environment?: Record<string, string>; timeout?: Duration; memorySize?: number }) {
     super(scope, id);
     const { config, code, prefix, handler, description } = props;
     const name = `${prefix}-${handler}`;
     const logGroup = new LogGroup(this, "Logs", { logGroupName: `/aws/lambda/${name}`, retention: config.logRetention, removalPolicy: RemovalPolicy.DESTROY });
-    this.role = new Role(this, "Role", { assumedBy: new ServicePrincipal("lambda.amazonaws.com"), description: `${name}: its own logs, and what its feature grants` });
+    this.role = new InlineRole(this, "Role", { assumedBy: new ServicePrincipal("lambda.amazonaws.com"), description: `${name}: its own logs, and what its feature grants` });
     logGroup.grantWrite(this.role);
     this.function = new LambdaFunction(this, "Function", {
       functionName: name,
