@@ -52,7 +52,7 @@ app.whenReady().then(async () => {
     }
     await js(`document.getElementById("tab-signup").click(); document.getElementById("sites-card").scrollIntoView({ block: "start" }); ${frame}`);
     const rendered = () => js<Array<{ key: string; text: string }>>(`[...document.querySelectorAll("#sites > li")].map((li) => ({ key: li.dataset.key, text: li.textContent }))`);
-    const chip = (name: string) => js<number>(`Number(document.querySelector('#chips [data-chip="${name}"] .chip-count').textContent)`);
+    const chip = (name: string) => js<number>(`Number(document.querySelector('#chips [data-chip="${name}"] .chip-count').textContent.replace(/\\D/g, ""))`);
     const type = (text: string) => js<number>(`(() => { const f = document.getElementById("site-filter"); const t = performance.now(); f.value = ${JSON.stringify(text)}; f.dispatchEvent(new Event("input")); return performance.now() - t; })()`);
     const choose = (id: string, value: string) => js(`(() => { const s = document.getElementById("${id}"); s.value = ${JSON.stringify(value)}; s.dispatchEvent(new Event("change")); })()`);
     const focused = () => js<string | undefined>(`document.activeElement?.closest("[data-key]")?.dataset.key`);
@@ -73,7 +73,7 @@ app.whenReady().then(async () => {
       const dental = signups.filter((s) => s.category === "dental").length;
       const options = await js<string[]>(`[...document.querySelectorAll("#site-category option")].map((o) => o.textContent)`);
       assert.ok(options.includes(`Dental (${dental})`), options.join(", "));
-      assert.ok(options.includes(`All health (${signups.filter((s) => CATEGORIES[s.category].group === "Health").length})`));
+      assert.ok(options.includes(`All Health (${signups.filter((s) => CATEGORIES[s.category].group === "Health").length})`));
       await choose("site-category", "dental");
       const items = await rendered();
       assert.equal(await chip("all"), dental);
@@ -159,7 +159,14 @@ app.whenReady().then(async () => {
     await check("a run waiting on the user opens its folded category and shows its row's controls", async () => {
       const site = signups.filter((s) => s.category === "pets")[2]!;
       // Every category folded, Pets among them.
-      await js(`(() => { for (let i = 0; i < 40; i++) document.querySelector('.site-group[aria-expanded="true"]')?.click(); })()`);
+      // Only the rows in view are made: folding the headings in view, then scrolling on to the next ones.
+      for (let i = 0; i < 80; i++) {
+        const more = await js<boolean>(`(() => { const open = document.querySelector('.site-group[aria-expanded="true"]'); if (open) { open.click(); return true; } const s = document.getElementById("sites-scroll"); const end = s.scrollTop + s.clientHeight >= s.scrollHeight - 1; s.scrollTop += s.clientHeight; return !end; })()`);
+        if (!more) break;
+        await js(frame);
+      }
+      // Pets is among the last headings.
+      await js(`document.getElementById("sites-scroll").scrollTop = 1e6; ${frame}`);
       assert.equal(await js(`[...document.querySelectorAll(".site-group")].find((g) => g.textContent.startsWith("Pets")).getAttribute("aria-expanded")`), "false");
       await js(`window.testHooks.emit("status", { siteId: ${JSON.stringify(site.id)}, state: "needs-user", message: "It needs the code the site emailed you." }); ${frame}`);
       const row = await js<{ height: number; waiting: boolean; actions: boolean } | null>(`(() => { const li = document.getElementById("site-${site.id}"); return li && { height: li.offsetHeight, waiting: li.classList.contains("waiting"), actions: !li.querySelector(".site-actions").hidden }; })()`);
@@ -173,7 +180,7 @@ app.whenReady().then(async () => {
       const simple = signups.filter((s) => s.simple);
       assert.ok(simple.length > 0 && simple.length < signups.length, `${simple.length} of ${signups.length}`);
       const tab = await js<{ hidden: boolean; text: string; label: string | null }>(`(() => { const t = document.getElementById("tab-simple"); return { hidden: t.hidden, text: t.textContent, label: t.getAttribute("aria-label") }; })()`);
-      assert.deepEqual(tab, { hidden: false, text: `Simple${simple.length}`, label: `Simple sign-ups, ${simple.length} sites` });
+      assert.deepEqual(tab, { hidden: false, text: `Simple${simple.length.toLocaleString("en-US")}`, label: `Simple sign-ups, ${simple.length.toLocaleString("en-US")} sites` });
       await js(`document.getElementById("tab-simple").click(); ${frame}`);
       assert.equal(await js(`document.getElementById("tab-simple").getAttribute("aria-selected")`), "true");
       assert.equal(await chip("all"), simple.length);
@@ -198,8 +205,8 @@ app.whenReady().then(async () => {
       const seen = await js<{ titles: string[]; total: string; hero: string; note: string } | null>(`(() => { const c = ${card}; return c && { titles: [...document.querySelectorAll(".ov-sections > .ov-section h2")].map((h) => h.textContent), total: c.querySelector(".ov-total").textContent, hero: c.querySelector(".ov-hero").textContent, note: c.querySelector(".ov-note").textContent }; })()`);
       assert.ok(seen, "the overview shows the card");
       assert.deepEqual(seen.titles, ["Prequalification", "Sign-ups", "Simple sign-ups"]);
-      assert.equal(seen.total, `${simple.length} sites`);
-      assert.equal(seen.hero, `${simple.filter((s) => records[s.id]?.account || records[s.id]?.done).length} of ${simple.length} done`);
+      assert.equal(seen.total, `${simple.length.toLocaleString("en-US")} sites`);
+      assert.equal(seen.hero, `${simple.filter((s) => records[s.id]?.account || records[s.id]?.done).length} of ${simple.length.toLocaleString("en-US")} done`);
       assert.match(seen.note, /no SSN or other ID, and need no code or link from your email/);
       const before = (await js<string[]>(`window.testHooks.planned()`)).length;
       await js(`${card}.querySelector(".ov-actions .yolo").click()`);

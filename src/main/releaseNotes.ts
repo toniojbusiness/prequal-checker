@@ -23,6 +23,15 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "1.3.9",
+    date: "2026-10-29",
+    notes: [
+      mark("Choose your language: English, Spanish, Simplified Chinese, Vietnamese, Tagalog, Korean, French, Portuguese (Brazil) or Russian, from Language beside Theme in the sidebar, or on the sign-in screen."),
+      mark("We updated the Privacy Policy to say how the app tells OneProfile how each site's run ended. You agree to it once, the next time you open OneProfile."),
+      mark("Help improve sites, on the Account card: the app tells OneProfile how each site's run ended, with your details taken out, so broken sites get fixed. Never your profiles, emails or codes. Turn it off there anytime."),
+    ],
+  },
+  {
     version: "1.3.8",
     date: "2026-10-29",
     notes: [
