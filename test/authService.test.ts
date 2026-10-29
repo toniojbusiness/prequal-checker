@@ -12,6 +12,7 @@ import { after, afterEach, before, beforeEach, test } from "node:test";
 import { ApiClient } from "../src/main/api/apiClient";
 import { AccountDataService, DELETED_NOTICE } from "../src/main/api/accountDataService";
 import { AuthService, DELETED_ELSEWHERE_NOTICE, PASSWORD_RESET_NOTICE, REMOVED_NOTICE, RESET_NOTICE } from "../src/main/api/authService";
+import { agreesToOutcomes } from "../src/main/api/terms";
 import { Cognito } from "../src/shared/cognito";
 import type { BackendConfig } from "../src/main/api/config";
 import type { AuthView } from "../src/shared/types";
@@ -266,6 +267,25 @@ test("an account an administrator made chooses its own password at the first sig
   assert.equal(fake.apiCalls.at(-1), `POST /terms {"version":"${TERMS_VERSION}"}`);
   await auth.signOut();
   assert.equal((await auth.signIn("alex@example.com", NEW_PASSWORD)).terms, "accepted");
+});
+
+test("an account that accepted the policy before site outcomes is told what changed as it is asked again, and agrees to them once it accepts", async () => {
+  const { auth } = service();
+  fake.addUser("sam@example.com", PASSWORD).termsAccepted = "2026-11";
+  const asked = await auth.signIn("sam@example.com", PASSWORD);
+  assert.deepEqual([asked.terms, asked.termsChange], ["required", "site-outcomes"]);
+  assert.equal(auth.acceptedTerms(), null, "nothing is sent until the new version is accepted");
+  const accepted = await auth.acceptTerms();
+  assert.deepEqual([accepted.terms, accepted.termsChange], ["accepted", undefined]);
+  assert.equal(auth.acceptedTerms(), TERMS_VERSION);
+  assert.ok(agreesToOutcomes(auth.acceptedTerms()));
+  // A first acceptance says nothing changed: there is nothing it changed from.
+  await auth.signOut();
+  fake.addUser("alex@example.com", PASSWORD);
+  const first = await auth.signIn("alex@example.com", PASSWORD);
+  assert.deepEqual([first.terms, first.termsChange], ["required", undefined]);
+  await auth.signOut();
+  assert.equal(auth.acceptedTerms(), null);
 });
 
 test("an account with an authenticator app is asked its code on a new device, and not on a remembered one", async () => {

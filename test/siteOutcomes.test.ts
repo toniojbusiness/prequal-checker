@@ -4,15 +4,20 @@
 // few at a time, tried again only where it surely wasn't taken; and the owner's panel's answer
 // (GET /admin/runs?view=sites) made safe to show.
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { redactor } from "../src/main/adapters/redact";
 import { AdminService } from "../src/main/api/adminService";
 import { ApiClient } from "../src/main/api/apiClient";
 import { OUTCOMES_PER_REQUEST, SiteOutcomeService } from "../src/main/api/siteOutcomeService";
 import type { ScrubContext } from "../src/main/report";
-import { OUTCOME_ENVIRONMENTS, outcomeOf, REASON_LENGTH, reasonOf } from "../src/main/siteOutcomes";
+import { outcomeOf, REASON_LENGTH, reasonOf } from "../src/main/siteOutcomes";
+import { agreesToOutcomes, TERMS } from "../src/main/api/terms";
+import { ImproveSites } from "../src/main/improveSites";
 import type { Profile } from "../src/shared/types";
 import { testProfile } from "./profile";
 
@@ -80,8 +85,46 @@ function contextOf(profile: Profile, account = "owner.of.account@example.com"): 
   return { secrets: [...values, account], home: "/Users/zelinda" };
 }
 
-test("prod's customer builds tell no outcome until its privacy policy says they do: dev's and staging's do", () => {
-  assert.deepEqual([...OUTCOME_ENVIRONMENTS].sort(), ["dev", "staging"]);
+test("outcomes are told only for an account that accepted the privacy policy that says so, or a later one", () => {
+  assert.equal(TERMS.siteOutcomes, "2026-12");
+  assert.ok(TERMS.version >= TERMS.siteOutcomes, "the current terms say outcomes are sent");
+  assert.equal(agreesToOutcomes("2026-12"), true);
+  assert.equal(agreesToOutcomes("2027-03"), true);
+  assert.equal(agreesToOutcomes("2026-11"), false, "the policy that kept results on the computer");
+  assert.equal(agreesToOutcomes(null), false);
+});
+
+test("until the account agreed, or with Help improve sites off, nothing is kept or sent, and those waiting are dropped", async () => {
+  let allowed = false;
+  const outcomes = new SiteOutcomeService(api(), { signedIn: () => true, allowed: () => allowed, app: { version: "1.3.7", platform: "darwin" }, context: () => ({ secrets: [], home: "" }), batchMs: 60_000 });
+  outcomes.add("acme-signup", CATALOG, false, { kind: "made" });
+  await outcomes.flush();
+  assert.deepEqual([outcomes.pending(), seen.length], [0, 0]);
+  allowed = true;
+  outcomes.add("acme-signup", CATALOG, false, { kind: "made" });
+  assert.equal(outcomes.pending(), 1);
+  // Turned off before the batch went: dropped, never sent.
+  allowed = false;
+  await outcomes.flush();
+  assert.deepEqual([outcomes.pending(), seen.length], [0, 0]);
+});
+
+test("Help improve sites is on until turned off on this computer, and remembered; a choice that can't be read is off", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "improve-sites-"));
+  try {
+    const file = path.join(dir, "improve-sites.json");
+    assert.equal(new ImproveSites(file).enabled(), true);
+    assert.equal(existsSync(file), false, "nothing is written for the default");
+    new ImproveSites(file).set(false);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { on: false });
+    assert.equal(new ImproveSites(file).enabled(), false);
+    new ImproveSites(file).set(true);
+    assert.equal(new ImproveSites(file).enabled(), true);
+    writeFileSync(file, "{not json");
+    assert.equal(new ImproveSites(file).enabled(), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a run's end is told as its kind, and for one that made no account a category in a word", () => {
@@ -128,7 +171,7 @@ test("personal data never leaves: whatever a run's reason says of the profile, t
     "Your account owner.of.account@example.com is signed in; the app's folder /Users/zelinda/Library/Application Support/OneProfile",
     "May 14, 1990 and January 15, 1990 and 15.01.1990 and 19900115 written back; last four 6789",
   ];
-  const outcomes = new SiteOutcomeService(api(), { signedIn: () => true, app: { version: "1.3.7", platform: "darwin" }, context: () => contextOf(PROFILE), batchMs: 60_000 });
+  const outcomes = new SiteOutcomeService(api(), { signedIn: () => true, allowed: () => true, app: { version: "1.3.7", platform: "darwin" }, context: () => contextOf(PROFILE), batchMs: 60_000 });
   for (const reason of reasons) outcomes.add("acme-signup", CATALOG, false, outcomeOf({ state: "failed", reason: redact(reason.trim()) })!);
   await outcomes.flush();
   assert.equal(seen.length, 1);
@@ -153,7 +196,7 @@ test("personal data never leaves: whatever a run's reason says of the profile, t
 });
 
 test("outcomes go together after the batch's wait, 50 a request, a test run's apart from customers'; one made says no reason", async () => {
-  const outcomes = new SiteOutcomeService(api(), { signedIn: () => true, app: { version: "1.3.7", platform: "win32" }, context: () => ({ secrets: [], home: "" }), batchMs: 20 });
+  const outcomes = new SiteOutcomeService(api(), { signedIn: () => true, allowed: () => true, app: { version: "1.3.7", platform: "win32" }, context: () => ({ secrets: [], home: "" }), batchMs: 20 });
   for (let i = 0; i < 3; i++) outcomes.add(`site-${i}`, CATALOG, false, { kind: "made", reason: "Account created for you" } as never);
   outcomes.add("site-test", null, true, { kind: "failed", category: "network", reason: "net::ERR_NAME_NOT_RESOLVED" });
   assert.equal(seen.length, 0);
@@ -175,7 +218,7 @@ test("outcomes go together after the batch's wait, 50 a request, a test run's ap
 });
 
 test("a batch the backend couldn't take is kept to try again; one it refused, or that may have been taken, isn't sent again", async () => {
-  const outcomes = new SiteOutcomeService(api(), { signedIn: () => true, app: { version: "1.3.7", platform: "darwin" }, context: () => ({ secrets: [], home: "" }), batchMs: 60_000 });
+  const outcomes = new SiteOutcomeService(api(), { signedIn: () => true, allowed: () => true, app: { version: "1.3.7", platform: "darwin" }, context: () => ({ secrets: [], home: "" }), batchMs: 60_000 });
   answers = [json(503, { message: "Service Unavailable" })];
   outcomes.add("acme-signup", CATALOG, false, { kind: "made" });
   await outcomes.flush();
@@ -195,7 +238,7 @@ test("a batch the backend couldn't take is kept to try again; one it refused, or
 test("an account's day of outcomes full stops them until the next day; signed out, those waiting are forgotten; signed out, nothing is sent", async () => {
   let now = Date.parse("2026-10-28T15:00:00Z");
   let signedIn = true;
-  const outcomes = new SiteOutcomeService(api(), { signedIn: () => signedIn, app: { version: "1.3.7", platform: "darwin" }, context: () => ({ secrets: [], home: "" }), now: () => now, batchMs: 60_000 });
+  const outcomes = new SiteOutcomeService(api(), { signedIn: () => signedIn, allowed: () => true, app: { version: "1.3.7", platform: "darwin" }, context: () => ({ secrets: [], home: "" }), now: () => now, batchMs: 60_000 });
   answers = [json(429, { error: "site_outcomes_limit", perDay: 10000, nextAt: "2026-10-29T00:00:00Z" })];
   outcomes.add("acme-signup", CATALOG, false, { kind: "made" });
   await outcomes.flush();
@@ -211,7 +254,7 @@ test("an account's day of outcomes full stops them until the next day; signed ou
   outcomes.reset();
   assert.equal(outcomes.pending(), 0);
   // With no backend, nothing is kept.
-  const none = new SiteOutcomeService(null, { signedIn: () => true, app: { version: "1.3.7", platform: "darwin" }, context: () => ({ secrets: [], home: "" }) });
+  const none = new SiteOutcomeService(null, { signedIn: () => true, allowed: () => true, app: { version: "1.3.7", platform: "darwin" }, context: () => ({ secrets: [], home: "" }) });
   none.add("acme-signup", CATALOG, false, { kind: "made" });
   assert.equal(none.pending(), 0);
 });

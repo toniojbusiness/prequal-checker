@@ -1,5 +1,5 @@
 import { claimRefusal, countdown, dollars, type PlanAction, type PlanStatus, planStatus, REFERRAL_CREDIT, REPLACE_PERSON, replaceQuestion, SWITCH_ACTIONS, termLines } from "../shared/plan";
-import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, EmailChangeStep, PlanView, ProfileClaimView, RewardsView, RunPaymentView, SessionView, SwitchQuoteView, UpgradeView } from "../shared/types";
+import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, EmailChangeStep, ImproveSitesView, PlanView, ProfileClaimView, RewardsView, RunPaymentView, SessionView, SwitchQuoteView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -31,6 +31,9 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * who joins with it and pays gets the account a $50 credit), and before a plan is chosen, Have a
  * referral code?; on OneProfile Run, the promo code its runs are charged with, or Have a promo
  * code? (rewardsService.ts). Each asks under its line, and says what the backend answered.
+ *
+ * Under Your data, Help improve sites, once the account accepted the privacy policy that says its
+ * runs' sites' outcomes are sent (src/main/improveSites.ts): on unless turned off here.
  */
 /** A status's colour, as the card's pill shows it. */
 const PILL: Record<PlanStatus["tone"], string> = { info: "running", ok: "submitted", warn: "needs-user", danger: "failed" };
@@ -86,6 +89,10 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   let emailPanel: HTMLElement | null = null;
   let emailPanelFor: string | null = null;
   let emailSaid: string | null = null;
+  /** Help improve sites, for the account and terms it was asked with; what turning it on or off said when it couldn't be saved. */
+  let improve: ImproveSitesView | null = null;
+  let improveFor: string | null = null;
+  let improveSaid: string | null = null;
 
   const button = (className: string, text: string, onClick: () => void) => {
     const b = h("button", { className, type: "button", textContent: text });
@@ -736,6 +743,32 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     return [h("p", { className: "account-devices account-data" }, h("span", { textContent: "Your data" }), download, ...remove), ...said, ...(deletePanel ? [deletePanel] : [])];
   }
 
+  /** Help improve sites' switch, with what it sends in a line: offered once the account agreed to it. */
+  function improveParts(): HTMLElement[] {
+    if (!improve?.offered) return [];
+    const box = h("input", { type: "checkbox", name: "improve-sites", checked: improve.on });
+    box.addEventListener("change", () => {
+      box.disabled = true;
+      improveSaid = null;
+      api.setImproveSites(box.checked).then(
+        (next) => {
+          improve = next;
+          render();
+        },
+        (err) => {
+          improveSaid = cleanError(err);
+          render();
+        },
+      );
+    });
+    const note = improve.on ? "Sends how each site's run ended, never your details, so broken sites get fixed." : "Off: nothing about your runs is sent from this computer.";
+    return [
+      h("label", { className: "include-done account-improve" }, box, h("span", { textContent: "Help improve sites" })),
+      h("p", { className: "account-line account-improve-note", textContent: note }),
+      ...(improveSaid ? [h("p", { className: "form-error", role: "alert", textContent: improveSaid })] : []),
+    ];
+  }
+
   /**
    * Asks before the account is deleted, saying what goes and what stays, with its password (and,
    * where the account asks, its authenticator's code) and whether this computer's profiles go too.
@@ -872,6 +905,17 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
           if (view?.email) render();
         });
       }
+      // Help improve sites is offered by the terms accepted, so asked again as they change.
+      if (improveFor !== asking) {
+        improveFor = asking;
+        improve = null;
+        improveSaid = null;
+        if (view.terms === "accepted") void api.getImproveSites().then((next) => {
+          if (improveFor !== asking) return;
+          improve = next;
+          if (view?.email) render();
+        });
+      }
       // This computer is registered once the terms are accepted (every device route needs them), for each account.
       if (view.terms === "accepted" && devicesFor !== view.email) {
         devicesFor = view.email;
@@ -895,6 +939,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         ...(accepted ? referralParts() : []),
         ...(accepted && rewardsNotice ? [h("p", { className: "account-notice", role: "status", textContent: rewardsNotice })] : []),
         ...dataParts(),
+        ...(accepted ? improveParts() : []),
         statusLine(),
         // The sidebar's own line under it, once the terms are accepted: the first-run guide's way back.
         ...(view.terms === "accepted" ? [extra()].filter((el): el is HTMLElement => !!el) : []),
@@ -929,6 +974,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     dataSaid = null;
     downloading = false;
     deletePanel = null;
+    improve = null;
+    improveFor = null;
+    improveSaid = null;
     closeEmailPanel();
     body.replaceChildren(...notice);
   }

@@ -1499,6 +1499,19 @@ fieldset.field legend {
   margin-left: 0;
 }
 
+/* Help improve sites, under Your data: its switch, and what it sends in a muted line under it. */
+.account-improve {
+  margin-top: 6px;
+  font-weight: 500;
+}
+
+.account-improve-note {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
 /* Deleting the account, asked under its line: what goes and what stays, the profiles' choice, the password. */
 .account-delete .account-line {
   font-size: var(--text-xs);

@@ -318,7 +318,7 @@ for (const name of ENVIRONMENTS) {
     // index item taken back where it couldn't be); the owner's list, with the user pool's emails;
     // and a report read whole. None reads an account's partition but the owner's routes' checks.
     const reports = { "Fn::Join": ["", [{ "Fn::GetAtt": ["ReportsBucket", "Arn"] }, "/reports/*"]] };
-    assert.deepEqual(calls("reportsCreate"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }, { actions: ["s3:PutObject"], resource: reports }]);
+    assert.deepEqual(calls("reportsCreate"), [{ actions: ["dynamodb:DeleteItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"], resource: table }, { actions: ["s3:PutObject"], resource: reports }]);
     assert.deepEqual(calls("adminReportsList"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["cognito-idp:ListUsers"], resource: pool }]);
     assert.deepEqual(calls("adminReportsGet"), [{ actions: ["dynamodb:Query"], resource: table }, { actions: ["s3:GetObject"], resource: reports }]);
     // Stripe's secret key, by the name the owner put it under, to the payment functions alone;

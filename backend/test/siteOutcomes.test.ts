@@ -22,7 +22,7 @@ import {
   siteProblemsOf,
   tableSiteOutcomes,
 } from "../src/lib/siteOutcomes.ts";
-import { CURRENT_TERMS } from "../src/lib/terms.ts";
+import { CURRENT_TERMS, SITE_OUTCOMES_TERMS } from "../src/lib/terms.ts";
 import { memoryAccounts } from "./accounts.ts";
 import { signedIn } from "./events.ts";
 import { reservedIn } from "./reservedWords.ts";
@@ -215,12 +215,13 @@ async function setUp() {
   const outcomes = memoryOutcomes();
   const lines: unknown[] = [];
   const log = logger({ info: (line) => void lines.push(line), warn: (line) => void lines.push(line), error: (line) => void lines.push(line) });
-  const options = { now: () => NOW, outcomes: () => outcomes.store, log };
+  const options = { now: () => NOW, accounts: () => memory.accounts, outcomes: () => outcomes.store, log };
   const send = outcomesHandler(options);
   const problems = siteProblemsHandler(() => memory.accounts, options);
   const claims = (userId: string, owner = false) => ({ sub: userId, token_use: "access", username: userId, device_key: KEY, ...(owner ? { "cognito:groups": "[owners]" } : {}) });
   const headers = { "x-installation-id": INSTALLATION, "x-app-version": "1.3.7" };
   return {
+    memory,
     outcomes,
     lines,
     send: (payload: unknown, userId = CUSTOMER) => send(signedIn("POST /site-outcomes", claims(userId), { body: typeof payload === "string" ? payload : JSON.stringify(payload), headers })),
@@ -254,6 +255,23 @@ test("POST /site-outcomes refuses a request with no access token, a body that is
   const full = await t.send(one);
   assert.deepEqual([full.statusCode, body(full).error, body(full).nextAt], [429, "site_outcomes_limit", "2026-10-29T00:00:00Z"]);
   // Another account's day isn't this one's.
+  assert.equal((await t.send(one, OWNER)).statusCode, 202);
+});
+
+test("POST /site-outcomes takes nothing from an account that hasn't accepted the privacy policy that says they are sent (403 site_outcomes_not_agreed)", async () => {
+  const t = await setUp();
+  const one = { app, outcomes: [{ siteId: "acme-signup", catalog: CATALOG, kind: "made" }] };
+  for (const version of ["2026-11", null]) {
+    const account = t.memory.item(`USER#${CUSTOMER}`, "ACCOUNT")!;
+    if (version) account.termsVersion = version;
+    else delete account.termsVersion;
+    const refused = await t.send(one);
+    assert.deepEqual([refused.statusCode, body(refused).error, body(refused).from], [403, "site_outcomes_not_agreed", SITE_OUTCOMES_TERMS], String(version));
+  }
+  assert.equal(t.outcomes.days.size, 0, "nothing counted");
+  assert.equal(SITE_OUTCOMES_TERMS, "2026-12");
+  assert.ok(CURRENT_TERMS >= SITE_OUTCOMES_TERMS, "accepting the current terms agrees to them");
+  // Another account, which accepted them, is taken.
   assert.equal((await t.send(one, OWNER)).statusCode, 202);
 });
 

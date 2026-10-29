@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
+import termsConfig from "../config/terms.json";
+import { REASON_LENGTH } from "../src/main/siteOutcomes";
 
 interface Doc {
   name: string;
@@ -25,14 +27,14 @@ const docs = legal(`(l) => l.renderAll()`) as Doc[];
 const terms = docs.find((d) => d.name === "terms-of-service")!;
 const privacy = docs.find((d) => d.name === "privacy-policy")!;
 
-test("both documents are version 2026-11, the version the sign-up records, final and effective 2026-10-18", () => {
+test("both documents are version 2026-12, the version the sign-up records, final and effective 2026-10-29", () => {
   assert.deepEqual(docs.map((d) => d.name), ["terms-of-service", "privacy-policy"]);
   for (const doc of docs) {
-    assert.equal(doc.meta.version, "2026-11");
+    assert.equal(doc.meta.version, "2026-12");
     assert.equal(doc.meta.status, "final");
-    assert.equal(doc.meta.effective, "2026-10-18");
+    assert.equal(doc.meta.effective, "2026-10-29");
     assert.doesNotMatch(doc.html, /Draft for review|\(draft\)/);
-    assert.match(doc.html, /Version 2026-11\. Effective 2026-10-18/);
+    assert.match(doc.html, /Version 2026-12\. Effective 2026-10-29/);
   }
 });
 
@@ -41,6 +43,19 @@ test("no placeholder is left", () => {
     assert.deepEqual(doc.placeholders, [], doc.name);
     assert.doesNotMatch(doc.html, /\[[A-Z][A-Z ]+[\]:]/, `${doc.name} has a placeholder left`);
   }
+});
+
+test("the privacy policy says what site outcomes send and keep, from which version, and how to turn them off, as the app and backend do", () => {
+  const text = privacy.html.replace(/<[^>]+>/g, "");
+  assert.equal(termsConfig.siteOutcomes, privacy.meta.version, "the version that first says it is the one the app and backend wait for");
+  assert.match(text, /Once you accept this version of the policy \(2026-12\)/);
+  assert.match(text, new RegExp(`one line of at most ${REASON_LENGTH} characters`));
+  // backend/src/lib/siteOutcomes.ts' OUTCOME_DAYS.
+  assert.match(text, /deleted about 30 days after their day/);
+  assert.match(text, /untick Help improve sites on the Account card/);
+  assert.match(text, /Until you accept it, nothing is sent/);
+  const termsText = docs.find((d) => d.name === "terms-of-service")!.html.replace(/<[^>]+>/g, "");
+  assert.match(termsText, /unless you turn off Help improve sites/);
 });
 
 test("a page loads nothing from anywhere: no script, stylesheet, image or font, and its one style pinned by its CSP", () => {
