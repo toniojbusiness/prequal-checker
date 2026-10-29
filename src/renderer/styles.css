@@ -4901,6 +4901,12 @@ kbd {
   margin-top: 0;
 }
 
+/* A label alone, no count over it: room around it as a button's. */
+#problems-body .chip {
+  min-width: 96px;
+  padding: 4px 10px;
+}
+
 .problems-heading {
   margin: var(--space-3) 0 0;
   font-size: var(--text-md);

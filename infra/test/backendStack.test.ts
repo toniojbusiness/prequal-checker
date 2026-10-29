@@ -436,7 +436,7 @@ for (const name of ENVIRONMENTS) {
   test(`${name}: the site outcomes' route is the problem reports' function's, as the Site problems panel is the Runs panel's (GET /admin/runs?view=sites): no function or route more, and the stack within CloudFormation's 500 resources`, () => {
     const resources = template.toJSON().Resources as Record<string, { Type: string; Properties: Record<string, any> }>;
     const functionOf = (key: string) => {
-      const target = String(route(template, key).Target?.["Fn::Join"]?.[1]?.[1]?.Ref ?? "");
+      const target = String((route(template, key).Target as { "Fn::Join"?: [string, Array<{ Ref?: string }>] } | undefined)?.["Fn::Join"]?.[1]?.[1]?.Ref ?? "");
       const uri = resources[target]?.Properties.IntegrationUri;
       const fn = resources[uri?.["Fn::GetAtt"]?.[0]];
       return fn?.Properties.FunctionName;

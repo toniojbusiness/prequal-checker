@@ -183,7 +183,7 @@ export function initSiteProblems(api: Api, h: H, panel: HTMLElement, changed: ()
       return;
     }
     renderChips();
-    summary.textContent = loading && figures ? "Updating…" : at && figures ? [plural(figures.sites.length, "site", "sites"), `updated ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`].join(" · ") : "";
+    summary.textContent = loading && figures ? "Updating…" : at && figures ? [figures.sites.length ? plural(figures.sites.length, "site", "sites") : "No problems", `updated ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`].join(" · ") : "";
     const offline = view?.state === "offline" && figures && view.problem && !loading ? [h("p", { className: "account-line offline", role: "status", textContent: view.problem })] : [];
     rest.replaceChildren(...offline, h("div", { className: "testers-list" }, ...list()));
     changed();
