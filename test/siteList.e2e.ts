@@ -180,7 +180,7 @@ app.whenReady().then(async () => {
       const simple = signups.filter((s) => s.simple);
       assert.ok(simple.length > 0 && simple.length < signups.length, `${simple.length} of ${signups.length}`);
       const tab = await js<{ hidden: boolean; text: string; label: string | null }>(`(() => { const t = document.getElementById("tab-simple"); return { hidden: t.hidden, text: t.textContent, label: t.getAttribute("aria-label") }; })()`);
-      assert.deepEqual(tab, { hidden: false, text: `Simple${simple.length.toLocaleString("en-US")}`, label: `Simple sign-ups, ${simple.length.toLocaleString("en-US")} sites` });
+      assert.deepEqual(tab, { hidden: false, text: `Simple${simple.length}`, label: `Simple sign-ups, ${simple.length.toLocaleString("en-US")} sites` });
       await js(`document.getElementById("tab-simple").click(); ${frame}`);
       assert.equal(await js(`document.getElementById("tab-simple").getAttribute("aria-selected")`), "true");
       assert.equal(await chip("all"), simple.length);

@@ -1201,8 +1201,10 @@ fieldset.field legend {
   margin-left: auto;
 }
 
+/* One column the card's width: a row's text shortens with an ellipsis rather than widening the card past the sidebar (a long language's). */
 .account-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -3119,6 +3121,11 @@ kbd {
   color: var(--muted);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* Names and counts a few pixels past the row: less padding before stacking them. */
+.tabs.snug .tab {
+  padding: 0 4px;
 }
 
 /* Four tabs don't fit their names and counts on one line: each count goes under its name. */
