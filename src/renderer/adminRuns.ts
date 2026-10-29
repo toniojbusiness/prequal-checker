@@ -10,8 +10,8 @@ const plural = (count: number, one: string, many: string) => `${count.toLocaleSt
 /**
  * The runs the backend records, the Admin view's Runs panel (docs/api-contract.md, GET /admin/runs):
  * OneProfile Run's runs started and charged, and the trial's sign-ups, a day at a time for 30 days.
- * No other plan's runs are recorded, and no site's outcome leaves a customer's computer, which the
- * panel says. Asked only while the backend says the account is the owner's, each time it opens.
+ * No other plan's runs are recorded here, which the panel says; how each site went is the Site
+ * problems panel's (siteProblems.ts). Asked only while the backend says the account is the owner's, each time it opens.
  */
 export function initRuns(api: Api, h: H, panel: HTMLElement): { show(plan: PlanView | null): void; panel: AdminPanel } {
   const summary = panel.querySelector<HTMLElement>("#runs-summary")!;
@@ -65,7 +65,7 @@ export function initRuns(api: Api, h: H, panel: HTMLElement): { show(plan: PlanV
       ),
       h("p", {
         className: "field-hint figures-note",
-        textContent: "The last 30 days, in UTC. Only OneProfile Run's runs and the trial's sign-ups are recorded: Pro, Business and testers' runs aren't, and which sites fail or show bot checks stays on each customer's computer.",
+        textContent: "The last 30 days, in UTC. Only OneProfile Run's runs and the trial's sign-ups are recorded here: Pro, Business and testers' runs aren't. How each site went, in every plan's runs, is under Site problems.",
       }),
     ];
   }

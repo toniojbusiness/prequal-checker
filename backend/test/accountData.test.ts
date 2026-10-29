@@ -176,6 +176,9 @@ async function account() {
   memory.put("REPORTS", "REPORT#2026-10-16T11:00:00Z#report-2", { reportId: "report-2", at: "2026-10-16T11:00:00Z", userId: null, installationId: INSTALLATION, version: "1.2.9", note: "Can't sign in", bytes: 40, logs: [], expiresAt: 0 });
   memory.put("REPORTS", "REPORT#2026-10-16T12:00:00Z#report-3", { reportId: "report-3", at: "2026-10-16T12:00:00Z", userId: FRIEND, installationId: null, version: "1.2.9", note: null, bytes: 40, logs: [], expiresAt: 0 });
   memory.put(`REPORTLIMIT#account#${USER}`, "DAY#2026-10-16", { count: 1, expiresAt: 0 });
+  // Its apps' site outcomes counted that day, and a site's day of them, which names no account.
+  memory.put(`SITEOUTCOMELIMIT#${USER}`, "DAY#2026-10-16", { count: 12, expiresAt: 0 });
+  memory.put("SITEOUTCOMES", "DAY#2026-10-16#SITE#acme-signup", { siteId: "acme-signup", day: "2026-10-16", made: 11, failed: 1, expiresAt: 0 });
   memory.put("TRIALCOMPUTER#computer-a", "CLAIM", { userId: USER, claimedAt: "2026-10-14T00:00:00Z" });
   // A phone paired with its computer, both connected to the relay; an offer to pair another, and the requests counted.
   const phones = `PHONE#${USER}`;
@@ -285,6 +288,8 @@ test("the download is everything the backend holds about the account, each kind 
   assert.deepEqual(file.trialComputers, [{ computer: "computer-a", userId: USER, claimedAt: "2026-10-14T00:00:00Z" }]);
   assert.deepEqual(file.problemsReported.map((report: { reportId: string }) => report.reportId), ["report-1", "report-2"]);
   assert.deepEqual(file.problemsReportedToday, [{ day: "2026-10-16", count: 1, deletedAfter: "1970-01-01T00:00:00Z" }]);
+  assert.deepEqual(file.siteOutcomesSentToday, [{ day: "2026-10-16", count: 12, deletedAfter: "1970-01-01T00:00:00Z" }]);
+  assert.ok(!JSON.stringify(file).includes("acme-signup"), "a site's day of outcomes is no account's");
   assert.deepEqual(file.problemsReportedInFull, [
     { reportId: "report-1", report: { reportId: "report-1", note: "report-1", logs: [{ name: "errors.log", text: "scrubbed", truncated: false }] } },
     { reportId: "report-2", report: { reportId: "report-2", note: "report-2", logs: [{ name: "errors.log", text: "scrubbed", truncated: false }] } },
@@ -354,7 +359,8 @@ test("deleting a subscribed account: its run refunded, Stripe's subscription can
   // Its backup with it, every version; another account's kept.
   assert.equal(backups.versions.has(USER), false);
   assert.equal(backups.versions.get(FRIEND)?.length, 1);
-  assert.deepEqual(left(), [`AUDIT|2026-10-15T00:00:00Z#b`, "SITEREQUESTS|DOMAIN#example.com", "TRIALCOMPUTER#computer-a|CLAIM", "TRIALCOMPUTER#computer-b|CLAIM", `USER#${USER}|ACCOUNT`].sort());
+  // A site's day of outcomes stays: it names no account, its day's count of them went.
+  assert.deepEqual(left(), [`AUDIT|2026-10-15T00:00:00Z#b`, "SITEOUTCOMES|DAY#2026-10-16#SITE#acme-signup", "SITEREQUESTS|DOMAIN#example.com", "TRIALCOMPUTER#computer-a|CLAIM", "TRIALCOMPUTER#computer-b|CLAIM", `USER#${USER}|ACCOUNT`].sort());
   // The mark: when, nothing more, gone in a day.
   assert.deepEqual(memory.item(`USER#${USER}`, "ACCOUNT"), { deletedAt: "2026-10-17T12:00:00Z", signedOutAt: "2026-10-17T12:00:00Z", expiresAt: seconds(NOW) + 86_400 });
   // The computer keeps its trial, naming no account; the other account's claim is as it was.
@@ -382,7 +388,8 @@ test("a deletion that stopped part way finishes when asked again: before Stripe 
   assert.equal(memory.item(`USER#${USER}`, "ACCOUNT")?.deletedAt, undefined);
   stripe.failing.delete("deleteCustomer");
   assert.equal((await remove()).statusCode, 200);
-  assert.deepEqual(left(), [`AUDIT|2026-10-15T00:00:00Z#b`, "SITEREQUESTS|DOMAIN#example.com", "TRIALCOMPUTER#computer-a|CLAIM", "TRIALCOMPUTER#computer-b|CLAIM", `USER#${USER}|ACCOUNT`].sort());
+  // A site's day of outcomes stays: it names no account, its day's count of them went.
+  assert.deepEqual(left(), [`AUDIT|2026-10-15T00:00:00Z#b`, "SITEOUTCOMES|DAY#2026-10-16#SITE#acme-signup", "SITEREQUESTS|DOMAIN#example.com", "TRIALCOMPUTER#computer-a|CLAIM", "TRIALCOMPUTER#computer-b|CLAIM", `USER#${USER}|ACCOUNT`].sort());
 
   // Stopped after the mark, its items part deleted (the table not answering): asked again with the
   // token from before the mark, it finishes, what the items pointed at (the mark kept it) too.
@@ -408,7 +415,7 @@ test("a deletion that stopped part way finishes when asked again: before Stripe 
   assert.equal((await request()).statusCode, 200);
   assert.equal(second.memory.item("REFERRALCODE#K7Q2M9XD", "CODE"), undefined);
   assert.deepEqual(second.memory.item("TRIALCOMPUTER#computer-a", "CLAIM"), { claimedAt: "2026-10-14T00:00:00Z" });
-  assert.deepEqual(second.left(), [`AUDIT|2026-10-15T00:00:00Z#b`, "SITEREQUESTS|DOMAIN#example.com", "TRIALCOMPUTER#computer-a|CLAIM", "TRIALCOMPUTER#computer-b|CLAIM", `USER#${USER}|ACCOUNT`].sort());
+  assert.deepEqual(second.left(), [`AUDIT|2026-10-15T00:00:00Z#b`, "SITEOUTCOMES|DAY#2026-10-16#SITE#acme-signup", "SITEREQUESTS|DOMAIN#example.com", "TRIALCOMPUTER#computer-a|CLAIM", "TRIALCOMPUTER#computer-b|CLAIM", `USER#${USER}|ACCOUNT`].sort());
   assert.deepEqual(second.memory.item(`USER#${USER}`, "ACCOUNT"), { deletedAt: "2026-10-17T12:00:00Z", signedOutAt: "2026-10-17T12:00:00Z", expiresAt: seconds(NOW) + 86_400 });
   assert.deepEqual(second.deletedUsers, [USER]);
   // Stripe was asked once: the account's customer is gone.

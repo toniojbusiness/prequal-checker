@@ -254,6 +254,8 @@ const api: Api = {
   onBusiness: on("business"),
   getAdminOverview: async () => ({ state: "unknown", data: null, problem: null }),
   getAdminRuns: async () => ({ state: "unknown", data: null, problem: null }),
+  getSiteProblems: async () => ({ state: "unknown", data: null, problem: null }),
+  openSiteFile: () => undefined,
   getCustomers: async () => ({ state: "unknown", data: null, problem: null }),
   getSiteRequests: async () => ({ state: "unknown", data: null, problem: null }),
   setSiteRequestStatus: async () => {

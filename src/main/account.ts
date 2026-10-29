@@ -175,18 +175,21 @@ export function registerBusinessIpc(fromSidebar: (event: IpcMainInvokeEvent | Ip
 }
 
 /**
- * The owner's Admin figure panels (adminService.ts): the overview, the runs, the customers, the sites
- * customers asked for and the problems they reported, each asked of the backend as its panel opens,
+ * The owner's Admin figure panels (adminService.ts): the overview, the runs, how sites went in
+ * customers' runs (each site's file opened on GitHub), the customers, the sites customers asked for
+ * and the problems they reported, each asked of the backend as its panel opens,
  * a requested site's status set, an account's limits set (limitsService.ts), and a report read
  * whole or saved as a file the owner chooses (`save`); and suggesting a site, for any signed-in
  * account. From the sidebar's own page only: the backend refuses the owner's for any other account.
  */
 export function registerAdminIpc(
   fromSidebar: (event: IpcMainInvokeEvent | IpcMainEvent) => void,
-  admin: () => Pick<AdminService, "overview" | "runs" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report">,
+  admin: () => Pick<AdminService, "overview" | "runs" | "siteProblems" | "customers" | "siteRequests" | "setSiteRequestStatus" | "reports" | "report">,
   siteRequests: () => Pick<SiteRequestService, "suggest">,
   save: (name: string, text: string) => Promise<string | null>,
   limits: () => Pick<LimitsService, "set">,
+  /** The Site problems panel's sites: each one's name, where this app has it, and its file opened on GitHub. */
+  sites: { name(siteId: string): string | null; open(siteId: string): void },
 ): void {
   const handle = (channel: string, work: (...args: unknown[]) => Promise<unknown>) =>
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
@@ -195,6 +198,11 @@ export function registerAdminIpc(
     });
   handle("admin:overview", () => admin().overview());
   handle("admin:runs", () => admin().runs());
+  handle("admin:site-problems", (test) => admin().siteProblems(test === true, (siteId) => sites.name(siteId)));
+  ipcMain.on("admin:site-file", (event, siteId: unknown) => {
+    fromSidebar(event);
+    if (typeof siteId === "string") sites.open(siteId);
+  });
   handle("admin:customers", () => admin().customers());
   handle("admin:limits", async (userId, settings) => {
     const asked = settingsOf(settings);

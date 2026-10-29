@@ -15,6 +15,7 @@ import { initTesters } from "./testers";
 import { initBusiness } from "./business";
 import { initOverview } from "./adminOverview";
 import { initRuns } from "./adminRuns";
+import { initSiteProblems } from "./siteProblems";
 import { initCustomers } from "./customers";
 import { initSiteRequests } from "./siteRequests";
 import { initReport } from "./report";
@@ -3096,6 +3097,7 @@ async function openApp(): Promise<void> {
   new ResizeObserver(sendPanelTop).observe($("panel-head"));
   const overview = initOverview(api, h, $("overview-card"));
   const runsPanel = initRuns(api, h, $("runs-card"));
+  const problems = initSiteProblems(api, h, $("problems-card"), () => adminView?.render());
   const customers = initCustomers(api, h, $("customers-card"), (to, email) => adminView?.go(to, email), cleanIpcError);
   const testers = initTesters(api, h, $("testers-card"), cleanIpcError, () => adminView?.render());
   const business = initBusiness(api, h, $("business-card"), cleanIpcError, () => adminView?.render());
@@ -3103,7 +3105,7 @@ async function openApp(): Promise<void> {
   const requests = initSiteRequests(api, h, $("requests-card"), cleanIpcError, () => adminView?.render());
   const reports = initReports(api, h, $("reports-card"), cleanIpcError, () => adminView?.render());
   suggest = initSuggestSite(api, h, $("suggest-site"), $("suggest-open") as HTMLButtonElement, cleanIpcError, () => renderSites());
-  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, customers.panel, testers.panel, business.panel, promotions.panel, requests.panel, reports.panel], {
+  adminView = initAdmin(h, $("admin"), $("admin-open") as HTMLButtonElement, [overview.panel, runsPanel.panel, problems.panel, customers.panel, testers.panel, business.panel, promotions.panel, requests.panel, reports.panel], {
     // A run's page holds the panel until the run ends; any other the panel hides, as Close does.
     why: () => {
       const live = panel.siteId ? states.get(panel.siteId) : undefined;
@@ -3117,6 +3119,7 @@ async function openApp(): Promise<void> {
   accountCard = initAccount(api, h, $("account-card"), cleanIpcError, (plan) => {
     overview.show(plan);
     runsPanel.show(plan);
+    problems.show(plan);
     customers.show(plan);
     testers.show(plan);
     business.show(plan);

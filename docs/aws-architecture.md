@@ -283,6 +283,8 @@ question is about one account, and a single query on the account's partition ans
 | Requested domain | `SITEREQUESTS` | `DOMAIN#<domain>` | | | `domain`, `name` (the first request's), `count` (the accounts that asked), `firstAt`, `lastAt`, `status` (`new`, `planned`, `added`, `declined`: the owner's), `statusChangedAt`, `statusBy` (the owner's user id) |
 | Problem report | `REPORTS` | `REPORT#<at>#<reportId>` | | | The index of a report sent with Report a problem (`POST /reports`, `POST /reports/signed-out`): `reportId`, `at`, `userId` (null signed out), `installationId`, `version`, `environment` and `platform`/`os` (the app's), `note`, `bytes`, `logs` (their names). The report whole is the reports bucket's `reports/<reportId>.json`. `expiresAt` (90 days, as the object's lifecycle rule) |
 | Report limit | `REPORTLIMIT#<kind>#<id>` | `DAY#<YYYY-MM-DD>` | | | A UTC day's reports by an `account`, an `installation`, a `network` (its hash) or everyone `signed-out` (`all`): `count`, `expiresAt` (a day after its day) |
+| Site's day of outcomes | `SITEOUTCOMES` (a test run's: `SITEOUTCOMES#TEST`) | `DAY#<YYYY-MM-DD>#SITE#<siteId>` | | | How a site's runs ended that UTC day (`POST /site-outcomes`), of no account: `siteId`, `day`, `made`, `exists`, `skipped`, `failed`, `needsYou` (counts, added), `category_<category>` (its problems, added), `sample0` to `sample4` (a recent reason each: `at`, `kind`, `category`, `reason`, `appVersion`, `platform`, `catalog`), `lastAt`, `lastCatalog`, `expiresAt` (30 days after its day) |
+| Site outcomes counted | `SITEOUTCOMELIMIT#<sub>` | `DAY#<YYYY-MM-DD>` | | | How many outcomes the account's apps sent that UTC day: `count` (10,000 at most), `expiresAt` (a day after its day) |
 | Open run | `OPENRUNS` | `<startedAt>#<sub>#<runId>` | | | A run whose money is at stake (its charge not settled, or charged and not begun): `userId`, `runId`, `startedAt`; deleted when it begins, is refused, refunded or given up. The hourly sweep reads those a day old. `expiresAt` (30 days, a backstop) |
 | Referral code | `REFERRALCODE#<code>` | `CODE` | | | `userId` (the account whose code it is), `createdAt`: put with the account's `referralCode`, each on condition there was none |
 | Referral | `USER#<sub>` | `REFERRED` | | | The friend's code the account entered (`POST /referrals/claim`): `referrerId` (the friend's account), `code`, `referredAt`, `state` (`PENDING`, `CREDITED`, `REFUSED`), `paidAt` (its first payment kept), `settledAt`, `reason` (a refusal's: `same_computer`, `same_payment_method`, `own_code`). Read with the account |
@@ -444,6 +446,11 @@ Access patterns:
     expired (`ALL_OLD`: what it lets connect), so it connects once. **A connection** is one
     transaction putting `CONN#` and `RELAYCONN#`; at `$disconnect`, `RELAYCONN#` deleted
     (`ALL_OLD`: its account) and then its `CONN#`.
+24. **A site's outcomes told**: an `UpdateItem` of the account's `SITEOUTCOMELIMIT#` day
+    (`ADD count`, on condition it stays within its most), then one `UpdateItem` a site of its
+    day's item (`ADD` the counts and categories, `SET` its samples' slots), made where it is the
+    day's first. **The Site problems panel**: a `Query` on `PK = SITEOUTCOMES` (or `#TEST`) from
+    `DAY#<30 days ago>`, every page.
 
 Time to live only tidies expired items away (it can lag by hours); every check compares times
 itself (`leaseUntil`, a code's `expiresAt`), so nothing depends on when an item is deleted.
@@ -739,7 +746,10 @@ these were sealed kept them as plaintext `.json`; each start seals any it finds
 (`src/main/sealing.ts`), first copying them to `backup-before-sealing/`, which goes once none is
 left in plaintext, and a start that can't seal one (a full disk) leaves it as it was and reads it
 from there until a later start can. A customer's build keeps no page shapes (`page-shapes/`, the
-forms each run saw), and the error and update logs (`logs/`) name no site run and no outcome.
+forms each run saw), and the error and update logs (`logs/`) name no site run and no outcome. What
+a customer build in dev and staging does tell the backend of its runs is each site's outcome, of no
+account and with its reason scrubbed ("Site outcomes, as built"); prod's, once its privacy policy
+says so.
 For the owner's tools, which can't read the sealed files,
 `electron . --export-ledger` (any build, with the account signed in) prints every profile's ledgers
 decrypted, as one line of JSON after `LEDGER `.
@@ -1177,9 +1187,8 @@ monthly revenue and runs, as more panels in the Admin view beside Testers and Bu
   many are on each plan and in each state.
 - **Runs** (`GET /admin/runs`): what the backend already records, a day at a time for 30 days:
   OneProfile Run's runs started (their free retries apart) and charged, and the trial's sign-ups.
-  Pro's, Business's and testers' runs are recorded nowhere, and no site's outcome is: which sites
-  fail or show bot checks stays on each customer's computer, as the privacy policy promises, so the
-  dashboard has no failing-sites list (a possible later opt-in, sent only by customers who agree).
+  Pro's, Business's and testers' runs are recorded nowhere. How each site went in customers' runs
+  is the **Site problems** panel's ("Site outcomes, as built"), with nothing of the account.
 - **Customers** (`GET /admin/customers`): every account in the user pool, newest first, its email
   and sign-up time from the user pool, its state and plan worked out as its own requests have them
   (`accountStatus`, with `NEW` for one that never accepted the terms and `INVITED` for a Business
@@ -1254,6 +1263,56 @@ debugging round. No email is sent of it.
   log to open), Save writes it as a JSON file the owner chooses.
 
 Cost: three functions within Lambda's free tier, a few items and an object of up to 256 KB a report.
+### Site outcomes, as built
+
+The captain's ask (firstmate's brief, `data/pq-run-telemetry`): keep tabs on the errors of
+customers' runs, to see at once which sites failed or changed and need updating. Reporting only:
+the owner sees which sites fail or changed and decides what to fix; nothing turns a site off.
+
+- **Told after each site** (`src/main/siteOutcomes.ts`, `src/main/api/siteOutcomeService.ts`): a
+  customer build's run, single or YOLO, says how it left its site: `made` (an account made, a
+  prequalification or quote done), `account-exists`, `skipped` (a bot wall it ended at, or an
+  anti-spam list with the address), `failed` or `needs-you`, and for those a category in a word
+  (a bot check, the connection blocked, an Access Denied page, the anti-spam list, the time limit,
+  the site unreachable, the page not as the site's file expects, an emailed code, a question,
+  something to review, anything else) and its reason in a line. With the site's id, the catalog's
+  version, the app's version and platform, and whether it was a test run (the app's test mode,
+  which submits nothing). A run stopped part way, a sidebar test, an internal build's runs (the
+  checkout's sites: the owner's own runs, the spool runners and the workers adding sites) and a
+  snapshot's tell nothing.
+- **Nothing personal leaves.** The reason is the run's message as the ledger keeps it (redacted for
+  its profile, `redactReason`), then scrubbed as a problem report's logs are (`report.ts`' `scrub`:
+  every value saved in any profile on the computer, the account's email, the home folder, anything
+  shaped like an email, a code or long number, a token or key), then without text in double quotes
+  or after a "says:" (what a page said, a value typed), a link's path and query (its host stays),
+  and past 200 characters; the backend takes out quotes, emails, links' paths and runs of 4 digits
+  again (`cleanReason`). `test/siteOutcomes.test.ts` runs a filled-in profile's values through every
+  shape a site writes them back in and checks the request carries none of them. Nothing names the
+  account, profile, run or installation.
+- **Sent quietly** (`POST /site-outcomes`, the problem reports' function, `infra/lib/reports.ts`):
+  gathered for 30 seconds, 50 a request, tried again up to four times (1 to 30 minutes apart) only
+  where the backend couldn't be reached or was busy, never one that may have been taken; the rest
+  waiting are sent as the app quits (5 seconds at most, with the session given up). Never shown,
+  never holding up a run. Signed out, those waiting are forgotten. **Not from prod yet**
+  (`OUTCOME_ENVIRONMENTS`): prod's privacy policy (2026-11) says a customer's results stay on their
+  computer, so prod's customer builds send nothing until a policy that says they do is accepted.
+- **Kept a site a day** (`backend/src/lib/siteOutcomes.ts`): one item a site and UTC day
+  (`SITEOUTCOMES`, a test run's `SITEOUTCOMES#TEST`), its counts and categories added (`ADD`) and a
+  few of its latest reasons, each in one of 5 slots by its hash (the same reason always the same
+  slot), gone 30 days after its day. An account's day of outcomes is counted (10,000 at most) in an
+  item of its own, gone the day after; it is in the account's download and goes with its deletion.
+- **Site problems panel** (`GET /admin/runs?view=sites`, the Runs panel's function, a query of the
+  partition; `src/renderer/siteProblems.ts`): the owner's alone. **Worse than usual** first: the
+  sites whose last 3 days' runs made or found an account at least 30 points less often than the 27
+  days before (3 and 10 runs in them at least), the most first, with both rates; then **Most
+  problems this week**, by failures. Each row has the site's name, its file (opened on GitHub, its
+  path the site's id), the week's outcomes and problems by category, and under Show its latest
+  reasons with the app's version, platform and catalog. **Customers' runs** or **Test runs**.
+
+No function or route of its own but the one POST: the stack's resources are few (497 of 500 in
+prod after it). Cost: within Lambda's free tier; an update a site for each request (a few a run),
+cents a month at thousands of runs a day.
+
 ### Backups, as built
 
 The captain's ask (firstmate's brief, `data/pq-cloud-backup`): an encrypted backup and sync of the
@@ -1913,8 +1972,10 @@ past it. The plan and every rule are in [profile-limits.md](profile-limits.md); 
   costs 7 (its role, policy, log group, the function, its permission, integration and route) and a
   route on an existing function 3. So `POST /profiles/release` is the claim's function's second
   route and `POST /admin/accounts/{userId}/limits` the testers' `DELETE`'s, each dispatching on its
-  route key, as `POST /reports/signed-out` does: 493 now. The next feature needing a function of
-  its own needs the stack split (a nested stack) first.
+  route key, as `POST /reports/signed-out` does: 493 then. `POST /site-outcomes` is the problem
+  reports' function's too, and the Site problems panel a query parameter of `GET /admin/runs`
+  (`?view=sites`), no route at all: 496 in dev and staging, 497 in prod. The next feature needing a
+  route or function of its own needs the stack split (a nested stack) first.
 
 ### Pro at $199 and Run at $50, any number of profiles but a tester's
 
@@ -2133,7 +2194,8 @@ and every item elsewhere that names it (its `SITEREQUESTS` requests, an `OWEDREF
 `OPENRUNS` item, the `AUDIT` records of its access changed, its `REFERRALCODE#` item, the
 `TRIALCOMPUTER#` claims of its computers, its phone partitions (`PHONE#`, `PHONEUSE#`) with each relay
 connection's lookup and each ticket to the relay not taken yet, and the problems it reported: their `REPORTS` index items,
-signed in or sent signed out from one of its installations, its `REPORTLIMIT#account#` counts, and
+signed in or sent signed out from one of its installations, its `REPORTLIMIT#account#` counts, its
+`SITEOUTCOMELIMIT#` counts (the outcomes themselves name no account), and
 each report whole from the reports bucket, up to 3 MB together), each kind under a name that says
 what it is (`backend/src/lib/dataExport.ts`); and what isn't in it: the profiles, which never leave the
 computer, the payments Stripe keeps, and the request logs.

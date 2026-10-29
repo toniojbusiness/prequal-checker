@@ -4895,6 +4895,64 @@ kbd {
   border-top: 1px solid var(--border);
 }
 
+/* Site problems: chips of whose runs, then a section of sites worse than usual and one of the week's most problems: a row a site, its reasons under it. */
+#problems-body .chips {
+  display: flex;
+  margin-top: 0;
+}
+
+.problems-heading {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.problem-row {
+  grid-template-columns: minmax(0, 1fr) 40px;
+}
+
+.problem-row .tester-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Its file name, which opens the site's file on GitHub. */
+.site-file {
+  font-size: inherit;
+}
+
+.problem-rate {
+  font-size: var(--text-sm);
+  color: var(--danger);
+}
+
+.problem-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.problem-category {
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--neutral-soft);
+  color: var(--muted);
+}
+
+.problem-row.changed .problem-category {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.problem-row + .request-list + .tester {
+  border-top: 1px solid var(--border);
+}
+
 /* Suggest a site, in the Sites card under its heading: the form, or what was sent. */
 .suggest-site {
   margin-bottom: var(--space-2);

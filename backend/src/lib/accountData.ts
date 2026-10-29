@@ -157,6 +157,7 @@ export function tableAccountData(
         partition("AUDIT", naming("target", userId)),
         partition(REPORTS, reported),
         partition(`REPORTLIMIT#account#${userId}`),
+        partition(`SITEOUTCOMELIMIT#${userId}`),
         referralCode ? named(referralCodeKey(referralCode), userId) : Promise.resolve([]),
         ...[...new Set(computers)].map((computer) => named(trialComputerKey(computer), userId)),
       ]);
