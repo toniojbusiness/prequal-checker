@@ -1,5 +1,5 @@
 import { translatePage, languagePicker } from "./language";
-import { t, tf, tfn, formatDate, formatList, formatMoney, formatNumber, formatTime, localize, mark, tn, tr } from "../shared/i18n";
+import { t, tf, tfn, formatDate, formatList, formatMoney, formatNumber, formatTime, language, localize, mark, tn, tr } from "../shared/i18n";
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
 import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type GmailStatus, type Need, type OfferedAnswer, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, EVERYTHING, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { fitShares, splitShares } from "../shared/shares";
@@ -1064,14 +1064,16 @@ function renderChips(list: SiteInfo[]): void {
   for (const [value] of CHIPS) {
     const button = document.querySelector<HTMLButtonElement>(`#chips [data-chip="${value}"]`)!;
     button.setAttribute("aria-pressed", String(value === chip));
-    button.querySelector(".chip-count")!.textContent = formatNumber(value === "all" ? list.length : counts[value]);
+    // Ungrouped, as the tabs': 1488, not 1,488, which the row of six has no room for.
+    button.querySelector(".chip-count")!.textContent = formatNumber(value === "all" ? list.length : counts[value], { useGrouping: false });
     // Only a profile that left some sites out has the chip.
     if (value === "skipped") button.hidden = !counts.skipped && chip !== "skipped";
   }
-  // A language whose names a row of six cuts short: three to a row (test/i18nFit.test.ts).
+  // A language whose names a row of six cuts short: three to a row (test/i18nFit.test.ts). Not the
+  // English, which the row is made for: a long count shortens its Needs you, as it always has.
   const row = $("chips");
   row.classList.remove("wrapped");
-  if ([...row.querySelectorAll<HTMLElement>(".chip-label")].some((label) => label.scrollWidth > label.clientWidth)) row.classList.add("wrapped");
+  if (language() !== "en" && [...row.querySelectorAll<HTMLElement>(".chip-label")].some((label) => label.scrollWidth > label.clientWidth)) row.classList.add("wrapped");
 }
 
 /** A select's options, rebuilt only when they change, so a status update never closes it while open. */
@@ -1407,7 +1409,7 @@ function renderSites(): void {
   // each count under its name.
   const short = tabs.length > 2;
   const bar = document.querySelector(".tabs")!;
-  bar.classList.remove("tight");
+  bar.classList.remove("tight", "snug");
   bar.classList.toggle("stacked", tabs.length > 3);
   for (const tab of SITE_SECTIONS) {
     const count = counts.get(tab)!;
@@ -1415,14 +1417,18 @@ function renderSites(): void {
     button.setAttribute("aria-selected", String(tab === section));
     button.tabIndex = tab === section ? 0 : -1;
     button.hidden = !tabs.includes(tab);
-    button.replaceChildren((short && SHORT_TITLES[tab]) || KIND_TITLES[tab], h("span", { className: "tab-count", textContent: formatNumber(count) }));
+    // Ungrouped (1488): a grouped 1,488 would stack the English tabs, which fit beside their counts.
+    button.replaceChildren((short && SHORT_TITLES[tab]) || KIND_TITLES[tab], h("span", { className: "tab-count", textContent: formatNumber(count, { useGrouping: false }) }));
     button.setAttribute("aria-label", tn(count, "{section}, {n} site", "{section}, {n} sites", { section: KIND_TITLES[tab] }));
     const sites = tn(count, "{section}: {n} site", "{section}: {n} sites", { section: KIND_TITLES[tab] });
     button.title = SECTION_NOTES[tab] ? t("{sites}. {note}", { sites, note: SECTION_NOTES[tab] }) : sites;
   }
   // A language's names that don't fit beside their counts stack them too, and smaller where even
   // then they don't (test/i18nFit.test.ts keeps each language within the smaller size).
-  if (!bar.classList.contains("stacked") && bar.scrollWidth > bar.clientWidth) bar.classList.add("stacked");
+  // First less padding, which is all the English's three tabs and counts need (1.3.8's row, by a
+  // couple of pixels); then, where that isn't enough, stacked.
+  if (!bar.classList.contains("stacked") && bar.scrollWidth > bar.clientWidth) bar.classList.add("snug");
+  if (bar.classList.contains("snug") && bar.scrollWidth > bar.clientWidth) bar.classList.replace("snug", "stacked");
   if (bar.scrollWidth > bar.clientWidth) bar.classList.add("tight");
   const yolo = $("yolo") as HTMLButtonElement;
   const count = counts.get(section)!;
