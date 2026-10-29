@@ -1,6 +1,36 @@
 import type { Catalog } from "../i18n";
 
 export const RELEASE_NOTES: Catalog = {
+  "Choose your language: English, Spanish, Simplified Chinese, Vietnamese, Tagalog, Korean, French, Portuguese (Brazil) or Russian, from Language beside Theme in the sidebar, or on the sign-in screen.": {
+    es: "Elige tu idioma: inglés, español, chino simplificado, vietnamita, tagalo, coreano, francés, portugués (Brasil) o ruso, desde Idioma junto a Tema en la barra lateral, o en la pantalla de inicio de sesión.",
+    zh: "选择您的语言：英语、西班牙语、简体中文、越南语、他加禄语、韩语、法语、葡萄牙语（巴西）或俄语，可在侧边栏“主题”旁的“语言”中选择，也可在登录界面选择。",
+    vi: "Chọn ngôn ngữ của bạn: tiếng Anh, tiếng Tây Ban Nha, tiếng Trung giản thể, tiếng Việt, tiếng Tagalog, tiếng Hàn, tiếng Pháp, tiếng Bồ Đào Nha (Brasil) hoặc tiếng Nga, trong Ngôn ngữ cạnh Giao diện ở thanh bên, hoặc trên màn hình đăng nhập.",
+    tl: "Piliin ang wika mo: English, Spanish, Simplified Chinese, Vietnamese, Tagalog, Korean, French, Portuguese (Brazil) o Russian, mula sa Wika katabi ng Tema sa sidebar, o sa screen ng pag-sign in.",
+    ko: "언어를 선택하세요: 영어, 스페인어, 중국어(간체), 베트남어, 타갈로그어, 한국어, 프랑스어, 포르투갈어(브라질), 러시아어 중에서 사이드바의 테마 옆 언어에서, 또는 로그인 화면에서 고를 수 있습니다.",
+    fr: "Choisissez votre langue : anglais, espagnol, chinois simplifié, vietnamien, tagalog, coréen, français, portugais (Brésil) ou russe, depuis Langue à côté de Thème dans la barre latérale, ou sur l’écran de connexion.",
+    pt: "Escolha seu idioma: inglês, espanhol, chinês simplificado, vietnamita, tagalo, coreano, francês, português (Brasil) ou russo, em Idioma ao lado de Tema na barra lateral, ou na tela de login.",
+    ru: "Выберите язык: английский, испанский, упрощённый китайский, вьетнамский, тагальский, корейский, французский, португальский (Бразилия) или русский — в пункте «Язык» рядом с «Темой» на боковой панели или на экране входа.",
+  },
+  "We updated the Privacy Policy to say how the app tells OneProfile how each site's run ended. You agree to it once, the next time you open OneProfile.": {
+    es: "Actualizamos la Política de privacidad para explicar cómo la app le dice a OneProfile cómo terminó la ejecución de cada sitio. La aceptas una sola vez, la próxima vez que abras OneProfile.",
+    zh: "我们更新了隐私政策，说明应用如何告诉 OneProfile 每个网站运行的结果。您只需在下次打开 OneProfile 时同意一次。",
+    vi: "Chúng tôi đã cập nhật Chính sách quyền riêng tư để nói rõ ứng dụng cho OneProfile biết lượt chạy của từng trang kết thúc ra sao. Bạn chỉ cần đồng ý một lần, vào lần tới bạn mở OneProfile.",
+    tl: "In-update namin ang Patakaran sa Privacy para sabihin kung paano sinasabi ng app sa OneProfile kung paano natapos ang run ng bawat site. Isang beses mo lang itong sasang-ayunan, sa susunod mong pagbukas ng OneProfile.",
+    ko: "앱이 각 사이트 실행이 어떻게 끝났는지 OneProfile에 알리는 방식을 설명하도록 개인정보처리방침을 업데이트했습니다. 다음에 OneProfile을 열 때 한 번만 동의하면 됩니다.",
+    fr: "Nous avons mis à jour la Politique de confidentialité pour expliquer comment l’app indique à OneProfile comment s’est terminé le lancement de chaque site. Vous l’acceptez une seule fois, la prochaine fois que vous ouvrez OneProfile.",
+    pt: "Atualizamos a Política de Privacidade para explicar como o app conta ao OneProfile como terminou a execução de cada site. Você aceita uma vez só, na próxima vez que abrir o OneProfile.",
+    ru: "Мы обновили Политику конфиденциальности: теперь в ней сказано, как приложение сообщает OneProfile, чем закончился запуск каждого сайта. Согласиться нужно один раз, при следующем запуске OneProfile.",
+  },
+  "Help improve sites, on the Account card: the app tells OneProfile how each site's run ended, with your details taken out, so broken sites get fixed. Never your profiles, emails or codes. Turn it off there anytime.": {
+    es: "Ayuda a mejorar los sitios, en la tarjeta Cuenta: la app le dice a OneProfile cómo terminó la ejecución de cada sitio, sin tus datos, para que se arreglen los sitios que fallan. Nunca tus perfiles, correos ni códigos. Desactívalo ahí cuando quieras.",
+    zh: "“账户”卡片中的“帮助改进网站”：应用会告诉 OneProfile 每个网站运行的结果（已删除您的信息），以便修复失效的网站。绝不包括您的资料、邮件或验证码。您可以随时在那里关闭。",
+    vi: "Giúp cải thiện trang web, trong thẻ Tài khoản: ứng dụng cho OneProfile biết lượt chạy của từng trang kết thúc ra sao, đã bỏ thông tin của bạn, để sửa các trang bị lỗi. Không bao giờ gửi hồ sơ, email hay mã của bạn. Tắt ở đó bất cứ lúc nào.",
+    tl: "Tumulong na pahusayin ang mga site, sa card ng Account: sinasabi ng app sa OneProfile kung paano natapos ang run ng bawat site, tinanggal ang mga detalye mo, para maayos ang mga sirang site. Hindi kailanman ang mga profile, email o code mo. I-off ito roon kahit kailan.",
+    ko: "계정 카드의 사이트 개선 돕기: 앱이 고장 난 사이트를 고치기 위해 각 사이트 실행이 어떻게 끝났는지 내 정보를 빼고 OneProfile에 알립니다. 프로필, 이메일, 코드는 절대 보내지 않습니다. 언제든 그곳에서 끌 수 있습니다.",
+    fr: "Aider à améliorer les sites, dans la carte Compte : l’app indique à OneProfile comment s’est terminé le lancement de chaque site, sans vos informations, pour que les sites cassés soient corrigés. Jamais vos profils, e-mails ni codes. Désactivez-la là quand vous voulez.",
+    pt: "Ajude a melhorar os sites, no cartão Conta: o app conta ao OneProfile como terminou a execução de cada site, sem os seus dados, para corrigir sites quebrados. Nunca seus perfis, e-mails ou códigos. Desative ali quando quiser.",
+    ru: "«Помочь улучшить сайты» в карточке «Аккаунт»: приложение сообщает OneProfile, чем закончился запуск каждого сайта, без ваших данных, чтобы неработающие сайты чинили. Никогда не отправляются ваши профили, письма или коды. Выключить можно там в любой момент.",
+  },
   "Change your account's email from the Account card: we send a code to the new address, and your billing email follows.": {
     es: "Cambia el correo de tu cuenta desde la tarjeta Cuenta: enviamos un código a la dirección nueva, y tu correo de facturación también cambia.",
     zh: "可在“账户”卡片中更改账户邮箱：我们会向新地址发送验证码，您的账单邮箱也会随之更改。",
