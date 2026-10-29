@@ -1,3 +1,7 @@
+import { beforeContinue } from "../../shared/handOff";
+
+export { beforeContinue } from "../../shared/handOff";
+import { mark, msg } from "../../shared/i18n";
 import { DEEP, type Cdp } from "../cdp";
 import { enterEmailedCode, isEmailedCode } from "./emailed";
 import type { FillOutcome } from "./stepFiller";
@@ -45,26 +49,26 @@ export const IMPERVA_CHALLENGE = 'iframe[src*="_Incapsula_Resource"]';
  * What the probe calls a bot check that clears itself once it has looked at the browser
  * (DataDome's device check): waited out before it counts as one to hand off.
  */
-const DEVICE_CHECK = "a check of your browser";
+const DEVICE_CHECK: string = mark("a check of your browser");
 
 /**
  * A CAPTCHA drawn on the page as a checkbox reading "I'm not a robot", without a CAPTCHA frame
  * (SAP Customer Data Cloud's, on Carhartt's create form).
  */
-const ROBOT_BOX = `an "I'm not a robot" box`;
+const ROBOT_BOX: string = mark("an \"I'm not a robot\" box");
 
 /**
  * Cloudflare Turnstile's "Verify you are human" box, on a site's own page (World Market's account
  * pages load it). It often clears itself once it has looked at the browser, so it is waited out
  * like the device check before it counts as one to tick.
  */
-const TURNSTILE = `Cloudflare's "Verify you are human" box`;
+const TURNSTILE: string = mark("Cloudflare's \"Verify you are human\" box");
 
 /**
  * Cloudflare's challenge page ("Just a moment...", "Performing security verification"), which
  * replaces the site's page and moves on to it by itself once it has looked at the browser.
  */
-const CLOUDFLARE_CHECK = "Cloudflare's check that you are human";
+const CLOUDFLARE_CHECK: string = mark("Cloudflare's check that you are human");
 
 /** Bot checks that can clear themselves, given a few seconds. */
 const SELF_CLEARING = [DEVICE_CHECK, TURNSTILE, CLOUDFLARE_CHECK];
@@ -184,7 +188,7 @@ export function codeStepShowing(cdp: Cdp, blockers: readonly SiteBlocker[] = [])
  */
 async function waitOut(cdp: Cdp, blockers: readonly SiteBlocker[], blocker: string, log: (message: string) => void): Promise<string> {
   const deadline = Date.now() + 15_000;
-  if (clearsItself(blocker)) log("The site is checking the browser, waiting for it to finish");
+  if (clearsItself(blocker)) log(msg("The site is checking the browser, waiting for it to finish"));
   while (clearsItself(blocker) && Date.now() < deadline) {
     await cdp.sleep(500);
     blocker = await probeOr(cdp, blockers, blocker);
@@ -216,7 +220,7 @@ export async function blockerLeft(cdp: Cdp, blockers: readonly SiteBlocker[], lo
     await cdp.goto(url.href);
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    log(`Couldn't load the page again (${err instanceof Error ? err.message : String(err)})`);
+    log(msg("Couldn't load the page again ({problem})", { problem: err instanceof Error ? err.message : String(err) }));
   }
   return waitOut(cdp, blockers, await probeOr(cdp, blockers, blocker), log);
 }
@@ -233,16 +237,20 @@ export async function handOffIfBlocked(ctx: AdapterContext, blockers: readonly S
   if (!blocker || (isCaptcha(blocker) && ctx.captchaAtSubmit)) return false;
   const typed = ctx.email?.kind === "code" && isEmailedCode(blocker, blockers) ? await enterEmailedCode(ctx, blockers, blocker) : "";
   if (typed === true) return true;
-  await ctx.handOff((typed ? `${typed} ` : "") + (blocker === DEVICE_CHECK
-    ? "The site's check of the browser hasn't finished. Wait for the site in the panel, doing anything it asks, then click Continue in the sidebar."
+  const asked = blocker === DEVICE_CHECK
+    ? msg("The site's check of the browser hasn't finished. Wait for the site in the panel, doing anything it asks, then click Continue in the sidebar.")
     : blocker === ROBOT_BOX || blocker === TURNSTILE
-      ? `The site is asking you to tick ${theBlocker(blocker)}. Tick it in the panel, then click Continue in the sidebar.`
-      : `The site is asking for ${blocker}. Complete it in the panel, then click Continue in the sidebar.`));
+      ? msg("The site is asking you to tick {@blocker}. Tick it in the panel, then click Continue in the sidebar.", { blocker: theBlocker(blocker) })
+      : msg("The site is asking for {@blocker}. Complete it in the panel, then click Continue in the sidebar.", { blocker });
+  await ctx.handOff(typed ? msg("{@typed} {@asked}", { typed, asked }) : asked);
   return true;
 }
 
-/** The end of a hand-off that tells the user to click the sidebar's Continue, with whatever comes after it. */
-const CLICK_CONTINUE = /click Continue(?: in the sidebar| here)?(?: once it shows)?(?:, and I'll click "[^"]*")?\.$/;
+/** The blockers the probe names, and as hand-offs name them (theBlocker), for translation: the sites' own are in English. */
+export const BLOCKER_NAMES = [
+  mark("a CAPTCHA"), mark("the CAPTCHA"), mark("a check that you are human"), mark("the check that you are human"), mark("a bot check"), mark("the bot check"),
+  mark("a verification code"), mark("the verification code"), mark("the check of your browser"), mark("the \"I'm not a robot\" box"),
+] as const;
 
 /**
  * A hand-off's reason for a YOLO run that parks it (the run ends, and the queue moves on): there
@@ -250,25 +258,8 @@ const CLICK_CONTINUE = /click Continue(?: in the sidebar| here)?(?: once it show
  * from the last ", then", "; " or ". " before it, gives way to running the site again.
  */
 export function parkedReason(reason: string): string {
-  return `${beforeContinue(reason)} Run it again to get back to this step.`.trim();
-}
-
-/**
- * A hand-off's reason without its clause that says to click the sidebar's Continue (from the last
- * ", then", "; " or ". " before it), ending in a full stop: for where there is no Continue to
- * click, a YOLO run's parked site (parkedReason) or the paired phone (src/main/phone/remote.ts).
- */
-export function beforeContinue(reason: string): string {
-  const text = reason.trim();
-  const match = CLICK_CONTINUE.exec(text);
-  let kept = text;
-  if (match) {
-    const before = text.slice(0, match.index);
-    const cut = Math.max(before.lastIndexOf(", then "), before.lastIndexOf("; "), before.lastIndexOf(". ") + 1);
-    kept = cut > 0 ? before.slice(0, cut).trimEnd() : "";
-  }
-  if (kept && !/[.!?]$/.test(kept)) kept += ".";
-  return kept;
+  const before = beforeContinue(reason);
+  return before ? msg("{@reason} Run it again to get back to this step.", { reason: before }) : msg("Run it again to get back to this step.");
 }
 
 /**
@@ -304,7 +295,7 @@ export async function fillOrSignedIn(adapter: Adapter, ctx: AdapterContext): Pro
     if (adapter.kind !== "signup" || !(err instanceof Error) || !/^(Couldn't find the |Timed out waiting for )/.test(err.message)) throw err;
     const signedIn = await ctx.cdp.evaluate<boolean>(SIGNED_IN(ctx.profile.firstName)).catch(() => false);
     if (!signedIn) throw err;
-    ctx.log("The site shows you signed in already, so there is an account and nothing to create");
+    ctx.log(msg("The site shows you signed in already, so there is an account and nothing to create"));
     return "existing-account";
   }
 }

@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { createHash } from "node:crypto";
 import { siteQuestionKey, type SiteRecord } from "../shared/types";
 import { isLedger, type LedgerFile, mergeRecord } from "./ledger";
@@ -254,24 +255,24 @@ export function planSync(base: Snapshot | null, local: Snapshot, remote: Snapsho
         const copy = { ...there, id: made, name: copyName(there.name, by, names) };
         names.push(copy.name);
         steps.push({ kind: "copy", of: id, profile: copy });
-        notices.push(`“${here.name}” was changed on this computer and on ${by} before they synced. Both are kept: “${here.name}” has this computer's changes and “${copy.name}” the other's. Keep the one you want.`);
+        notices.push(msg("“{profile}” was changed on this computer and on {computer} before they synced. Both are kept: “{profile}” has this computer's changes and “{copy}” the other's. Keep the one you want.", { profile: here.name, computer: by, copy: copy.name }));
         continue;
       }
-      if (merged.name !== there.name && was && merged.name !== was.name && there.name !== was.name) notices.push(`“${here.name}” was renamed here and on ${by} (“${there.name}”) before they synced: this computer's name is kept.`);
+      if (merged.name !== there.name && was && merged.name !== was.name && there.name !== was.name) notices.push(msg("“{profile}” was renamed here and on {computer} (“{other}”) before they synced: this computer's name is kept.", { profile: here.name, computer: by, other: there.name }));
       if (!sameProfile(here, merged)) steps.push({ kind: "update", id });
     } else if (there) {
       // Not here: new on the other computer, or deleted here.
       if (was && sameProfile(was, there)) continue;
       steps.push({ kind: "add", profile: there });
       ids.add(id);
-      notices.push(was ? `“${there.name}” was deleted on this computer, but changed on ${by} since, so it was kept.` : `“${there.name}” was added from your backup, made on ${by}.`);
+      notices.push(was ? msg("“{profile}” was deleted on this computer, but changed on {computer} since, so it was kept.", { profile: there.name, computer: by }) : msg("“{profile}” was added from your backup, made on {computer}.", { profile: there.name, computer: by }));
     } else if (here && was) {
       // Deleted on the other computer.
       if (sameProfile(was, here)) {
         steps.push({ kind: "remove", id });
         ids.delete(id);
-        notices.push(`“${here.name}” was deleted on ${by}, so it was deleted here too.`);
-      } else notices.push(`“${here.name}” was deleted on ${by}, but changed on this computer since, so it was kept.`);
+        notices.push(msg("“{profile}” was deleted on {computer}, so it was deleted here too.", { profile: here.name, computer: by }));
+      } else notices.push(msg("“{profile}” was deleted on {computer}, but changed on this computer since, so it was kept.", { profile: here.name, computer: by }));
     }
   }
   return { steps, conflicts: [...mergeConflicts(base?.conflicts ?? [], local.conflicts, remote.conflicts, ids), ...conflicts], notices };

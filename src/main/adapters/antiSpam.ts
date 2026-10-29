@@ -1,3 +1,4 @@
+import { msg } from "../../shared/i18n";
 import type { SiteRecord } from "../../shared/types";
 
 /**
@@ -22,7 +23,7 @@ export const CLEANTALK_LISTED = /\bsender blacklisted\b|\bblacklisted by cleanta
 
 /** Why a site is left out for a profile CleanTalk lists, in the user's words; `first`, the site that said so. */
 export function cleantalkSkip(first: string): string {
-  return `CleanTalk, the anti-spam service this site uses, lists this profile's email address as a spam sender (${first} said "Sender blacklisted"), so its CleanTalk sites are skipped for this profile.`;
+  return msg("CleanTalk, the anti-spam service this site uses, lists this profile's email address as a spam sender ({site} said \"Sender blacklisted\"), so its CleanTalk sites are skipped for this profile.", { site: first });
 }
 
 /** Whether a reason is cleantalkSkip's. */

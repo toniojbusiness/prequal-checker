@@ -174,6 +174,8 @@ const api: Api = {
   setEditing: none,
   getTheme: async () => "light",
   setTheme: async () => {},
+  language: "en",
+  setLanguage: async () => {},
   warnings: async () => [],
   onWarning: on("warning"),
   background: async () => null,

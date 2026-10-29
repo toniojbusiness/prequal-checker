@@ -1,3 +1,4 @@
+import { mark, msg } from "../../shared/i18n";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { SiteRegistry } from "../adapters";
@@ -35,16 +36,16 @@ export type SitesState =
 
 /** What each reason tells the user, in a sentence, where the site list would be (the Account card shows the account's own status). */
 export const UNAVAILABLE: Record<SitesUnavailable, string> = {
-  "signed-out": "Sign in to your OneProfile account on the Account card to load the sites.",
-  terms: "Accept the terms on the Account card to load the sites.",
-  disabled: "This OneProfile account is turned off, so its sites can't be loaded.",
-  expired: "This account's trial or plan has ended, so its sites can't be loaded.",
-  device: "This computer isn't one of your OneProfile account's computers, so the sites can't be loaded here.",
-  session: "OneProfile is in use on another computer, so the sites can't be loaded here. Choose Use it here instead to load them.",
-  offline: "The sites need to reach OneProfile once a day, and it can't be reached now. Connect to the internet and they load again.",
-  invalid: "The sites couldn't be checked, so none were loaded. They are tried again in a while.",
-  outdated: "This version of OneProfile can't run the current sites: update it.",
-  unconfigured: "This build of OneProfile has no backend to load its sites from.",
+  "signed-out": mark("Sign in to your OneProfile account on the Account card to load the sites."),
+  terms: mark("Accept the terms on the Account card to load the sites."),
+  disabled: mark("This OneProfile account is turned off, so its sites can't be loaded."),
+  expired: mark("This account's trial or plan has ended, so its sites can't be loaded."),
+  device: mark("This computer isn't one of your OneProfile account's computers, so the sites can't be loaded here."),
+  session: mark("OneProfile is in use on another computer, so the sites can't be loaded here. Choose Use it here instead to load them."),
+  offline: mark("The sites need to reach OneProfile once a day, and it can't be reached now. Connect to the internet and they load again."),
+  invalid: mark("The sites couldn't be checked, so none were loaded. They are tried again in a while."),
+  outdated: mark("This version of OneProfile can't run the current sites: update it."),
+  unconfigured: mark("This build of OneProfile has no backend to load its sites from."),
 };
 
 export interface SitesServiceOptions {
@@ -231,7 +232,7 @@ export class SitesService {
   private authorize(userId: string, access: SitesAccess): void {
     const authorizedAt = Date.parse(access?.authorizedAt);
     const offlineUntil = Date.parse(access?.offlineUntil);
-    if (!(offlineUntil > authorizedAt)) throw new ApiError("invalid-response", "GET /sites answered no time the catalog may be used until");
+    if (!(offlineUntil > authorizedAt)) throw new ApiError("invalid-response", msg("GET /sites answered no time the catalog may be used until"));
     const { config } = this.options;
     const now = this.trustedNow();
     this.access = { environment: config.environment ?? "", userId, authorizedAt: access.authorizedAt, offlineUntil: access.offlineUntil, receivedAt: now, seenAt: now };

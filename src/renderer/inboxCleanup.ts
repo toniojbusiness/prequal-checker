@@ -1,13 +1,14 @@
+import { t, localize, tn } from "../shared/i18n";
 import type { Api, CleanupSummary, InboxCleanupView, SenderUnsubscribe, UnsubscribeState } from "../shared/types";
 import { tally } from "./text";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
 /** A site's sender states as the card groups them, in its order: what needs the user first. */
-const GROUPS: Array<{ state: UnsubscribeState; title: string; counted: string; pill: string; className: string }> = [
-  { state: "needs-you", title: "Needs you", counted: "need you", pill: "Needs you", className: "needs-user" },
-  { state: "unsubscribed", title: "Unsubscribed", counted: "unsubscribed", pill: "Unsubscribed", className: "submitted" },
-  { state: "failed", title: "Tried again tomorrow", counted: "tried again tomorrow", pill: "Not yet", className: "failed" },
+const GROUPS: Array<{ state: UnsubscribeState; title: string; counted: (n: number) => string; pill: string; className: string }> = [
+  { state: "needs-you", title: t("Needs you"), counted: (n) => tn(n, "{n} needs you", "{n} need you"), pill: t("Needs you"), className: "needs-user" },
+  { state: "unsubscribed", title: t("Unsubscribed"), counted: (n) => tn(n, "{n} unsubscribed", "{n} unsubscribed"), pill: t("Unsubscribed"), className: "submitted" },
+  { state: "failed", title: t("Tried again tomorrow"), counted: (n) => tn(n, "{n} tried again tomorrow", "{n} tried again tomorrow"), pill: t("Not yet"), className: "failed" },
 ];
 
 /** How many sites a group lists until Show all. */
@@ -51,16 +52,16 @@ export function initInboxCleanup(api: Api, h: H, card: HTMLElement, options: {
   /** "5 unsubscribed · 1 needs you", from a cleanup's counts. */
   function counts(summary: CleanupSummary): string[] {
     return [
-      ...(summary.unsubscribed ? [`${summary.unsubscribed} unsubscribed`] : []),
-      ...(summary.needsYou ? [`${summary.needsYou} need${summary.needsYou === 1 ? "s" : ""} you`] : []),
-      ...(summary.failed ? [`${summary.failed} tried again tomorrow`] : []),
+      ...(summary.unsubscribed ? [tn(summary.unsubscribed, "{n} unsubscribed", "{n} unsubscribed")] : []),
+      ...(summary.needsYou ? [tn(summary.needsYou, "{n} needs you", "{n} need you")] : []),
+      ...(summary.failed ? [tn(summary.failed, "{n} tried again tomorrow", "{n} tried again tomorrow")] : []),
     ];
   }
 
   /** What a sender's line says: its domain, and how it went or why not. */
   function senderLine(sender: SenderUnsubscribe): string {
-    if (sender.state === "unsubscribed") return tally([sender.domain, sender.how === "one-click" ? "one click" : "unsubscribe page", options.timeOf(sender.at)]);
-    return `${sender.domain}: ${sender.why ?? ""}`;
+    if (sender.state === "unsubscribed") return tally([sender.domain, sender.how === "one-click" ? t("one click") : t("unsubscribe page"), options.timeOf(sender.at)]);
+    return `${sender.domain}: ${localize(sender.why ?? "")}`;
   }
 
   /** A site's row in a group: its name and the group's pill, then a line per sender in that state. */
@@ -78,8 +79,8 @@ export function initInboxCleanup(api: Api, h: H, card: HTMLElement, options: {
   function results(): HTMLElement[] {
     const groups = GROUPS.map((group) => ({ group, sites: view.sites.filter((site) => site.senders.some((s) => s.state === group.state)) })).filter((g) => g.sites.length);
     if (!groups.length) return [];
-    const what = groups.map(({ group, sites }) => `${sites.length} ${sites.length === 1 && group.state === "needs-you" ? "needs you" : group.counted}`).join(", ");
-    const details = h("details", { className: "yolo-details inbox-sites", open: listOpen }, h("summary", { textContent: `Sites: ${what}` }));
+    const what = groups.map(({ group, sites }) => group.counted(sites.length)).join(", ");
+    const details = h("details", { className: "yolo-details inbox-sites", open: listOpen }, h("summary", { textContent: t("Sites: {what}", { what }) }));
     details.addEventListener("toggle", () => {
       listOpen = details.open;
       render();
@@ -92,7 +93,7 @@ export function initInboxCleanup(api: Api, h: H, card: HTMLElement, options: {
         h("ol", { className: "needs-list" }, ...(whole ? sites : sites.slice(0, SHOWN)).map((site) => row(site, group))),
       );
       if (sites.length > SHOWN + 1) {
-        const more = button("link more", whole ? "Show fewer" : `Show all ${sites.length}`, () => {
+        const more = button("link more", whole ? t("Show fewer") : t("Show all {count}", { count: sites.length }), () => {
           if (!open.delete(group.state)) open.add(group.state);
           render();
         });
@@ -111,39 +112,42 @@ export function initInboxCleanup(api: Api, h: H, card: HTMLElement, options: {
     const stop = $("inbox-stop") as HTMLButtonElement;
     run.hidden = !view.on || !!going;
     run.disabled = !view.connected;
-    run.title = view.connected ? "Unsubscribes from the marketing email of the sites OneProfile signed you up for" : "Connect Gmail first";
+    run.title = view.connected ? t("Unsubscribes from the marketing email of the sites OneProfile signed you up for") : t("Connect Gmail first");
     stop.hidden = !going;
     stop.disabled = !!going?.stopping;
-    stop.textContent = going?.stopping ? "Stopping" : "Stop";
+    stop.textContent = going?.stopping ? t("Stopping") : t("Stop");
     pill.hidden = !view.on;
     pill.className = `pill inbox-state ${going ? "running" : "submitted"}`;
-    pill.textContent = going ? `${going.done} of ${going.total}` : "On";
+    pill.textContent = going ? t("{done} of {total}", { done: going.done, total: going.total }) : t("On");
     const last = view.last;
     const summary = $("inbox-summary");
     if (!view.on) {
-      summary.textContent = "Unsubscribes you from the marketing email of the sites OneProfile signed you up for, by each sender's own unsubscribe. Account, order, receipt and security email is never unsubscribed from, and no email is changed or deleted.";
+      summary.textContent = t("Unsubscribes you from the marketing email of the sites OneProfile signed you up for, by each sender's own unsubscribe. Account, order, receipt and security email is never unsubscribed from, and no email is changed or deleted.");
     } else if (going && last) {
       const parts = counts(last);
-      summary.textContent = tally([`Cleaning up since ${options.timeOf(last.startedAt)}${last.by === "schedule" ? ", after the scheduled run" : ""}`, ...parts.map((part, i) => (i === parts.length - 1 ? `${part} so far` : part))]);
+      const since = options.timeOf(last.startedAt);
+      summary.textContent = tally([last.by === "schedule" ? t("Cleaning up since {time}, after the scheduled run", { time: since }) : t("Cleaning up since {time}", { time: since }), ...parts.map((part, i) => (i === parts.length - 1 ? t("{count} so far", { count: part }) : part))]);
     } else if (last?.endedAt) {
-      const when = `${last.note ? "Stopped" : "Cleaned up"} ${options.timeOf(last.endedAt)}${last.by === "schedule" ? " after the scheduled run" : ""}`;
+      const at = options.timeOf(last.endedAt);
+      const when = last.note ? (last.by === "schedule" ? t("Stopped {time} after the scheduled run", { time: at }) : t("Stopped {time}", { time: at })) : last.by === "schedule" ? t("Cleaned up {time} after the scheduled run", { time: at }) : t("Cleaned up {time}", { time: at });
       const parts = counts(last);
-      summary.textContent = tally([`${when}: ${last.checked === last.sites ? `${last.sites} site${last.sites === 1 ? "" : "s"}` : `${last.checked} of ${last.sites} sites`}`, ...(parts.length ? parts : ["nothing new to unsubscribe from"])]);
-      if (last.note) summary.append(h("span", { className: "inbox-note", textContent: last.note }));
+      const checked = last.checked === last.sites ? tn(last.sites, "{n} site", "{n} sites") : tn(last.sites, "{checked} of {n} site", "{checked} of {n} sites", { checked: last.checked });
+      summary.textContent = tally([`${when}: ${checked}`, ...(parts.length ? parts : [t("nothing new to unsubscribe from")])]);
+      if (last.note) summary.append(h("span", { className: "inbox-note", textContent: localize(last.note) }));
     } else {
       summary.textContent = view.connected
-        ? "Clean up now looks at the sites OneProfile made an account on for this profile, and unsubscribes once from each sender of their marketing email."
-        : "Connect Gmail above to clean up: the cleanup reads your inbox for the sites' emails.";
+        ? t("Clean up now looks at the sites OneProfile made an account on for this profile, and unsubscribes once from each sender of their marketing email.")
+        : t("Connect Gmail above to clean up: the cleanup reads your inbox for the sites' emails.");
     }
     const body: HTMLElement[] = [];
     if (!view.on) {
-      body.push(h("div", { className: "gmail-actions" }, button("primary", "Turn on", act(() => api.setInboxCleanup(true, view.withSchedule)))));
+      body.push(h("div", { className: "gmail-actions" }, button("primary", t("Turn on"), act(() => api.setInboxCleanup(true, view.withSchedule)))));
     } else {
-      const label = h("label", { className: "include-done" }, h("input", { type: "checkbox", checked: view.withSchedule }), h("span", { textContent: "Also after each scheduled run" }));
+      const label = h("label", { className: "include-done" }, h("input", { type: "checkbox", checked: view.withSchedule }), h("span", { textContent: t("Also after each scheduled run") }));
       label.querySelector("input")!.addEventListener("change", (event) => void act(() => api.setInboxCleanup(true, (event.target as HTMLInputElement).checked))());
-      body.push(h("div", { className: "inbox-options" }, label, button("link", "Turn off", act(() => api.setInboxCleanup(false, view.withSchedule)))));
+      body.push(h("div", { className: "inbox-options" }, label, button("link", t("Turn off"), act(() => api.setInboxCleanup(false, view.withSchedule)))));
     }
-    if (error) body.push(h("div", { className: "form-error", role: "alert", textContent: error }));
+    if (error) body.push(h("div", { className: "form-error", role: "alert", textContent: localize(error) }));
     body.push(...results());
     $("inbox-body").replaceChildren(...body);
   }
@@ -153,7 +157,8 @@ export function initInboxCleanup(api: Api, h: H, card: HTMLElement, options: {
     const ended = next.going ? undefined : next.last?.endedAt;
     if (ended && lastEnded !== undefined && ended !== lastEnded && next.last) {
       const parts = counts(next.last);
-      options.log(`Inbox cleanup ${next.last.note ? "stopped" : "done"}: ${parts.length ? parts.join(", ") : "nothing new to unsubscribe from"}.`);
+      const what = parts.length ? parts.join(", ") : t("nothing new to unsubscribe from");
+      options.log(next.last.note ? t("Inbox cleanup stopped: {what}.", { what }) : t("Inbox cleanup done: {what}.", { what }));
     }
     lastEnded = ended ?? lastEnded ?? "";
     render();

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { CATEGORIES, CATEGORY_ORDER } from "../src/shared/categories";
+import { CATEGORIES } from "../src/shared/categories";
 import { needsYou } from "../src/shared/types";
 import { fixtureSites } from "../src/main/fixtureSites";
 import { keepInBackground } from "../src/main/background";

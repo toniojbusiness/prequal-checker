@@ -1,4 +1,5 @@
 import { PASSPHRASE_MIN, passphraseProblem, passphraseStrength, STRENGTH_LABELS } from "../shared/passphrase";
+import { t, tf, formatDate, formatList, tn, tr } from "../shared/i18n";
 import { coversNote } from "../shared/plan";
 import type { Api, MoveImportChoice, MoveImported, MoveImportPreview, MovePreviewProfile, ProfilesView } from "../shared/types";
 
@@ -23,22 +24,20 @@ interface Options {
   changed(): void;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 /** "Sam", "Sam and Alex", "Sam, Alex and Pat". */
-function names(list: readonly string[]): string {
-  return list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : (list[0] ?? "");
-}
+const names = (list: readonly string[]) => formatList(list);
+/** Saved profiles, counted. */
+const savedProfiles = (n: number) => tn(n, "{n} saved profile", "{n} saved profiles");
 
 /** What a file's profile carries, in a line: "3 site accounts · 2 saved site passwords · 5 Site questions answers". */
 function carries(p: MovePreviewProfile): string {
-  if (!p.details && !p.accounts && !p.done) return "Nothing saved in it yet";
+  if (!p.details && !p.accounts && !p.done) return t("Nothing saved in it yet");
   const parts = [
-    p.details ? "Details" : "",
-    p.accounts ? plural(p.accounts, "site account") : "",
-    p.done ? plural(p.done, "site done", "sites done") : "",
-    p.passwords ? plural(p.passwords, "saved site password") : "",
-    p.answers ? plural(p.answers, "Site questions answer") : "",
+    p.details ? t("Details") : "",
+    p.accounts ? tn(p.accounts, "{n} site account", "{n} site accounts") : "",
+    p.done ? tn(p.done, "{n} site done", "{n} sites done") : "",
+    p.passwords ? tn(p.passwords, "{n} saved site password", "{n} saved site passwords") : "",
+    p.answers ? tn(p.answers, "{n} Site questions answer", "{n} Site questions answers") : "",
   ].filter(Boolean);
   return parts.join(" · ");
 }
@@ -81,26 +80,26 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
     return { input, field: h("label", { className: "field wide" }, h("span", { textContent: label }), input) };
   };
   const cancelButton = () => {
-    const back = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
+    const back = h("button", { className: "secondary", type: "button", textContent: t("Cancel") });
     back.addEventListener("click", close);
     return back;
   };
 
   function openExport(): void {
     const { profiles } = opts.profiles();
-    const first = passphraseField("Passphrase", "movePassphrase", "new-password");
-    const again = passphraseField("Type it again", "movePassphraseAgain", "new-password");
+    const first = passphraseField(t("Passphrase"), "movePassphrase", "new-password");
+    const again = passphraseField(t("Type it again"), "movePassphraseAgain", "new-password");
     const strength = h("div", { className: "strength", hidden: true });
     strength.setAttribute("aria-live", "polite");
     const error = errorBox();
-    const go = h("button", { className: "primary", type: "submit", textContent: "Export…" });
+    const go = h("button", { className: "primary", type: "submit", textContent: t("Export…") });
     const form = h("form", { className: "move-form", noValidate: true },
-      h("h3", { className: "move-title", textContent: "Export your profiles" }),
-      h("p", { className: "move-text", textContent: `One file with your ${profiles.length === 1 ? "profile" : `${profiles.length} profiles`} (${names(profiles.map((p) => p.name))}): details, passwords, saved site passwords, Site questions answers and which sites have accounts. Gmail isn't in it: connect it again on the new computer.` }),
+      h("h3", { className: "move-title", textContent: t("Export your profiles") }),
+      h("p", { className: "move-text", textContent: tn(profiles.length, "One file with your profile ({names}): details, passwords, saved site passwords, Site questions answers and which sites have accounts. Gmail isn't in it: connect it again on the new computer.", "One file with your {n} profiles ({names}): details, passwords, saved site passwords, Site questions answers and which sites have accounts. Gmail isn't in it: connect it again on the new computer.", { names: names(profiles.map((p) => p.name)) }) }),
       first.field,
       strength,
       again.field,
-      h("p", { className: "field-hint", textContent: `At least ${PASSPHRASE_MIN} characters. It isn't saved anywhere, and without it the file can't be opened: keep it somewhere safe, apart from the file.` }),
+      h("p", { className: "field-hint", textContent: t("At least {count} characters. It isn't saved anywhere, and without it the file can't be opened: keep it somewhere safe, apart from the file.", { count: PASSPHRASE_MIN }) }),
       error,
       h("div", { className: "form-actions" }, cancelButton(), go),
     );
@@ -110,7 +109,7 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
       if (!value) return;
       const { level, text } = passphraseStrength(value);
       strength.dataset.level = level;
-      strength.replaceChildren(h("span", { className: "strength-bar", ariaHidden: "true" }, h("span", {})), h("span", { className: "strength-text" }, h("strong", { textContent: `${STRENGTH_LABELS[level]}.` }), ` ${text}`));
+      strength.replaceChildren(h("span", { className: "strength-bar", ariaHidden: "true" }, h("span", {})), h("span", { className: "strength-text" }, h("strong", { textContent: `${tr(STRENGTH_LABELS[level])}.` }), ` ${text}`));
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -122,20 +121,20 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
       }
       error.hidden = true;
       go.disabled = true;
-      go.textContent = "Locking…";
+      go.textContent = t("Locking…");
       api.exportProfiles(first.input.value, again.input.value).then(
         (saved) => {
           if (!saved) {
             go.disabled = false;
-            go.textContent = "Export…";
+            go.textContent = t("Export…");
             return;
           }
           close();
-          opts.log(`Exported ${saved.count === 1 ? "your profile" : `your ${saved.count} profiles`} to "${saved.file}". Carry it to the new computer, and import it there with the passphrase.`);
+          opts.log(tn(saved.count, "Exported your profile to \"{file}\". Carry it to the new computer, and import it there with the passphrase.", "Exported your {n} profiles to \"{file}\". Carry it to the new computer, and import it there with the passphrase.", { file: saved.file }));
         },
         (err) => {
           go.disabled = false;
-          go.textContent = "Export…";
+          go.textContent = t("Export…");
           fail(error, err);
         },
       );
@@ -154,12 +153,12 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
   }
 
   function askPassphrase(file: string): void {
-    const pass = passphraseField("Passphrase", "moveUnlock", "off");
+    const pass = passphraseField(t("Passphrase"), "moveUnlock", "off");
     const error = errorBox();
-    const go = h("button", { className: "primary", type: "submit", textContent: "Open" });
+    const go = h("button", { className: "primary", type: "submit", textContent: t("Open") });
     const form = h("form", { className: "move-form", noValidate: true },
-      h("h3", { className: "move-title", textContent: "Import profiles" }),
-      h("p", { className: "move-text" }, "From ", h("strong", { textContent: file }), ". Type the passphrase it was exported with."),
+      h("h3", { className: "move-title", textContent: t("Import profiles") }),
+      h("p", { className: "move-text" }, ...tf<Node>("From {file}. Type the passphrase it was exported with.", { file: h("strong", { textContent: file }) })),
       pass.field,
       error,
       h("div", { className: "form-actions" }, cancelButton(), go),
@@ -167,16 +166,16 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!pass.input.value) {
-        fail(error, "Type the passphrase the file was exported with.");
+        fail(error, t("Type the passphrase the file was exported with."));
         pass.input.focus();
         return;
       }
       error.hidden = true;
       go.disabled = true;
-      go.textContent = "Opening…";
+      go.textContent = t("Opening…");
       api.unlockMoveFile(pass.input.value).then(preview, (err) => {
         go.disabled = false;
-        go.textContent = "Open";
+        go.textContent = t("Open");
         fail(error, err);
         pass.input.select();
       });
@@ -188,11 +187,13 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
   function preview(view: MoveImportPreview): void {
     const exported = view.exportedAt ? new Date(view.exportedAt) : null;
     const form = importPreview(h, view, {
-      title: "Import profiles",
-      source: ["From ", h("strong", { textContent: view.file }), exported && !Number.isNaN(exported.getTime()) ? `, exported ${exported.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.` : ".", " Choose what to bring over."],
-      gmail: "Gmail isn't in the file: connect it for each profile on this computer.",
-      action: "Import",
-      busy: "Importing…",
+      title: t("Import profiles"),
+      source: [...(exported && !Number.isNaN(exported.getTime())
+        ? tf<Node>("From {file}, exported {day}.", { file: h("strong", { textContent: view.file }), day: formatDate(exported, { month: "short", day: "numeric", year: "numeric" }) })
+        : tf<Node>("From {file}.", { file: h("strong", { textContent: view.file }) })), ` ${t("Choose what to bring over.")}`],
+      gmail: t("Gmail isn't in the file: connect it for each profile on this computer."),
+      action: t("Import"),
+      busy: t("Importing…"),
       leaveOut: true,
       cancel: cancelButton,
       fail,
@@ -203,8 +204,8 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
         panel.replaceChildren();
         await opts.imported(result);
         opts.changed();
-        const parts = [result.added.length ? `added ${names(result.added.map((n) => `"${n}"`))}` : "", result.replaced.length ? `replaced ${names(result.replaced.map((n) => `"${n}"`))}` : ""].filter(Boolean);
-        opts.log(`Imported from "${view.file}": ${parts.join(", and ")}. Connect Gmail for each profile on this computer.`);
+        const parts = [result.added.length ? t("added {profiles}", { profiles: names(result.added.map((n) => `"${n}"`)) }) : "", result.replaced.length ? t("replaced {profiles}", { profiles: names(result.replaced.map((n) => `"${n}"`)) }) : ""].filter(Boolean);
+        opts.log(t("Imported from \"{file}\": {what}. Connect Gmail for each profile on this computer.", { file: view.file, what: formatList(parts) }));
       },
     });
     show("import", form);
@@ -245,7 +246,7 @@ export function importPreview(h: H, view: MoveImportPreview, how: PreviewHow): H
   const go = h("button", { className: "primary", type: "submit" });
   const rows = view.profiles.map((p, i) => {
     const box = h("input", { type: "checkbox", checked: true, name: `moveProfile${i}` });
-    const title = h("span", {}, h("strong", { textContent: p.name }), h("span", { className: "move-meta", textContent: p.inSync ? "Already on this computer, the same" : carries(p) }));
+    const title = h("span", {}, h("strong", { textContent: p.name }), h("span", { className: "move-meta", textContent: p.inSync ? t("Already on this computer, the same") : carries(p) }));
     const row = h("div", { className: "move-profile" }, how.leaveOut && !p.inSync ? h("label", { className: "move-check" }, box, title) : h("div", { className: "move-check" }, title));
     let mode: "add" | "replace" = p.inSync ? "replace" : "add";
     if (p.sameAs && !p.inSync) {
@@ -259,8 +260,8 @@ export function importPreview(h: H, view: MoveImportPreview, how: PreviewHow): H
         return h("label", { className: "choice-option" }, input, h("span", { textContent: text }));
       };
       row.append(
-        h("p", { className: "move-same" }, "This computer has a profile named ", h("strong", { textContent: p.sameAs }), "."),
-        h("div", { className: "choices", role: "radiogroup", ariaLabel: `What to do with ${p.name}` } as Partial<HTMLDivElement>, radio("add", "Keep both"), radio("replace", `Replace ${p.sameAs}`)),
+        h("p", { className: "move-same" }, ...tf<Node>("This computer has a profile named {profile}.", { profile: h("strong", { textContent: p.sameAs }) })),
+        h("div", { className: "choices", role: "radiogroup", ariaLabel: t("What to do with {profile}", { profile: p.name }) } as Partial<HTMLDivElement>, radio("add", t("Keep both")), radio("replace", t("Replace {profile}", { profile: p.sameAs }))),
       );
     }
     box.addEventListener("change", () => {
@@ -281,12 +282,12 @@ export function importPreview(h: H, view: MoveImportPreview, how: PreviewHow): H
     limit.classList.toggle("field-error", over);
     limit.classList.toggle("field-hint", !over);
     limit.textContent = max === null
-      ? `This computer will have ${plural(total, "saved profile")}.`
+      ? t("This computer will have {profiles}.", { profiles: savedProfiles(total) })
       : over
-        ? `${coversNote(view.limit)} This would make ${total} saved here: ${how.leaveOut ? `leave ${total - max} out, or replace` : "replace"} one of the same name.`
-        : `${coversNote(view.limit).slice(0, -1)}; this computer will have ${plural(total, "saved profile")}.`;
+        ? `${coversNote(view.limit)} ${how.leaveOut ? t("This would make {count} saved here: leave {extra} out, or replace one of the same name.", { count: total, extra: total - max }) : t("This would make {count} saved here: replace one of the same name.", { count: total })}`
+        : t("{covers}; this computer will have {profiles}.", { covers: coversNote(view.limit).replace(/[.。]$/, ""), profiles: savedProfiles(total) });
     const count = adding + replacing;
-    go.textContent = count ? `${how.action} ${plural(count, "profile")}` : how.action;
+    go.textContent = count ? t("{action} {profiles}", { action: how.action, profiles: tn(count, "{n} profile", "{n} profiles") }) : how.action;
     // A backup's restore of profiles all here already still goes on: this computer then syncs with it.
     go.disabled = (!count && how.leaveOut) || over;
   }
@@ -295,7 +296,7 @@ export function importPreview(h: H, view: MoveImportPreview, how: PreviewHow): H
     h("h3", { className: "move-title", textContent: how.title }),
     h("p", { className: "move-text" }, ...how.source),
     h("div", { className: "move-profiles" }, ...rows),
-    ...(view.empty.length ? [h("p", { className: "field-hint", textContent: `This computer's empty ${view.empty.length === 1 ? `profile "${view.empty[0]}" goes` : `profiles ${names(view.empty.map((n) => `"${n}"`))} go`}: nothing was saved in ${view.empty.length === 1 ? "it" : "them"}.` })] : []),
+    ...(view.empty.length ? [h("p", { className: "field-hint", textContent: view.empty.length === 1 ? t("This computer's empty profile \"{profile}\" goes: nothing was saved in it.", { profile: view.empty[0]! }) : t("This computer's empty profiles {profiles} go: nothing was saved in them.", { profiles: names(view.empty.map((n) => `"${n}"`)) }) })] : []),
     h("p", { className: "field-hint", textContent: how.gmail }),
     limit,
     error,

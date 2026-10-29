@@ -1,3 +1,4 @@
+import { mark, msg } from "../shared/i18n";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import {
@@ -43,7 +44,7 @@ function profilePath(): string {
  */
 export class UnreadableProfile extends Error {
   constructor(cause: unknown) {
-    super("Your saved profile couldn't be read: its file is damaged, or was saved on another computer. Nothing was changed. Click Edit and save your details to start it again; the old file is then kept beside it.", { cause });
+    super(msg("Your saved profile couldn't be read: its file is damaged, or was saved on another computer. Nothing was changed. Click Edit and save your details to start it again; the old file is then kept beside it."), { cause });
   }
 }
 
@@ -317,74 +318,74 @@ export function validateProfile(p: Partial<Profile>): Profile {
     clean.siteQuestionsListed = SITE_QUESTIONS_LISTED.version;
   }
   const errors: string[] = [];
-  if (!clean.firstName || !clean.lastName) errors.push("first and last name are required");
+  if (!clean.firstName || !clean.lastName) errors.push(msg("first and last name are required"));
   // Both optional: a site that needs one stops, saying so (adapters/questions.ts missingFor).
-  if (clean.dateOfBirth && (!/^\d{4}-\d{2}-\d{2}$/.test(clean.dateOfBirth) || Number.isNaN(Date.parse(clean.dateOfBirth)))) errors.push("date of birth must be YYYY-MM-DD");
-  if (clean.ssn && !/^\d{9}$/.test(clean.ssn)) errors.push("SSN must be 9 digits");
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean.email)) errors.push("email is invalid");
-  if (!/^\d{10}$/.test(clean.phone)) errors.push("phone must be 10 digits");
-  if (/\s/.test(clean.username)) errors.push("username can't contain spaces");
-  if (!clean.addressLine1 || !clean.city) errors.push("street address and city are required");
-  if (!/^[A-Z]{2}$/.test(clean.state)) errors.push("state must be a 2-letter code");
-  if (!/^\d{5}$/.test(clean.zip)) errors.push("ZIP must be 5 digits");
-  if (!Number.isFinite(clean.annualIncome) || clean.annualIncome < 0) errors.push("annual income must be a positive number");
-  if (!PHONE_TYPES.includes(clean.phoneType)) errors.push("phone type is invalid");
-  if (clean.netAnnualIncome !== null && (!Number.isFinite(clean.netAnnualIncome) || clean.netAnnualIncome < 0)) errors.push("net income must be a positive number");
-  if (!["", ...YES_NO].includes(clean.benefitIncome)) errors.push("answer about disability, retirement or Social Security income is invalid");
-  if (!Number.isFinite(clean.monthlyHousingPayment) || clean.monthlyHousingPayment < 0) errors.push("housing payment must be a positive number");
-  if (!HOUSING.includes(clean.housingStatus)) errors.push("housing status is invalid");
-  if (!EMPLOYMENT.includes(clean.employmentStatus)) errors.push("employment status is invalid");
-  if (!clean.occupation) errors.push("occupation is required");
-  if (!EMPLOYMENT_LENGTH.includes(clean.employmentLength)) errors.push("time with current employer is invalid");
-  if (!EDUCATION.includes(clean.education)) errors.push("education level is invalid");
-  if (!BANK_ACCOUNTS.includes(clean.bankAccounts)) errors.push("choose which bank accounts you have");
-  if (!YES_NO.includes(clean.cashAdvance)) errors.push("answer the cash advance question");
-  if (!YES_NO.includes(clean.usCitizen)) errors.push("answer whether you are a U.S. citizen");
-  if (!YES_NO.includes(clean.otherCitizenship)) errors.push("answer whether you have citizenship in another country");
-  if (!LANGUAGES.includes(clean.preferredLanguage)) errors.push("choose a preferred language");
-  if (clean.accountPassword && clean.accountPassword.length < 8) errors.push("account password must be at least 8 characters");
-  if (clean.accountPasswordNoSpecial && !/^[A-Za-z0-9]{8,}$/.test(clean.accountPasswordNoSpecial)) errors.push("password without special characters must be at least 8 letters and digits, with nothing else");
-  if (clean.accountPasswordLong && clean.accountPasswordLong.length < 16) errors.push("long password must be at least 16 characters");
+  if (clean.dateOfBirth && (!/^\d{4}-\d{2}-\d{2}$/.test(clean.dateOfBirth) || Number.isNaN(Date.parse(clean.dateOfBirth)))) errors.push(msg("date of birth must be YYYY-MM-DD"));
+  if (clean.ssn && !/^\d{9}$/.test(clean.ssn)) errors.push(msg("SSN must be 9 digits"));
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean.email)) errors.push(msg("email is invalid"));
+  if (!/^\d{10}$/.test(clean.phone)) errors.push(msg("phone must be 10 digits"));
+  if (/\s/.test(clean.username)) errors.push(msg("username can't contain spaces"));
+  if (!clean.addressLine1 || !clean.city) errors.push(msg("street address and city are required"));
+  if (!/^[A-Z]{2}$/.test(clean.state)) errors.push(msg("state must be a 2-letter code"));
+  if (!/^\d{5}$/.test(clean.zip)) errors.push(msg("ZIP must be 5 digits"));
+  if (!Number.isFinite(clean.annualIncome) || clean.annualIncome < 0) errors.push(msg("annual income must be a positive number"));
+  if (!PHONE_TYPES.includes(clean.phoneType)) errors.push(msg("phone type is invalid"));
+  if (clean.netAnnualIncome !== null && (!Number.isFinite(clean.netAnnualIncome) || clean.netAnnualIncome < 0)) errors.push(msg("net income must be a positive number"));
+  if (!["", ...YES_NO].includes(clean.benefitIncome)) errors.push(msg("answer about disability, retirement or Social Security income is invalid"));
+  if (!Number.isFinite(clean.monthlyHousingPayment) || clean.monthlyHousingPayment < 0) errors.push(msg("housing payment must be a positive number"));
+  if (!HOUSING.includes(clean.housingStatus)) errors.push(msg("housing status is invalid"));
+  if (!EMPLOYMENT.includes(clean.employmentStatus)) errors.push(msg("employment status is invalid"));
+  if (!clean.occupation) errors.push(msg("occupation is required"));
+  if (!EMPLOYMENT_LENGTH.includes(clean.employmentLength)) errors.push(msg("time with current employer is invalid"));
+  if (!EDUCATION.includes(clean.education)) errors.push(msg("education level is invalid"));
+  if (!BANK_ACCOUNTS.includes(clean.bankAccounts)) errors.push(msg("choose which bank accounts you have"));
+  if (!YES_NO.includes(clean.cashAdvance)) errors.push(msg("answer the cash advance question"));
+  if (!YES_NO.includes(clean.usCitizen)) errors.push(msg("answer whether you are a U.S. citizen"));
+  if (!YES_NO.includes(clean.otherCitizenship)) errors.push(msg("answer whether you have citizenship in another country"));
+  if (!LANGUAGES.includes(clean.preferredLanguage)) errors.push(msg("choose a preferred language"));
+  if (clean.accountPassword && clean.accountPassword.length < 8) errors.push(msg("account password must be at least 8 characters"));
+  if (clean.accountPasswordNoSpecial && !/^[A-Za-z0-9]{8,}$/.test(clean.accountPasswordNoSpecial)) errors.push(msg("password without special characters must be at least 8 letters and digits, with nothing else"));
+  if (clean.accountPasswordLong && clean.accountPasswordLong.length < 16) errors.push(msg("long password must be at least 16 characters"));
   if (clean.accountPasswordLongSpecial && !(clean.accountPasswordLongSpecial.length >= 15 && /[!@#$%^&*]/.test(clean.accountPasswordLongSpecial))) {
-    errors.push("long password with a special character must be at least 15 characters with at least one of !@#$%^&*");
+    errors.push(msg("long password with a special character must be at least 15 characters with at least one of !@#$%^&*"));
   }
-  const optionalYesNo = { student: "student", creditRepair: "credit repair", balanceTransfer: "balance transfer", politicallyExposed: "political official", agreeToTerms: "terms", contactConsent: "calls and texts" } as const;
+  const optionalYesNo = { student: mark("student"), creditRepair: mark("credit repair"), balanceTransfer: mark("balance transfer"), politicallyExposed: mark("political official"), agreeToTerms: mark("terms"), contactConsent: mark("calls and texts") } as const;
   for (const [key, name] of Object.entries(optionalYesNo)) {
-    if (!["", ...YES_NO].includes(clean[key as keyof typeof optionalYesNo])) errors.push(`answer about ${name} is invalid`);
+    if (!["", ...YES_NO].includes(clean[key as keyof typeof optionalYesNo])) errors.push(msg("answer about {@name} is invalid", { name }));
   }
-  if (clean.jobCategory && !(JOB_CATEGORIES as readonly string[]).includes(clean.jobCategory)) errors.push("job category is invalid");
-  if (clean.employerPhone && !/^\d{10}$/.test(clean.employerPhone)) errors.push("employer phone must be 10 digits");
-  if (!CARD_PREFERENCES.includes(clean.cardPreference)) errors.push("kind of card is invalid");
-  if (clean.loanAmount !== null && (!Number.isFinite(clean.loanAmount) || clean.loanAmount <= 0)) errors.push("loan amount must be a positive number");
-  if (!LOAN_PURPOSES.includes(clean.loanPurpose)) errors.push("loan purpose is invalid");
-  if (!VEHICLES.includes(clean.vehicle)) errors.push("vehicle answer is invalid");
-  if (!NAME_PREFIXES.includes(clean.namePrefix)) errors.push("title is invalid");
-  if (!NAME_SUFFIXES.includes(clean.nameSuffix)) errors.push("suffix is invalid");
-  if (!INCOME_PERIODS.includes(clean.incomePeriod) || !INCOME_PERIODS.includes(clean.netIncomePeriod)) errors.push("income period is invalid");
-  if (!GENDERS.includes(clean.gender)) errors.push("gender is invalid");
-  if (clean.monthlyExpenses !== null && (!Number.isFinite(clean.monthlyExpenses) || clean.monthlyExpenses < 0)) errors.push("monthly expenses must be a positive number");
+  if (clean.jobCategory && !(JOB_CATEGORIES as readonly string[]).includes(clean.jobCategory)) errors.push(msg("job category is invalid"));
+  if (clean.employerPhone && !/^\d{10}$/.test(clean.employerPhone)) errors.push(msg("employer phone must be 10 digits"));
+  if (!CARD_PREFERENCES.includes(clean.cardPreference)) errors.push(msg("kind of card is invalid"));
+  if (clean.loanAmount !== null && (!Number.isFinite(clean.loanAmount) || clean.loanAmount <= 0)) errors.push(msg("loan amount must be a positive number"));
+  if (!LOAN_PURPOSES.includes(clean.loanPurpose)) errors.push(msg("loan purpose is invalid"));
+  if (!VEHICLES.includes(clean.vehicle)) errors.push(msg("vehicle answer is invalid"));
+  if (!NAME_PREFIXES.includes(clean.namePrefix)) errors.push(msg("title is invalid"));
+  if (!NAME_SUFFIXES.includes(clean.nameSuffix)) errors.push(msg("suffix is invalid"));
+  if (!INCOME_PERIODS.includes(clean.incomePeriod) || !INCOME_PERIODS.includes(clean.netIncomePeriod)) errors.push(msg("income period is invalid"));
+  if (!GENDERS.includes(clean.gender)) errors.push(msg("gender is invalid"));
+  if (clean.monthlyExpenses !== null && (!Number.isFinite(clean.monthlyExpenses) || clean.monthlyExpenses < 0)) errors.push(msg("monthly expenses must be a positive number"));
   const isDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
-  if (clean.driversLicenseNumber && !/^[A-Z0-9-]{4,20}$/.test(clean.driversLicenseNumber)) errors.push("driver's license number must be 4 to 20 letters and digits");
-  if (clean.driversLicenseState && !/^[A-Z]{2}$/.test(clean.driversLicenseState)) errors.push("license state must be a 2-letter code");
-  if (clean.driversLicenseIssued && !isDate(clean.driversLicenseIssued)) errors.push("license issue date must be YYYY-MM-DD");
-  if (clean.driversLicenseExpires && !isDate(clean.driversLicenseExpires)) errors.push("license expiration date must be YYYY-MM-DD");
-  if (!MARITAL_STATUSES.includes(clean.maritalStatus)) errors.push("marital status is invalid");
-  if (!["", ...YES_NO].includes(clean.currentlyInsured)) errors.push("answer about current insurance is invalid");
-  if (clean.vehicleYear !== null && !(Number.isFinite(clean.vehicleYear) && clean.vehicleYear >= 1900 && clean.vehicleYear <= 2100)) errors.push("vehicle year must be a 4-digit year");
-  if (clean.vehicleVin && !/^[A-HJ-NPR-Z0-9]{17}$/.test(clean.vehicleVin)) errors.push("VIN must be 17 letters and digits");
-  if (!VEHICLE_USES.includes(clean.vehicleUse)) errors.push("vehicle use is invalid");
-  if (!PET_SPECIES.includes(clean.petSpecies)) errors.push("pet species is invalid");
-  if (!PET_SEXES.includes(clean.petSex)) errors.push("pet sex is invalid");
-  if (!HOME_TYPES.includes(clean.homeType)) errors.push("home type is invalid");
-  if (clean.homeYearBuilt !== null && !(Number.isFinite(clean.homeYearBuilt) && clean.homeYearBuilt >= 1700 && clean.homeYearBuilt <= 2100)) errors.push("year built must be a 4-digit year");
-  if (!["", ...YES_NO].includes(clean.tobaccoUse)) errors.push("answer about tobacco is invalid");
-  if (!PET_SIZES.includes(clean.petSize)) errors.push("pet size is invalid");
-  for (const [key, name] of [["petNeutered", "spayed or neutered"], ["petConditions", "the pet's conditions"], ["healthConditions", "medical conditions"]] as const) {
-    if (!["", ...YES_NO].includes(clean[key])) errors.push(`answer about ${name} is invalid`);
+  if (clean.driversLicenseNumber && !/^[A-Z0-9-]{4,20}$/.test(clean.driversLicenseNumber)) errors.push(msg("driver's license number must be 4 to 20 letters and digits"));
+  if (clean.driversLicenseState && !/^[A-Z]{2}$/.test(clean.driversLicenseState)) errors.push(msg("license state must be a 2-letter code"));
+  if (clean.driversLicenseIssued && !isDate(clean.driversLicenseIssued)) errors.push(msg("license issue date must be YYYY-MM-DD"));
+  if (clean.driversLicenseExpires && !isDate(clean.driversLicenseExpires)) errors.push(msg("license expiration date must be YYYY-MM-DD"));
+  if (!MARITAL_STATUSES.includes(clean.maritalStatus)) errors.push(msg("marital status is invalid"));
+  if (!["", ...YES_NO].includes(clean.currentlyInsured)) errors.push(msg("answer about current insurance is invalid"));
+  if (clean.vehicleYear !== null && !(Number.isFinite(clean.vehicleYear) && clean.vehicleYear >= 1900 && clean.vehicleYear <= 2100)) errors.push(msg("vehicle year must be a 4-digit year"));
+  if (clean.vehicleVin && !/^[A-HJ-NPR-Z0-9]{17}$/.test(clean.vehicleVin)) errors.push(msg("VIN must be 17 letters and digits"));
+  if (!VEHICLE_USES.includes(clean.vehicleUse)) errors.push(msg("vehicle use is invalid"));
+  if (!PET_SPECIES.includes(clean.petSpecies)) errors.push(msg("pet species is invalid"));
+  if (!PET_SEXES.includes(clean.petSex)) errors.push(msg("pet sex is invalid"));
+  if (!HOME_TYPES.includes(clean.homeType)) errors.push(msg("home type is invalid"));
+  if (clean.homeYearBuilt !== null && !(Number.isFinite(clean.homeYearBuilt) && clean.homeYearBuilt >= 1700 && clean.homeYearBuilt <= 2100)) errors.push(msg("year built must be a 4-digit year"));
+  if (!["", ...YES_NO].includes(clean.tobaccoUse)) errors.push(msg("answer about tobacco is invalid"));
+  if (!PET_SIZES.includes(clean.petSize)) errors.push(msg("pet size is invalid"));
+  for (const [key, name] of [["petNeutered", mark("spayed or neutered")], ["petConditions", mark("the pet's conditions")], ["healthConditions", mark("medical conditions")]] as const) {
+    if (!["", ...YES_NO].includes(clean[key])) errors.push(msg("answer about {@name} is invalid", { name }));
   }
-  for (const [key, name] of [["vehicleAnnualMiles", "yearly miles"], ["petAge", "pet's age"], ["homeSquareFeet", "square feet"], ["heightFeet", "height (feet)"], ["heightInches", "height (inches)"], ["weightPounds", "weight"]] as const) {
+  for (const [key, name] of [["vehicleAnnualMiles", mark("yearly miles")], ["petAge", mark("pet's age")], ["homeSquareFeet", mark("square feet")], ["heightFeet", mark("height (feet)")], ["heightInches", mark("height (inches)")], ["weightPounds", mark("weight")]] as const) {
     const v = clean[key];
-    if (v !== null && (!Number.isFinite(v) || v < 0)) errors.push(`${name} must be a positive number`);
+    if (v !== null && (!Number.isFinite(v) || v < 0)) errors.push(msg("{@name} must be a positive number", { name }));
   }
   if (errors.length) throw new Error(`Profile not saved: ${errors.join("; ")}`);
   return clean;

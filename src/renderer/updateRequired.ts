@@ -1,12 +1,13 @@
+import { t, localize } from "../shared/i18n";
 import type { Api, UpdateRequiredView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
 
 /** What the line under Update now says at each step of an update installed in place. */
 const STEPS: Record<Exclude<Extract<UpdateRequiredView, { required: true }>["step"], "idle" | "failed">, string> = {
-  downloading: "Downloading the update…",
-  waiting: "Downloaded. OneProfile restarts to install it once the site running ends.",
-  restarting: "Restarting to install the update…",
+  downloading: t("Downloading the update…"),
+  waiting: t("Downloaded. OneProfile restarts to install it once the site running ends."),
+  restarting: t("Restarting to install the update…"),
 };
 
 /**
@@ -24,20 +25,20 @@ export function initUpdateRequired(api: Api, h: H, screen: HTMLDialogElement, cl
   let opened = false;
   let problem: string | null = null;
 
-  const go = h("button", { className: "primary", type: "button", textContent: "Update now" });
+  const go = h("button", { className: "primary", type: "button", textContent: t("Update now") });
   const line = h("p", { className: "session-text update-step", role: "status" });
   const error = h("div", { className: "form-error", role: "alert", hidden: true });
-  const installer = h("a", { className: "link update-installer", href: "#", textContent: "Download the installer" });
+  const installer = h("a", { className: "link update-installer", href: "#", textContent: t("Download the installer") });
   const kicker = h("p", { className: "session-kicker" });
-  const help = h("button", { className: "link update-report", type: "button", textContent: "Report a problem" });
+  const help = h("button", { className: "link update-report", type: "button", textContent: t("Report a problem") });
   help.addEventListener("click", () => report(help));
   screen.replaceChildren(
     h(
       "div",
       { className: "session-dialog update-dialog" },
       kicker,
-      h("h2", { className: "session-title", textContent: "Update required" }),
-      h("p", { className: "session-text", textContent: "An update is required to keep using OneProfile." }),
+      h("h2", { className: "session-title", textContent: t("Update required") }),
+      h("p", { className: "session-text", textContent: t("An update is required to keep using OneProfile.") }),
       error,
       h("div", { className: "account-actions" }, go),
       line,
@@ -52,16 +53,16 @@ export function initUpdateRequired(api: Api, h: H, screen: HTMLDialogElement, cl
       return;
     }
     if (!screen.open) screen.showModal();
-    kicker.textContent = view.minimumVersion ? `OneProfile ${view.version} · ${view.minimumVersion} or later required` : `OneProfile ${view.version}`;
+    kicker.textContent = view.minimumVersion ? `OneProfile ${view.version} · ${t("{version} or later required", { version: view.minimumVersion })}` : `OneProfile ${view.version}`;
     const step = view.installs ? view.step : "idle";
     const busy = step === "downloading" || step === "waiting" || step === "restarting";
     go.disabled = busy;
-    go.textContent = busy ? (step === "restarting" ? "Restarting…" : step === "waiting" ? "Waiting for the run…" : "Downloading…") : "Update now";
-    go.title = view.installs ? "Downloads the update, installs it and opens OneProfile again" : "Opens the new version's download in your browser";
-    const failed = step === "failed" ? "The update couldn't be downloaded. Try again, or download the installer below." : problem;
+    go.textContent = busy ? (step === "restarting" ? t("Restarting…") : step === "waiting" ? t("Waiting for the run…") : t("Downloading…")) : t("Update now");
+    go.title = view.installs ? t("Downloads the update, installs it and opens OneProfile again") : t("Opens the new version's download in your browser");
+    const failed = step === "failed" ? t("The update couldn't be downloaded. Try again, or download the installer below.") : problem;
     error.hidden = !failed;
     error.textContent = failed ?? "";
-    const said = busy ? STEPS[step as keyof typeof STEPS] : opened ? "The download opened in your browser: open it to install the new version." : !view.installs ? (view.reason ?? "") : "";
+    const said = busy ? STEPS[step as keyof typeof STEPS] : opened ? t("The download opened in your browser: open it to install the new version.") : !view.installs ? localize(view.reason ?? "") : "";
     line.hidden = !said;
     line.textContent = said;
     installer.hidden = !view.download;

@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -60,12 +61,12 @@ function writable(file: string): boolean {
  * is), and this account must be able to change it and its folder, which a disk image's never is.
  */
 export function swapBlocker(bundle: string | null, canWrite: (file: string) => boolean = writable): string | null {
-  if (!bundle) return "It can't install itself: OneProfile isn't running as an app.";
-  if (bundle.includes("/AppTranslocation/")) return "It can't install itself where macOS opened OneProfile from: move OneProfile to Applications with the Finder, then open it there.";
+  if (!bundle) return msg("It can't install itself: OneProfile isn't running as an app.");
+  if (bundle.includes("/AppTranslocation/")) return msg("It can't install itself where macOS opened OneProfile from: move OneProfile to Applications with the Finder, then open it there.");
   const folder = path.dirname(bundle);
   if (canWrite(folder) && canWrite(bundle)) return null;
-  if (bundle.startsWith("/Volumes/")) return "It can't install itself while OneProfile runs from its disk image: drag OneProfile to Applications, then open it there.";
-  return `It can't install itself: this account can't change ${folder}.`;
+  if (bundle.startsWith("/Volumes/")) return msg("It can't install itself while OneProfile runs from its disk image: drag OneProfile to Applications, then open it there.");
+  return msg("It can't install itself: this account can't change {folder}.", { folder });
 }
 
 /**

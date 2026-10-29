@@ -3,6 +3,7 @@
  * (which explains a mistake as it is typed) and the main process (which never saves one).
  */
 
+import { t } from "./i18n";
 import type { GmailStatus } from "./types";
 
 /** A profile with no OAuth client saved and no Gmail connected, alone on its account: where the sidebar's Gmail card starts. */
@@ -42,11 +43,11 @@ const SECRET_PREFIX = /^GOCSPX-/i;
 /** Why `clientId` can't be a Google OAuth client ID, in words for the user, or null if it can. */
 export function clientIdProblem(clientId: string): string | null {
   const id = cleanPasted(clientId);
-  if (!id) return "Paste the client ID. It's on the Google Cloud page that showed your new client.";
-  if (SECRET_PREFIX.test(id)) return "That looks like the client secret. The client ID is the longer one, ending in .apps.googleusercontent.com.";
-  if (/\s/.test(id)) return "The client ID is one word with no spaces. Use the copy button next to it on the Google Cloud page.";
-  if (!/\.apps\.googleusercontent\.com$/.test(id)) return "The client ID ends in .apps.googleusercontent.com. Check that all of it was copied.";
-  if (!CLIENT_ID.test(id)) return "That isn't a whole client ID. Copy it again with the copy button next to it.";
+  if (!id) return t("Paste the client ID. It's on the Google Cloud page that showed your new client.");
+  if (SECRET_PREFIX.test(id)) return t("That looks like the client secret. The client ID is the longer one, ending in .apps.googleusercontent.com.");
+  if (/\s/.test(id)) return t("The client ID is one word with no spaces. Use the copy button next to it on the Google Cloud page.");
+  if (!/\.apps\.googleusercontent\.com$/.test(id)) return t("The client ID ends in .apps.googleusercontent.com. Check that all of it was copied.");
+  if (!CLIENT_ID.test(id)) return t("That isn't a whole client ID. Copy it again with the copy button next to it.");
   return null;
 }
 
@@ -56,10 +57,10 @@ export function clientIdProblem(clientId: string): string | null {
  */
 export function clientSecretProblem(clientSecret: string, saved: boolean): string | null {
   const secret = cleanPasted(clientSecret);
-  if (!secret) return saved ? null : "Paste the client secret too. It starts with GOCSPX- and is on the same page as the client ID.";
-  if (/\.apps\.googleusercontent\.com$/.test(secret)) return "That looks like the client ID. The client secret is the shorter one, starting with GOCSPX-.";
-  if (/\s/.test(secret)) return "The client secret is one word with no spaces. Use the copy button next to it on the Google Cloud page.";
+  if (!secret) return saved ? null : t("Paste the client secret too. It starts with GOCSPX- and is on the same page as the client ID.");
+  if (/\.apps\.googleusercontent\.com$/.test(secret)) return t("That looks like the client ID. The client secret is the shorter one, starting with GOCSPX-.");
+  if (/\s/.test(secret)) return t("The client secret is one word with no spaces. Use the copy button next to it on the Google Cloud page.");
   // Secrets made before 2022 don't start with GOCSPX-, but are as long.
-  if (!/^[\w-]{20,}$/.test(secret)) return "That isn't a whole client secret. Copy it again with the copy button next to it.";
+  if (!/^[\w-]{20,}$/.test(secret)) return t("That isn't a whole client secret. Copy it again with the copy button next to it.");
   return null;
 }

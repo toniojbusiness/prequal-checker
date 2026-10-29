@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { passphraseProblem } from "../shared/passphrase";
@@ -126,13 +127,13 @@ function sameSnapshot(a: Snapshot, b: Snapshot): boolean {
 function problemOf(err: unknown): string {
   if (err instanceof BackupError || err instanceof ProfileUnreadable) return err.message;
   if (err instanceof ApiError) {
-    if (err.kind === "network" || err.kind === "timeout") return "Can't reach OneProfile, so the latest changes aren't backed up yet. It's tried again in a while.";
-    if (err.code === "backup_too_large") return "Your profiles are too big to back up (more than 32 MB).";
-    if (err.code === "device_unregistered") return "Backup waits until this computer is one of your account's computers.";
-    if (err.code === "account_expired" || err.code === "account_disabled" || err.code === "terms_required") return "Backup is paused while your account can't use OneProfile: the Account card says why.";
-    if (err.code === "update_required") return "Backup is paused until OneProfile is updated.";
+    if (err.kind === "network" || err.kind === "timeout") return msg("Can't reach OneProfile, so the latest changes aren't backed up yet. It's tried again in a while.");
+    if (err.code === "backup_too_large") return msg("Your profiles are too big to back up (more than 32 MB).");
+    if (err.code === "device_unregistered") return msg("Backup waits until this computer is one of your account's computers.");
+    if (err.code === "account_expired" || err.code === "account_disabled" || err.code === "terms_required") return msg("Backup is paused while your account can't use OneProfile: the Account card says why.");
+    if (err.code === "update_required") return msg("Backup is paused until OneProfile is updated.");
   }
-  return "The backup didn't work just now. It's tried again in a while.";
+  return msg("The backup didn't work just now. It's tried again in a while.");
 }
 
 /** A backup's profiles as an import reads them (moveFile.ts), each with its sync id. */
@@ -278,7 +279,7 @@ export class BackupSync {
     const account = this.account;
     const service = this.deps.service();
     if (!account || !service) {
-      this.show({ state: "unavailable", message: service ? "Sign in to your OneProfile account to back up your profiles." : "This build of OneProfile has no backend to back up to." });
+      this.show({ state: "unavailable", message: service ? msg("Sign in to your OneProfile account to back up your profiles.") : msg("This build of OneProfile has no backend to back up to.") });
       return this.view;
     }
     try {
@@ -288,7 +289,7 @@ export class BackupSync {
       this.show(latest ? { state: "available", updatedAt: latest.updatedAt } : { state: "off" });
     } catch (err) {
       if (account !== this.account) return this.view;
-      this.show({ state: "unavailable", message: err instanceof ApiError && (err.kind === "network" || err.kind === "timeout") ? "Can't reach OneProfile to check your backup. It's checked again in a while." : problemOf(err) });
+      this.show({ state: "unavailable", message: err instanceof ApiError && (err.kind === "network" || err.kind === "timeout") ? msg("Can't reach OneProfile to check your backup. It's checked again in a while.") : problemOf(err) });
       this.arm(this.timings.retryMs);
     }
     return this.view;
@@ -381,7 +382,7 @@ export class BackupSync {
     if (account !== this.account) return "stopped";
     if (!latest) {
       this.forget();
-      this.deps.notice("Your backup was deleted on another computer, so this computer doesn't back up any more. Turn backup on again to start a new one.", true);
+      this.deps.notice(msg("Your backup was deleted on another computer, so this computer doesn't back up any more. Turn backup on again to start a new one."), true);
       this.show({ state: "off" });
       this.log("deleted elsewhere");
       return "stopped";
@@ -501,10 +502,10 @@ export class BackupSync {
     if (problem) throw new Error(problem);
     await this.settled();
     const { account, service } = this.ready();
-    if (this.kept) throw new Error("Backup is on already.");
+    if (this.kept) throw new Error(msg("Backup is on already."));
     if (await service.latest()) {
       await this.refresh();
-      throw new Error("Your account has a backup already, made on another computer. Restore it here with its passphrase, or delete it to start a new one.");
+      throw new Error(msg("Your account has a backup already, made on another computer. Restore it here with its passphrase, or delete it to start a new one."));
     }
     const key = await newBackupKey(passphrase);
     const first: Snapshot = { profiles: syncedProfiles().map(held), conflicts: [] };
@@ -515,9 +516,9 @@ export class BackupSync {
     } catch (err) {
       if (!(err instanceof UploadConflict)) throw new Error(problemOf(err), { cause: err });
       await this.refresh();
-      throw new Error("Backup was just turned on from another computer. Restore it here with the passphrase chosen there.", { cause: err });
+      throw new Error(msg("Backup was just turned on from another computer. Restore it here with the passphrase chosen there."), { cause: err });
     }
-    if (account !== this.account) throw new Error("Sign in to your OneProfile account to back up your profiles.");
+    if (account !== this.account) throw new Error(msg("Sign in to your OneProfile account to back up your profiles."));
     this.kept = { version: 1, backupId: key.backupId, kdf: key.kdf, key: key.key.toString("base64"), etag, syncedAt: this.now().toISOString(), base: first, conflicts: [] };
     this.save();
     this.startChecking();
@@ -528,8 +529,8 @@ export class BackupSync {
 
   private ready(): { account: string; service: BackupService } {
     const service = this.deps.service();
-    if (!service) throw new Error("This build of OneProfile has no backend to back up to.");
-    if (!this.account) throw new Error("Sign in to your OneProfile account to back up your profiles.");
+    if (!service) throw new Error(msg("This build of OneProfile has no backend to back up to."));
+    if (!this.account) throw new Error(msg("Sign in to your OneProfile account to back up your profiles."));
     return { account: this.account, service };
   }
 
@@ -545,7 +546,7 @@ export class BackupSync {
 
   /** Opens the account's backup with `passphrase`, to restore it here and sync with it: its profiles beside this computer's. */
   async unlock(passphrase: string): Promise<MoveImportPreview> {
-    if (!passphrase) throw new Error("Type your backup's passphrase.");
+    if (!passphrase) throw new Error(msg("Type your backup's passphrase."));
     await this.settled();
     const { account, service } = this.ready();
     const latest = await service.latest().catch((err: unknown) => {
@@ -553,13 +554,13 @@ export class BackupSync {
     });
     if (!latest) {
       await this.refresh();
-      throw new Error("Your account has no backup to restore.");
+      throw new Error(msg("Your account has no backup to restore."));
     }
     const bytes = await service.download(latest);
     const key = await keyFor(bytes, passphrase);
     const payload = openBackup(bytes, key);
     const limit = await this.deps.limit();
-    if (account !== this.account) throw new Error("Sign in to your OneProfile account to restore your backup.");
+    if (account !== this.account) throw new Error(msg("Sign in to your OneProfile account to restore your backup."));
     const matching = this.matching();
     this.opened = { kind: "restore", account, payload, key, etag: latest.etag, limit, matching };
     return previewImport(payload.by, movePayload(payload), profilesHere(), limit, matching);
@@ -568,7 +569,7 @@ export class BackupSync {
   /** The restore opened, if it is still the signed-in account's. */
   private openedNow(kind: Opened["kind"]): Opened {
     if (this.opened && this.opened.account !== this.account) this.opened = null;
-    if (!this.opened || this.opened.kind !== kind) throw new Error(kind === "restore" ? "Type your backup's passphrase first." : "Choose the backup to restore first.");
+    if (!this.opened || this.opened.kind !== kind) throw new Error(kind === "restore" ? msg("Type your backup's passphrase first.") : msg("Choose the backup to restore first."));
     return this.opened;
   }
 
@@ -611,7 +612,7 @@ export class BackupSync {
   /** The backup's versions kept, newest first. */
   async versions(): Promise<BackupVersionView[]> {
     const { service } = this.ready();
-    if (!this.kept) throw new Error("Turn backup on first.");
+    if (!this.kept) throw new Error(msg("Turn backup on first."));
     try {
       return (await service.versions()).map(({ versionId, updatedAt, size, latest }) => ({ versionId, updatedAt, size, latest }));
     } catch (err) {
@@ -625,19 +626,19 @@ export class BackupSync {
     await this.settled();
     const { account, service } = this.ready();
     const kept = this.kept;
-    if (!kept) throw new Error("Turn backup on first.");
+    if (!kept) throw new Error(msg("Turn backup on first."));
     const linked = await service.version(versionId).catch((err: unknown) => {
-      throw new Error(err instanceof ApiError && err.code === "backup_version_not_found" ? "That backup isn't kept any more." : problemOf(err), { cause: err });
+      throw new Error(err instanceof ApiError && err.code === "backup_version_not_found" ? msg("That backup isn't kept any more.") : problemOf(err), { cause: err });
     });
     let payload: BackupPayload;
     try {
       payload = openBackup(await service.download(linked), this.keyOf(kept));
     } catch (err) {
-      if (err instanceof BackupError && (err.code === "other-backup" || err.code === "wrong-passphrase")) throw new Error("That backup was made before the backup's passphrase changed, so it can't be opened here.", { cause: err });
+      if (err instanceof BackupError && (err.code === "other-backup" || err.code === "wrong-passphrase")) throw new Error(msg("That backup was made before the backup's passphrase changed, so it can't be opened here."), { cause: err });
       throw err;
     }
     const limit = await this.deps.limit();
-    if (account !== this.account) throw new Error("Sign in to your OneProfile account to restore your backup.");
+    if (account !== this.account) throw new Error(msg("Sign in to your OneProfile account to restore your backup."));
     const matching = this.matching();
     this.opened = { kind: "version", account, payload, key: this.keyOf(kept), etag: linked.etag, limit, matching };
     return previewImport(payload.by, movePayload(payload), profilesHere(), limit, matching);
@@ -691,12 +692,12 @@ export class BackupSync {
     if (typeof copyId !== "string" || !["kept", "copy", "both"].includes(choice)) throw new Error("Bad conflict request");
     await this.settled();
     const kept = this.kept;
-    if (!kept) throw new Error("Turn backup on first.");
+    if (!kept) throw new Error(msg("Turn backup on first."));
     const here = syncedProfiles();
     const copy = here.find((p) => p.localId === copyId);
     const conflict = copy && kept.conflicts.find((c) => c.copy === copy.id);
     const mine = conflict && here.find((p) => p.id === conflict.kept);
-    if (!copy || !conflict || !mine) throw new Error("That conflict was chosen already.");
+    if (!copy || !conflict || !mine) throw new Error(msg("That conflict was chosen already."));
     if (choice === "copy") {
       updateSynced(mine.localId, (now) => {
         const email = typeof copy.profile?.email === "string" ? copy.profile.email : null;

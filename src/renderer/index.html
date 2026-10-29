@@ -21,9 +21,9 @@
     -->
     <aside class="sidebar" hidden>
       <header class="brand">
-        <h1>OneProfile</h1>
+        <h1 translate="no">OneProfile</h1>
         <!-- The owner's Admin view, in the overview's place (admin.ts); offered only when the backend says the account is the owner's. -->
-        <button class="admin-open" id="admin-open" type="button" aria-pressed="false" aria-controls="admin" hidden>Admin</button>
+        <button class="admin-open" id="admin-open" type="button" aria-pressed="false" aria-controls="admin" translate="no" hidden>Admin</button>
         <select class="theme" id="theme" aria-label="Theme" title="Theme">
           <option value="system">System</option>
           <option value="light">Light</option>
@@ -258,7 +258,7 @@
       </section>
 
       <!-- Every site once in test mode, a few at a time: which changed or show bot checks (health.ts). The owner's and testers' alone, shown by Cmd/Ctrl+Shift+H. -->
-      <section class="card" id="health-card" hidden>
+      <section class="card" id="health-card" translate="no" hidden>
         <div class="card-head">
           <h2>Health check</h2>
           <span class="pill health-state" id="health-state" hidden></span>
@@ -315,7 +315,7 @@
       <div class="overview" id="overview"></div>
 
       <!-- The owner's Admin view, in the overview's place while open: a panel per area, chosen in its nav (admin.ts). -->
-      <div class="admin" id="admin" hidden>
+      <div class="admin" id="admin" translate="no" hidden>
         <header class="admin-head">
           <div>
             <h1 id="admin-title" tabindex="-1">Admin</h1>

@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import type { UpdateView } from "../shared/types";
 
 /**
@@ -191,7 +192,7 @@ export class Updates {
   private fallBack(why: string): void {
     this.options.log(`The update wasn't installed: ${why}. It is offered to download instead`);
     this.mode = "notify";
-    this.reason = `It couldn't install itself: ${why}.`;
+    this.reason = msg("It couldn't install itself: {@why}.", { why });
     this.follow();
     this.missed();
     if (this.offered) this.offer(this.offered);

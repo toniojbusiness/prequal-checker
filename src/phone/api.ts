@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { CONFIG } from "./config";
 
 /**
@@ -28,7 +29,7 @@ export async function call<T>(method: "GET" | "POST" | "DELETE", path: string, t
       cache: "no-store",
     });
   } catch {
-    throw new PhoneApiError(0, "network", "OneProfile's servers couldn't be reached. Check your phone's connection.");
+    throw new PhoneApiError(0, "network", msg("OneProfile's servers couldn't be reached. Check your phone's connection."));
   }
   const text = await answer.text();
   let json: Record<string, unknown> = {};
@@ -39,7 +40,7 @@ export async function call<T>(method: "GET" | "POST" | "DELETE", path: string, t
   }
   if (!answer.ok) {
     const code = typeof json.error === "string" ? json.error : answer.status === 401 ? "unauthorized" : `http_${answer.status}`;
-    const message = typeof json.message === "string" ? json.message : `OneProfile's servers answered ${answer.status}.`;
+    const message = typeof json.message === "string" ? json.message : msg("OneProfile's servers answered {status}.", { status: String(answer.status) });
     throw new PhoneApiError(answer.status, code, message);
   }
   return json as T;

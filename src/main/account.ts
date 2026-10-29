@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { clipboard, ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import path from "node:path";
 import { type AuthView, type BusinessPanelView, type DevicesView, type NewPromotion, type PlanView, type PromotionsPanelView, type RewardsView, type RunPaymentView, type SessionView, SITE_REQUEST_STATUSES, type SiteRequestStatus, type SwitchQuoteView, type TestersView, type UpgradeAction, type UpgradeView } from "../shared/types";
@@ -211,7 +212,7 @@ export function registerAdminIpc(
   handle("admin:customers", () => admin().customers());
   handle("admin:limits", async (userId, settings) => {
     const asked = settingsOf(settings);
-    if (!asked) throw new Error("Choose each limit from its list.");
+    if (!asked) throw new Error(msg("Choose each limit from its list."));
     return limits().set(text(userId), asked);
   });
   handle("admin:site-requests", () => admin().siteRequests());
@@ -354,7 +355,7 @@ export function registerDataIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMai
     try {
       writeAtomic(file, `${JSON.stringify(data, null, 2)}\n`);
     } catch (err) {
-      throw new Error(`Your data couldn't be saved in ${path.dirname(file)} (${(err as NodeJS.ErrnoException).code ?? String(err)}). Choose another folder.`, { cause: err });
+      throw new Error(msg("Your data couldn't be saved in {folder} ({problem}). Choose another folder.", { folder: path.dirname(file), problem: (err as NodeJS.ErrnoException).code ?? String(err) }), { cause: err });
     }
     return { file: path.basename(file) };
   });
@@ -362,7 +363,7 @@ export function registerDataIpc(fromSidebar: (event: IpcMainInvokeEvent | IpcMai
     fromSidebar(event);
     deps.canDelete();
     const userId = deps.userId();
-    if (!userId) throw new Error("Sign in first.");
+    if (!userId) throw new Error(msg("Sign in first."));
     if ((await deps.data().deleteAccount(text(password), text(code))) === "code") return { state: "code" };
     deps.tell([DELETED_NOTICE, await deps.profilesAfter(userId, removeProfiles === true)].filter(Boolean).join(" "));
     return { state: "deleted" };

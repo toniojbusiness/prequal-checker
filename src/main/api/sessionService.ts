@@ -1,3 +1,4 @@
+import { msg } from "../../shared/i18n";
 import type { SessionHolder as HolderView, SessionView } from "../../shared/types";
 import { ApiError, type ApiClient, type Answer, type Detail } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
@@ -15,7 +16,7 @@ const ASK_AGAIN_MS = 60_000;
 const RELEASE_MS = 3000;
 
 /** What says the session is back here, once another computer had it. */
-export const BACK_HERE = "OneProfile is in use on this computer now.";
+export const BACK_HERE = msg("OneProfile is in use on this computer now.");
 
 export interface SessionServiceOptions {
   /** Whether someone is signed in here: signed out, nothing is asked. */
@@ -179,7 +180,7 @@ export class SessionService {
   /** The session held here, as `answer` says: renewed in its `renewEverySeconds`. */
   private held(answer: Lease, moved: boolean): SessionView {
     const session = answer?.session;
-    if (typeof session?.sessionId !== "string") throw new ApiError("invalid-response", "POST /sessions/lease answered without a session");
+    if (typeof session?.sessionId !== "string") throw new ApiError("invalid-response", msg("POST /sessions/lease answered without a session"));
     const back = moved || this.view.state === "elsewhere" || this.view.state === "taken-over";
     this.sessionId = session.sessionId;
     const every = Number(session.renewEverySeconds);

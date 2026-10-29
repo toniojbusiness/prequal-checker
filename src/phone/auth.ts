@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { fromBase64Url, fromUtf8 } from "../shared/bytes";
 import { type AuthAnswer, type AuthenticationResult, Cognito, CognitoError } from "../shared/cognito";
 import { cognitoTimestamp, deviceSecret, SrpSession } from "../shared/srp";
@@ -39,22 +40,22 @@ const MARGIN_MS = 5 * 60_000;
 /** The access token's subject: the account's user id. */
 function subjectOf(token: string): string {
   const payload = JSON.parse(fromUtf8(fromBase64Url(token.split(".")[1] ?? ""))) as { sub?: unknown };
-  if (typeof payload.sub !== "string") throw new SignInProblem("The sign-in service's answer had no account in it.");
+  if (typeof payload.sub !== "string") throw new SignInProblem(msg("The sign-in service's answer had no account in it."));
   return payload.sub;
 }
 
 /** A Cognito error in the user's words. */
 function problemOf(err: unknown): Error {
   if (err instanceof SignInProblem) return err;
-  if (!(err instanceof CognitoError)) return new SignInProblem(`Signing in didn't work: ${err instanceof Error ? err.message : String(err)}`);
-  if (err.code === "network" || err.code === "timeout") return new SignInProblem("The sign-in service couldn't be reached. Check your phone's connection and try again.");
-  if (err.code === "CodeMismatchException") return new SignInProblem("That code isn't right. Enter the 6-digit code your authenticator app shows now.");
-  if (err.code === "ExpiredCodeException") return new SignInProblem("That code expired. Enter the one your authenticator app shows now.");
-  if (err.code === "PasswordResetRequiredException") return new SignInProblem("Your password has to be changed. Reset it in OneProfile on your computer, then sign in here.");
-  if (err.code === "TooManyRequestsException" || /attempts exceeded/i.test(err.detail)) return new SignInProblem("Too many tries. Wait a few minutes, then try again.");
-  if (err.code === "NotAuthorizedException" && /disabled/i.test(err.detail)) return new SignInProblem("This account is turned off. Contact support from OneProfile on your computer.");
-  if (err.code === "NotAuthorizedException") return new SignInProblem("The email or password isn't right.");
-  return new SignInProblem(`Signing in didn't work (${err.code}). Try again.`);
+  if (!(err instanceof CognitoError)) return new SignInProblem(msg("Signing in didn't work: {problem}", { problem: err instanceof Error ? err.message : String(err) }));
+  if (err.code === "network" || err.code === "timeout") return new SignInProblem(msg("The sign-in service couldn't be reached. Check your phone's connection and try again."));
+  if (err.code === "CodeMismatchException") return new SignInProblem(msg("That code isn't right. Enter the 6-digit code your authenticator app shows now."));
+  if (err.code === "ExpiredCodeException") return new SignInProblem(msg("That code expired. Enter the one your authenticator app shows now."));
+  if (err.code === "PasswordResetRequiredException") return new SignInProblem(msg("Your password has to be changed. Reset it in OneProfile on your computer, then sign in here."));
+  if (err.code === "TooManyRequestsException" || /attempts exceeded/i.test(err.detail)) return new SignInProblem(msg("Too many tries. Wait a few minutes, then try again."));
+  if (err.code === "NotAuthorizedException" && /disabled/i.test(err.detail)) return new SignInProblem(msg("This account is turned off. Contact support from OneProfile on your computer."));
+  if (err.code === "NotAuthorizedException") return new SignInProblem(msg("The email or password isn't right."));
+  return new SignInProblem(msg("Signing in didn't work ({code}). Try again.", { code: err.code }));
 }
 
 export class PhoneAuth {
@@ -98,8 +99,8 @@ export class PhoneAuth {
   /** Signs in with the account's email and password: "code" where the account asks for its authenticator's code next. */
   async signIn(email: string, password: string): Promise<"done" | "code"> {
     const address = email.trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) throw new SignInProblem("Enter your account's email address.");
-    if (!password) throw new SignInProblem("Enter your password.");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) throw new SignInProblem(msg("Enter your account's email address."));
+    if (!password) throw new SignInProblem(msg("Enter your password."));
     try {
       let device = this.devices[address];
       let answer: { username: string; answer: AuthAnswer };
@@ -121,13 +122,13 @@ export class PhoneAuth {
   /** The authenticator's code, for a sign-in that asked for it. */
   async submitCode(code: string): Promise<"done"> {
     const step = this.mfaStep;
-    if (!step) throw new SignInProblem("Start signing in again.");
+    if (!step) throw new SignInProblem(msg("Start signing in again."));
     const digits = code.replace(/\s/g, "");
-    if (!/^\d{6}$/.test(digits)) throw new SignInProblem("The code is the 6 digits your authenticator app shows.");
+    if (!/^\d{6}$/.test(digits)) throw new SignInProblem(msg("The code is the 6 digits your authenticator app shows."));
     try {
       const answer = await this.cognito.respond("SOFTWARE_TOKEN_MFA", { USERNAME: step.username, SOFTWARE_TOKEN_MFA_CODE: digits, ...(step.device ? { DEVICE_KEY: step.device.key } : {}) }, step.session);
       const outcome = await this.continueSignIn(step.email, step.username, answer, step.device);
-      if (outcome !== "done") throw new SignInProblem("Signing in didn't finish. Start again.");
+      if (outcome !== "done") throw new SignInProblem(msg("Signing in didn't finish. Start again."));
       return outcome;
     } catch (err) {
       throw problemOf(err);
@@ -161,10 +162,10 @@ export class PhoneAuth {
       else if (answer.ChallengeName === "SOFTWARE_TOKEN_MFA" && answer.Session) {
         this.mfaStep = { email, username, session: answer.Session, device };
         return "code";
-      } else if (answer.ChallengeName === "NEW_PASSWORD_REQUIRED") throw new SignInProblem("Your account needs a new password first. Sign in to OneProfile on your computer to choose one, then sign in here.");
-      else throw new SignInProblem(`Your account needs a sign-in step the phone can't take (${answer.ChallengeName ?? "none named"}). Sign in on your computer first.`);
+      } else if (answer.ChallengeName === "NEW_PASSWORD_REQUIRED") throw new SignInProblem(msg("Your account needs a new password first. Sign in to OneProfile on your computer to choose one, then sign in here."));
+      else throw new SignInProblem(msg("Your account needs a sign-in step the phone can't take ({step}). Sign in on your computer first.", { step: answer.ChallengeName ?? "none named" }));
     }
-    throw new SignInProblem("Signing in didn't finish. Try again.");
+    throw new SignInProblem(msg("Signing in didn't finish. Try again."));
   }
 
   private async deviceSignIn(username: string, device: Device, session: string | undefined): Promise<AuthAnswer> {
@@ -183,7 +184,7 @@ export class PhoneAuth {
 
   /** The tokens are in: a new device remembered, the sign-in kept. */
   private async signedInWith(email: string, username: string, result: AuthenticationResult, device: Device | undefined): Promise<void> {
-    if (!result.RefreshToken) throw new SignInProblem("The sign-in service gave no sign-in to keep.");
+    if (!result.RefreshToken) throw new SignInProblem(msg("The sign-in service gave no sign-in to keep."));
     let remembered = device;
     if (result.NewDeviceMetadata) {
       const { DeviceKey: key, DeviceGroupKey: groupKey } = result.NewDeviceMetadata;

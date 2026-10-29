@@ -1,4 +1,5 @@
 import { PASSPHRASE_MIN, passphraseProblem, passphraseStrength, STRENGTH_LABELS } from "../shared/passphrase";
+import { t, tf, formatDate, formatDateTime, formatList, formatNumber, formatTime, localize, tr } from "../shared/i18n";
 import type { Api, BackupChoice, BackupConflictView, BackupVersionView, BackupView, MoveImported, MoveImportPreview, ProfilesView } from "../shared/types";
 import { importPreview } from "./moveFile";
 
@@ -37,21 +38,21 @@ export function since(iso: string, now = Date.now()): string {
   const at = new Date(iso);
   const ms = now - at.getTime();
   if (Number.isNaN(ms)) return "";
-  if (ms < 60_000) return "just now";
-  if (ms < 60 * 60_000) return `${Math.floor(ms / 60_000)} min ago`;
-  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return new Date(now).toDateString() === at.toDateString() ? `at ${time}` : `${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
+  if (ms < 60_000) return t("just now");
+  if (ms < 60 * 60_000) return t("{minutes} min ago", { minutes: Math.floor(ms / 60_000) });
+  const time = formatTime(at);
+  return new Date(now).toDateString() === at.toDateString() ? t("at {time}", { time }) : t("{day}, {time}", { day: formatDate(at, { month: "short", day: "numeric" }), time });
 }
 
 /** "Oct 15, 2026, 2:04 PM", or with its seconds ("2:04:31 PM") to tell it from another of the same minute. */
 function when(iso: string, seconds = false): string {
   const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? "" : at.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) });
+  return Number.isNaN(at.getTime()) ? "" : formatDateTime(at, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) });
 }
 
 /** A size in words: "84 KB", "1.2 MB". */
 function size(bytes: number): string {
-  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return bytes < 1024 * 1024 ? t("{size} KB", { size: Math.max(1, Math.round(bytes / 1024)) }) : t("{size} MB", { size: formatNumber(bytes / 1024 / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
 }
 
 /**
@@ -85,7 +86,7 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
     if (type === "button") el.addEventListener("click", onClick);
     return el;
   };
-  const cancelButton = () => button("Cancel", "secondary", close);
+  const cancelButton = () => button(t("Cancel"), "secondary", close);
 
   function close(): void {
     if (!showing) return;
@@ -119,25 +120,25 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
   }
 
   function openTurnOn(): void {
-    const first = passphraseField("Backup passphrase", "backupPassphrase", "new-password");
-    const again = passphraseField("Type it again", "backupPassphraseAgain", "new-password");
+    const first = passphraseField(t("Backup passphrase"), "backupPassphrase", "new-password");
+    const again = passphraseField(t("Type it again"), "backupPassphraseAgain", "new-password");
     const strength = h("div", { className: "strength", hidden: true });
     strength.setAttribute("aria-live", "polite");
     const agree = h("input", { type: "checkbox", name: "backupAgree" });
     const error = errorBox();
-    const go = button("Turn on backup", "primary", () => undefined, "submit");
+    const go = button(t("Turn on backup"), "primary", () => undefined, "submit");
     go.disabled = true;
     const form = h("form", { className: "move-form", noValidate: true },
-      h("h3", { className: "move-title", textContent: "Back up your profiles" }),
-      h("p", { className: "move-text", textContent: "Your profiles are backed up to OneProfile, encrypted on this computer with a passphrase you choose, so no one can read them without it, OneProfile included. They stay in sync on your account's computers, and a new computer gets them back once you sign in and type the passphrase." }),
+      h("h3", { className: "move-title", textContent: t("Back up your profiles") }),
+      h("p", { className: "move-text", textContent: t("Your profiles are backed up to OneProfile, encrypted on this computer with a passphrase you choose, so no one can read them without it, OneProfile included. They stay in sync on your account's computers, and a new computer gets them back once you sign in and type the passphrase.") }),
       first.field,
       strength,
       again.field,
-      h("p", { className: "field-hint", textContent: `At least ${PASSPHRASE_MIN} characters. Gmail connections aren't backed up: connect Gmail on each computer.` }),
+      h("p", { className: "field-hint", textContent: t("At least {count} characters. Gmail connections aren't backed up: connect Gmail on each computer.", { count: PASSPHRASE_MIN }) }),
       h("div", { className: "backup-warning", role: "note" },
-        h("strong", { textContent: "If you forget this passphrase, your backup can't be restored." }),
-        " Not by you, and not by OneProfile, which never has it. Write it down and keep it somewhere safe."),
-      h("label", { className: "move-check backup-agree" }, agree, h("span", { textContent: "I understand that without the passphrase the backup is lost." })),
+        h("strong", { textContent: t("If you forget this passphrase, your backup can't be restored.") }),
+        ` ${t("Not by you, and not by OneProfile, which never has it. Write it down and keep it somewhere safe.")}`),
+      h("label", { className: "move-check backup-agree" }, agree, h("span", { textContent: t("I understand that without the passphrase the backup is lost.") })),
       error,
       h("div", { className: "form-actions" }, cancelButton(), go),
     );
@@ -145,9 +146,9 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
       const value = first.input.value;
       strength.hidden = !value;
       if (!value) return;
-      const { level, text } = passphraseStrength(value, "your backup");
+      const { level, text } = passphraseStrength(value, "backup");
       strength.dataset.level = level;
-      strength.replaceChildren(h("span", { className: "strength-bar", ariaHidden: "true" }, h("span", {})), h("span", { className: "strength-text" }, h("strong", { textContent: `${STRENGTH_LABELS[level]}.` }), ` ${text}`));
+      strength.replaceChildren(h("span", { className: "strength-bar", ariaHidden: "true" }, h("span", {})), h("span", { className: "strength-text" }, h("strong", { textContent: `${tr(STRENGTH_LABELS[level])}.` }), ` ${text}`));
     });
     agree.addEventListener("change", () => (go.disabled = !agree.checked));
     form.addEventListener("submit", (event) => {
@@ -160,16 +161,16 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
       }
       error.hidden = true;
       go.disabled = true;
-      go.textContent = "Backing up…";
+      go.textContent = t("Backing up…");
       api.turnOnBackup(first.input.value, again.input.value).then(
         (next) => {
           hide();
           take(next);
-          opts.log("Backup is on: your profiles are backed up, encrypted with your passphrase. Restore them on another computer with it.");
+          opts.log(t("Backup is on: your profiles are backed up, encrypted with your passphrase. Restore them on another computer with it."));
         },
         (err) => {
           go.disabled = !agree.checked;
-          go.textContent = "Turn on backup";
+          go.textContent = t("Turn on backup");
           fail(error, err);
         },
       );
@@ -179,14 +180,14 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
   }
 
   function openUnlock(): void {
-    const pass = passphraseField("Backup passphrase", "backupUnlock", "off");
+    const pass = passphraseField(t("Backup passphrase"), "backupUnlock", "off");
     const error = errorBox();
-    const go = button("Open", "primary", () => undefined, "submit");
+    const go = button(t("Open"), "primary", () => undefined, "submit");
     const updated = view.state === "available" ? when(view.updatedAt) : "";
-    const forgot = button("Forgot the passphrase?", "link", () => openForgot());
+    const forgot = button(t("Forgot the passphrase?"), "link", () => openForgot());
     const form = h("form", { className: "move-form", noValidate: true },
-      h("h3", { className: "move-title", textContent: "Restore your backup" }),
-      h("p", { className: "move-text" }, view.state === "locked" ? view.message : `Your account's profiles were backed up${updated ? ` ${updated}` : ""}. Type the backup's passphrase to bring them to this computer and keep them in sync.`),
+      h("h3", { className: "move-title", textContent: t("Restore your backup") }),
+      h("p", { className: "move-text" }, view.state === "locked" ? localize(view.message) : updated ? t("Your account's profiles were backed up {when}. Type the backup's passphrase to bring them to this computer and keep them in sync.", { when: updated }) : t("Your account's profiles were backed up. Type the backup's passphrase to bring them to this computer and keep them in sync.")),
       pass.field,
       error,
       h("div", { className: "form-actions" }, cancelButton(), go),
@@ -195,18 +196,18 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!pass.input.value) {
-        fail(error, "Type your backup's passphrase.");
+        fail(error, t("Type your backup's passphrase."));
         pass.input.focus();
         return;
       }
       error.hidden = true;
       go.disabled = true;
-      go.textContent = "Opening…";
+      go.textContent = t("Opening…");
       api.unlockBackup(pass.input.value).then(
         (preview) => restorePreview(preview, "restore"),
         (err) => {
           go.disabled = false;
-          go.textContent = "Open";
+          go.textContent = t("Open");
           fail(error, err);
           pass.input.select();
         },
@@ -219,13 +220,15 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
   /** The restore's (or an earlier backup's) profiles beside this computer's, to bring over as chosen. */
   function restorePreview(preview: MoveImportPreview, kind: "restore" | "version"): void {
     const made = preview.exportedAt ? when(preview.exportedAt) : "";
-    const from = preview.file ? ["Backed up from ", h("strong", { textContent: preview.file }), made ? `, ${made}.` : "."] : [made ? `Backed up ${made}.` : ""];
+    const from = preview.file
+      ? made ? tf<Node>("Backed up from {computer}, {when}.", { computer: h("strong", { textContent: preview.file }), when: made }) : tf<Node>("Backed up from {computer}.", { computer: h("strong", { textContent: preview.file }) })
+      : [made ? t("Backed up {when}.", { when: made }) : ""];
     const form = importPreview(h, preview, {
-      title: kind === "restore" ? "Restore your backup" : "Restore an earlier backup",
-      source: [...from, kind === "restore" ? " Every profile in it comes to this computer and stays in sync." : " Choose what to bring back: your next backup keeps it."],
-      gmail: "Gmail isn't in the backup: connect it for each profile on this computer.",
-      action: "Restore",
-      busy: "Restoring…",
+      title: kind === "restore" ? t("Restore your backup") : t("Restore an earlier backup"),
+      source: [...from, ` ${kind === "restore" ? t("Every profile in it comes to this computer and stays in sync.") : t("Choose what to bring back: your next backup keeps it.")}`],
+      gmail: t("Gmail isn't in the backup: connect it for each profile on this computer."),
+      action: t("Restore"),
+      busy: t("Restoring…"),
       leaveOut: kind === "version",
       cancel: cancelButton,
       fail,
@@ -233,8 +236,12 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
       done: async (result) => {
         hide();
         await opts.imported(result);
-        const parts = [result.added.length ? `added ${result.added.map((n) => `"${n}"`).join(", ")}` : "", result.replaced.length ? `replaced ${result.replaced.map((n) => `"${n}"`).join(", ")}` : ""].filter(Boolean);
-        opts.log(kind === "restore" ? `Restored your backup${parts.length ? `: ${parts.join(", and ")}` : ""}. This computer keeps it in sync from now on; connect Gmail for each profile here.` : `Restored from the earlier backup: ${parts.join(", and ") || "nothing changed"}.`);
+        const quoted = (names: string[]) => names.map((n) => `"${n}"`).join(", ");
+        const parts = [result.added.length ? t("added {profiles}", { profiles: quoted(result.added) }) : "", result.replaced.length ? t("replaced {profiles}", { profiles: quoted(result.replaced) }) : ""].filter(Boolean);
+        const what = formatList(parts);
+        opts.log(kind === "restore"
+          ? what ? t("Restored your backup: {what}. This computer keeps it in sync from now on; connect Gmail for each profile here.", { what }) : t("Restored your backup. This computer keeps it in sync from now on; connect Gmail for each profile here.")
+          : t("Restored from the earlier backup: {what}.", { what: what || t("nothing changed") }));
         take(await api.backupStatus());
       },
     });
@@ -245,12 +252,12 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
   /** The passphrase is lost: a new backup in its place, the old one deleted, the profiles here kept. */
   function openForgot(): void {
     const error = errorBox();
-    const go = button("Delete it and start over", "secondary danger", () => {
+    const go = button(t("Delete it and start over"), "secondary danger", () => {
       go.disabled = true;
       api.deleteBackup().then(
         (next) => {
           take(next);
-          opts.log("Your old backup was deleted. Turn backup on again with a new passphrase to back up this computer's profiles.");
+          opts.log(t("Your old backup was deleted. Turn backup on again with a new passphrase to back up this computer's profiles."));
           openTurnOn();
         },
         (err) => {
@@ -260,20 +267,20 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
       );
     });
     show(h("div", { className: "move-form" },
-      h("h3", { className: "move-title", textContent: "Forgot the passphrase?" }),
-      h("p", { className: "move-text", textContent: "Without it, no one can open your backup, OneProfile included. You can delete it and start a new one from this computer's profiles: the profiles on your other computers stay on them, and they back up again once the new passphrase is typed there." }),
+      h("h3", { className: "move-title", textContent: t("Forgot the passphrase?") }),
+      h("p", { className: "move-text", textContent: t("Without it, no one can open your backup, OneProfile included. You can delete it and start a new one from this computer's profiles: the profiles on your other computers stay on them, and they back up again once the new passphrase is typed there.") }),
       error,
-      h("div", { className: "form-actions" }, button("Back", "secondary", openUnlock), go),
+      h("div", { className: "form-actions" }, button(t("Back"), "secondary", openUnlock), go),
     ));
   }
 
   function openSettings(): void {
     const error = errorBox();
     const state = view.state === "on" ? view : null;
-    const status = state?.problem ?? (state?.syncing ? "Backing up…" : state?.syncedAt ? `Last backed up ${when(state.syncedAt)}.` : "Not backed up yet.");
-    const now = button("Back up now", "secondary", () => {
+    const status = state?.problem ? localize(state.problem) : state?.syncing ? t("Backing up…") : state?.syncedAt ? t("Last backed up {when}.", { when: when(state.syncedAt) }) : t("Not backed up yet.");
+    const now = button(t("Back up now"), "secondary", () => {
       now.disabled = true;
-      now.textContent = "Backing up…";
+      now.textContent = t("Backing up…");
       api.backUpNow().then(
         (next) => {
           take(next);
@@ -281,43 +288,43 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
         },
         (err) => {
           now.disabled = false;
-          now.textContent = "Back up now";
+          now.textContent = t("Back up now");
           fail(error, err);
         },
       );
     });
-    const stop = button("Stop backing up on this computer", "link", () => {
+    const stop = button(t("Stop backing up on this computer"), "link", () => {
       api.stopBackup().then(
         (next) => {
           close();
           take(next);
-          opts.log("This computer no longer backs up. Your backup stays for your other computers: restore it here again with its passphrase.");
+          opts.log(t("This computer no longer backs up. Your backup stays for your other computers: restore it here again with its passphrase."));
         },
         (err) => fail(error, err),
       );
     });
-    const remove = button("Delete backup…", "link danger", openDelete);
+    const remove = button(t("Delete backup…"), "link danger", openDelete);
     show(h("div", { className: "move-form" },
-      h("h3", { className: "move-title", textContent: "Backup" }),
+      h("h3", { className: "move-title", textContent: t("Backup") }),
       h("p", { className: `move-text${state?.problem ? " backup-problem" : ""}`, textContent: status }),
-      h("p", { className: "move-text", textContent: "Your profiles are encrypted on this computer with your backup passphrase before they're backed up: OneProfile can't read them. Changes are backed up as you make them, and your account's other computers keep in sync." }),
+      h("p", { className: "move-text", textContent: t("Your profiles are encrypted on this computer with your backup passphrase before they're backed up: OneProfile can't read them. Changes are backed up as you make them, and your account's other computers keep in sync.") }),
       error,
-      h("div", { className: "backup-actions" }, now, button("Restore an earlier backup…", "secondary", openVersions)),
+      h("div", { className: "backup-actions" }, now, button(t("Restore an earlier backup…"), "secondary", openVersions)),
       h("div", { className: "backup-links" }, stop, remove),
-      h("div", { className: "form-actions" }, button("Done", "primary", close)),
+      h("div", { className: "form-actions" }, button(t("Done"), "primary", close)),
     ));
     now.focus();
   }
 
   function openDelete(): void {
     const error = errorBox();
-    const go = button("Delete backup", "secondary danger", () => {
+    const go = button(t("Delete backup"), "secondary danger", () => {
       go.disabled = true;
       api.deleteBackup().then(
         (next) => {
           close();
           take(next);
-          opts.log("Your backup was deleted from OneProfile, every earlier version too. Your profiles stay on your computers.");
+          opts.log(t("Your backup was deleted from OneProfile, every earlier version too. Your profiles stay on your computers."));
         },
         (err) => {
           go.disabled = false;
@@ -326,32 +333,32 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
       );
     });
     show(h("div", { className: "move-form" },
-      h("h3", { className: "move-title", textContent: "Delete your backup?" }),
-      h("p", { className: "move-text", textContent: "It is deleted from OneProfile's servers for good, every earlier version too, and none of your computers backs up until backup is turned on again. The profiles on your computers stay on them." }),
+      h("h3", { className: "move-title", textContent: t("Delete your backup?") }),
+      h("p", { className: "move-text", textContent: t("It is deleted from OneProfile's servers for good, every earlier version too, and none of your computers backs up until backup is turned on again. The profiles on your computers stay on them.") }),
       error,
-      h("div", { className: "form-actions" }, button("Cancel", "secondary", openSettings), go),
+      h("div", { className: "form-actions" }, button(t("Cancel"), "secondary", openSettings), go),
     ));
     go.focus();
   }
 
   function openVersions(): void {
     const error = errorBox();
-    const list = h("div", { className: "move-profiles backup-versions" }, h("p", { className: "move-text", textContent: "Loading your backups…" }));
-    const go = button("Open", "primary", () => undefined, "submit");
+    const list = h("div", { className: "move-profiles backup-versions" }, h("p", { className: "move-text", textContent: t("Loading your backups…") }));
+    const go = button(t("Open"), "primary", () => undefined, "submit");
     go.disabled = true;
     const form = h("form", { className: "move-form", noValidate: true },
-      h("h3", { className: "move-title", textContent: "Restore an earlier backup" }),
-      h("p", { className: "move-text", textContent: "Each backup is kept 30 days after a newer one replaces it. Open one to choose which of its profiles to bring back." }),
+      h("h3", { className: "move-title", textContent: t("Restore an earlier backup") }),
+      h("p", { className: "move-text", textContent: t("Each backup is kept 30 days after a newer one replaces it. Open one to choose which of its profiles to bring back.") }),
       list,
       error,
-      h("div", { className: "form-actions" }, button("Back", "secondary", openSettings), go),
+      h("div", { className: "form-actions" }, button(t("Back"), "secondary", openSettings), go),
     );
     let picked: string | null = null;
     api.backupVersions().then(
       (versions: BackupVersionView[]) => {
         const earlier = versions.filter((v) => !v.latest);
         if (!earlier.length) {
-          list.replaceChildren(h("p", { className: "move-text", textContent: "There's no earlier backup yet: only the one now." }));
+          list.replaceChildren(h("p", { className: "move-text", textContent: t("There's no earlier backup yet: only the one now.") }));
           return;
         }
         // Backups of the same minute are told apart by their seconds.
@@ -381,12 +388,12 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
       if (!picked) return;
       error.hidden = true;
       go.disabled = true;
-      go.textContent = "Opening…";
+      go.textContent = t("Opening…");
       api.openBackupVersion(picked).then(
         (preview) => restorePreview(preview, "version"),
         (err) => {
           go.disabled = false;
-          go.textContent = "Open";
+          go.textContent = t("Open");
           fail(error, err);
         },
       );
@@ -412,17 +419,17 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
       );
     };
     const keep = (name: string, className: string, choice: BackupChoice, done: string) => {
-      const el = button(`Keep ${name}`, className, choose(choice, done));
-      el.title = `Keep ${name}`;
+      const el = button(t("Keep {profile}", { profile: name }), className, choose(choice, done));
+      el.title = t("Keep {profile}", { profile: name });
       return el;
     };
-    const banner = h("div", { className: "banner confirm backup-conflict", role: "group", ariaLabel: `${c.kept.name} was changed on two computers` } as Partial<HTMLDivElement>,
-      h("p", {}, h("strong", { textContent: c.kept.name }), " was changed on two computers before they synced, so both versions are kept: ", h("strong", { textContent: c.copy.name }), ` has the changes made on ${c.by}. Switch between them in the profile menu to compare, then keep the one you want.`),
+    const banner = h("div", { className: "banner confirm backup-conflict", role: "group", ariaLabel: t("{profile} was changed on two computers", { profile: c.kept.name }) } as Partial<HTMLDivElement>,
+      h("p", {}, ...tf<Node>("{kept} was changed on two computers before they synced, so both versions are kept: {copy} has the changes made on {computer}. Switch between them in the profile menu to compare, then keep the one you want.", { kept: h("strong", { textContent: c.kept.name }), copy: h("strong", { textContent: c.copy.name }), computer: c.by })),
       error,
       h("div", { className: "backup-choices" },
-        keep(c.kept.name, "primary", "kept", `Kept "${c.kept.name}", and deleted "${c.copy.name}".`),
-        keep(c.copy.name, "secondary", "copy", `Kept "${c.copy.name}"'s details as "${c.kept.name}", and deleted the copy.`),
-        button("Keep both", "link", choose("both", `Kept both "${c.kept.name}" and "${c.copy.name}".`))),
+        keep(c.kept.name, "primary", "kept", t("Kept \"{kept}\", and deleted \"{copy}\".", { kept: c.kept.name, copy: c.copy.name })),
+        keep(c.copy.name, "secondary", "copy", t("Kept \"{copy}\"'s details as \"{kept}\", and deleted the copy.", { kept: c.kept.name, copy: c.copy.name })),
+        button(t("Keep both"), "link", choose("both", t("Kept both \"{kept}\" and \"{copy}\".", { kept: c.kept.name, copy: c.copy.name })))),
     );
     return banner;
   }
@@ -432,18 +439,18 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
     const say = (text: string, action: string, onClick: () => void) => [h("span", { className: "backup-text", textContent: text }), button(action, "link", onClick)];
     let parts: Node[] = [];
     let tone = "";
-    if (view.state === "off") parts = say("Not backed up", "Turn on backup", openTurnOn);
+    if (view.state === "off") parts = say(t("Not backed up"), t("Turn on backup"), openTurnOn);
     else if (view.state === "available") {
       tone = "info";
-      parts = say("Your account has a backup", "Restore it here", openUnlock);
+      parts = say(t("Your account has a backup"), t("Restore it here"), openUnlock);
     } else if (view.state === "locked") {
       tone = "warn";
-      parts = say("Backup paused: its passphrase is needed", "Type it", openUnlock);
+      parts = say(t("Backup paused: its passphrase is needed"), t("Type it"), openUnlock);
     } else if (view.state === "on") {
       if (view.problem) {
         tone = "warn";
-        parts = say(view.problem, "Try again", () => void api.backUpNow().then(take, (err) => opts.log(opts.cleanError(err), true)));
-      } else parts = say(view.syncing ? "Backing up…" : view.syncedAt ? `Backed up ${since(view.syncedAt)}` : "Backup is on", "Backup…", openSettings);
+        parts = say(localize(view.problem), t("Try again"), () => void api.backUpNow().then(take, (err) => opts.log(opts.cleanError(err), true)));
+      } else parts = say(view.syncing ? t("Backing up…") : view.syncedAt ? t("Backed up {when}", { when: since(view.syncedAt) }) : t("Backup is on"), t("Backup…"), openSettings);
     }
     line.hidden = !parts.length || opts.editing() || showing;
     line.className = `backup-line${tone ? ` ${tone}` : ""}`;
@@ -470,9 +477,9 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
     open: () => showing,
     close,
     menuItem() {
-      if (view.state === "off") return { text: "Back up to OneProfile…", open: openTurnOn, title: "Backs up your profiles, encrypted with a passphrase you choose, and keeps them in sync on your account's computers" };
-      if (view.state === "available" || view.state === "locked") return { text: "Restore from your backup…", open: openUnlock, title: "Brings your account's backed-up profiles to this computer, with the backup's passphrase" };
-      if (view.state === "on") return { text: "Backup…", open: openSettings, title: "Back up now, restore an earlier backup, or stop backing up" };
+      if (view.state === "off") return { text: t("Back up to OneProfile…"), open: openTurnOn, title: t("Backs up your profiles, encrypted with a passphrase you choose, and keeps them in sync on your account's computers") };
+      if (view.state === "available" || view.state === "locked") return { text: t("Restore from your backup…"), open: openUnlock, title: t("Brings your account's backed-up profiles to this computer, with the backup's passphrase") };
+      if (view.state === "on") return { text: t("Backup…"), open: openSettings, title: t("Back up now, restore an earlier backup, or stop backing up") };
       return null;
     },
     render,

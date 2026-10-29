@@ -1,3 +1,6 @@
+import { t, addCatalog, tfn, formatDate, formatDateTime, formatList, formatNumber, formatTime, isLanguage, language, languageFor, LANGUAGES, locale, localize, tn, setLanguage } from "../shared/i18n";
+import { MESSAGES } from "../shared/locales/messages";
+import { PHONE } from "../shared/locales/phone";
 import { readPairingCode, shownCode } from "../shared/phoneCrypto";
 import type { LastRunView, PromptView, QuestionView, ResultView, RunningView, StateMessage, YoloPlanView } from "../shared/phoneProtocol";
 import type { YoloScope } from "../shared/types";
@@ -24,6 +27,16 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props<K> = {}, 
   el.append(...children.filter((c): c is Node | string => c !== null));
   return el;
 }
+
+// The app's language: the one chosen on this phone, else the phone's own where the app has it, else English.
+const LANGUAGE_KEY = "language";
+addCatalog(MESSAGES);
+addCatalog(PHONE);
+const chosenLanguage = localStorage.getItem(LANGUAGE_KEY);
+setLanguage(isLanguage(chosenLanguage) ? chosenLanguage : languageFor(navigator.languages ?? [navigator.language]));
+document.documentElement.lang = locale();
+// The service worker says its notification in it too (sw.ts): it reads it from here.
+void caches?.open("oneprofile-settings").then((cache) => cache.put("language", new Response(language()))).catch(() => undefined);
 
 const app = document.getElementById("app")!;
 const kept = new Kept();
@@ -61,12 +74,12 @@ const link = new Link(auth, kept, {
   },
   unpaired: () => {
     state = null;
-    say("This phone was unpaired from your computer. Pair it again to use it.", true);
+    say(t("This phone was unpaired from your computer. Pair it again to use it."), true);
     go("pair");
   },
   signedOut: (message) => {
     state = null;
-    say(message, true);
+    say(localize(message), true);
     go("signin");
   },
 });
@@ -102,8 +115,8 @@ function renderNotice(): void {
 
 function renderHeader(): void {
   const computer = state?.computer.label ?? link.current()?.computer.label;
-  const status = screen !== "home" ? null : !relayOnline ? "Connecting…" : !computerOnline ? "Computer not connected" : state && !state.remote ? "Remote control off" : "Connected";
-  const good = status === "Connected";
+  const good = screen === "home" && relayOnline && computerOnline && !(state && !state.remote);
+  const status = screen !== "home" ? null : !relayOnline ? t("Connecting…") : !computerOnline ? t("Computer not connected") : state && !state.remote ? t("Remote control off") : t("Connected");
   header.replaceChildren(
     h("div", { className: "brand" }, logo(), h("div", {}, h("h1", { textContent: "OneProfile" }), ...(computer && screen === "home" ? [h("p", { className: "computer", textContent: computer })] : []))),
     ...(status ? [h("span", { className: `status${good ? " good" : ""}`, textContent: status })] : []),
@@ -133,7 +146,7 @@ function logo(): SVGSVGElement {
 /** The hint to add the app to the Home Screen, on an iPhone's Safari: notifications need it. */
 function installHint(): HTMLElement | null {
   if (standalone() || !isIos) return null;
-  return h("div", { className: "card hint" }, h("p", {}, h("strong", { textContent: "Add OneProfile to your Home Screen" })), h("p", { textContent: "Tap the Share button, then Add to Home Screen, and open OneProfile from there. It then works like an app, and can tell you when a YOLO run finishes." }));
+  return h("div", { className: "card hint" }, h("p", {}, h("strong", { textContent: t("Add OneProfile to your Home Screen") })), h("p", { textContent: t("Tap the Share button, then Add to Home Screen, and open OneProfile from there. It then works like an app, and can tell you when a YOLO run finishes.") }));
 }
 
 /** A button that does `work` once at a time, saying what went wrong. */
@@ -148,7 +161,7 @@ function button(label: string, className: string, work: () => Promise<unknown>, 
       () => (el.disabled = false),
       (err: unknown) => {
         el.disabled = false;
-        say(err instanceof Error ? err.message : String(err), true);
+        say(localize(err instanceof Error ? err.message : String(err)), true);
       },
     );
   });
@@ -161,12 +174,12 @@ function renderSignIn(): void {
   const form = h(
     "form",
     { className: "card form" },
-    h("h2", { textContent: "Sign in" }),
-    h("p", { className: "muted", textContent: "With your OneProfile account, the one you use on your computer." }),
-    h("label", { className: "field" }, h("span", { textContent: "Email" }), email),
-    h("label", { className: "field" }, h("span", { textContent: "Password" }), password),
-    h("button", { type: "submit", className: "primary wide", textContent: "Sign in" }),
-    h("p", { className: "muted small", textContent: "Forgot your password, or don't have an account yet? Use OneProfile on your computer, then sign in here." }),
+    h("h2", { textContent: t("Sign in") }),
+    h("p", { className: "muted", textContent: t("With your OneProfile account, the one you use on your computer.") }),
+    h("label", { className: "field" }, h("span", { textContent: t("Email") }), email),
+    h("label", { className: "field" }, h("span", { textContent: t("Password") }), password),
+    h("button", { type: "submit", className: "primary wide", textContent: t("Sign in") }),
+    h("p", { className: "muted small", textContent: t("Forgot your password, or don't have an account yet? Use OneProfile on your computer, then sign in here.") }),
   );
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -178,7 +191,7 @@ function renderSignIn(): void {
       (outcome) => (outcome === "code" ? go("code") : signedIn()),
       (err: unknown) => {
         submit.disabled = false;
-        say(err instanceof SignInProblem ? err.message : `Signing in didn't work: ${String(err)}`, true);
+        say(err instanceof SignInProblem ? localize(err.message) : t("Signing in didn't work: {problem}", { problem: String(err) }), true);
       },
     );
   });
@@ -191,14 +204,14 @@ function renderCode(): void {
   const form = h(
     "form",
     { className: "card form" },
-    h("h2", { textContent: "Authenticator code" }),
-    h("p", { className: "muted", textContent: "Enter the 6-digit code your authenticator app shows for OneProfile." }),
-    h("label", { className: "field" }, h("span", { textContent: "Code" }), code),
-    h("button", { type: "submit", className: "primary wide", textContent: "Continue" }),
+    h("h2", { textContent: t("Authenticator code") }),
+    h("p", { className: "muted", textContent: t("Enter the 6-digit code your authenticator app shows for OneProfile.") }),
+    h("label", { className: "field" }, h("span", { textContent: t("Code") }), code),
+    h("button", { type: "submit", className: "primary wide", textContent: t("Continue") }),
   );
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    void auth.submitCode(code.value).then(signedIn, (err: unknown) => say(err instanceof Error ? err.message : String(err), true));
+    void auth.submitCode(code.value).then(signedIn, (err: unknown) => say(localize(err instanceof Error ? err.message : String(err)), true));
   });
   main.replaceChildren(form);
   code.focus();
@@ -209,36 +222,36 @@ function renderPair(): void {
   const form = h(
     "form",
     { className: "card form" },
-    h("h2", { textContent: "Pair with your computer" }),
+    h("h2", { textContent: t("Pair with your computer") }),
     fromAddress
-      ? h("p", { className: "muted", textContent: "The code from your computer's QR code is filled in. Check it matches the one your computer shows, then pair." })
-      : h("ol", { className: "steps" }, h("li", { textContent: "In OneProfile on your computer, find the Phone card and choose Pair a phone." }), h("li", { textContent: "Enter the code it shows." })),
-    h("label", { className: "field" }, h("span", { textContent: "Pairing code" }), code),
-    h("button", { type: "submit", className: "primary wide", textContent: "Pair" }),
-    h("p", { className: "muted small", textContent: "Your profiles stay on your computer: this phone never gets them. What the two say to each other is encrypted end to end." }),
+      ? h("p", { className: "muted", textContent: t("The code from your computer's QR code is filled in. Check it matches the one your computer shows, then pair.") })
+      : h("ol", { className: "steps" }, h("li", { textContent: t("In OneProfile on your computer, find the Phone card and choose Pair a phone.") }), h("li", { textContent: t("Enter the code it shows.") })),
+    h("label", { className: "field" }, h("span", { textContent: t("Pairing code") }), code),
+    h("button", { type: "submit", className: "primary wide", textContent: t("Pair") }),
+    h("p", { className: "muted small", textContent: t("Your profiles stay on your computer: this phone never gets them. What the two say to each other is encrypted end to end.") }),
   );
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const submit = form.querySelector("button[type=submit]") as HTMLButtonElement;
     submit.disabled = true;
-    submit.textContent = "Pairing…";
+    submit.textContent = t("Pairing…");
     notice = null;
     renderNotice();
     void link.pairWith(code.value).then(
       () => {
         sessionStorage.removeItem("pairCode");
         fromAddress = null;
-        say("Paired. Your computer's runs show here.");
+        say(t("Paired. Your computer's runs show here."));
         go("home");
       },
       (err: unknown) => {
         submit.disabled = false;
-        submit.textContent = "Pair";
-        say(err instanceof Error ? err.message : String(err), true);
+        submit.textContent = t("Pair");
+        say(localize(err instanceof Error ? err.message : String(err)), true);
       },
     );
   });
-  main.replaceChildren(...[installHint(), form, h("div", { className: "actions" }, button("Sign out", "link", signOut))].filter((n): n is HTMLElement => !!n));
+  main.replaceChildren(...[installHint(), form, h("div", { className: "actions" }, button(t("Sign out"), "link", signOut))].filter((n): n is HTMLElement => !!n));
 }
 
 // The home screen: its parts made once, each updated as the computer's state comes.
@@ -252,7 +265,7 @@ const resultsCard = h("section", { className: "card results", hidden: true });
 const questionsCard = h("section", { className: "card questions", hidden: true });
 const settingsCard = h("section", { className: "card settings" });
 const blockedLine = h("div", { className: "card blocked", hidden: true });
-const waitingLine = h("p", { className: "muted waiting", textContent: "Waiting for your computer…" });
+const waitingLine = h("p", { className: "muted waiting", textContent: t("Waiting for your computer…") });
 /** Each part's last signature: a part whose state didn't change isn't made again, so what is typed in it stays. */
 const drawn = new Map<string, string>();
 const prompts = new Map<string, HTMLElement>();
@@ -272,9 +285,9 @@ function renderHome(): void {
     main.replaceChildren(...[installHint(), waitingLine, blockedLine, runningCard, promptsPart, lastRunCard, startCard, scheduleCard, questionsCard, resultsCard, settingsCard].filter((n): n is HTMLElement => !!n));
   }
   waitingLine.hidden = !!state && computerOnline;
-  waitingLine.textContent = !relayOnline ? "Connecting…" : "Your computer isn't connected. Open OneProfile on it, signed in to this account.";
+  waitingLine.textContent = !relayOnline ? t("Connecting…") : t("Your computer isn't connected. Open OneProfile on it, signed in to this account.");
   blockedLine.hidden = !state?.blocked;
-  if (state?.blocked && changed("blocked", state.blocked)) blockedLine.replaceChildren(h("p", { textContent: state.blocked }));
+  if (state?.blocked && changed("blocked", state.blocked)) blockedLine.replaceChildren(h("p", { textContent: localize(state.blocked) }));
   drawRunning(state?.running ?? null);
   drawLastRun(state?.running?.kind === "yolo" ? null : (state?.lastRun ?? null));
   drawPrompts(state?.prompts ?? []);
@@ -293,23 +306,23 @@ function drawRunning(running: RunningView | null): void {
   (meter.firstChild as HTMLElement).style.width = `${running.total ? Math.round((running.ended / running.total) * 100) : 0}%`;
   // A site run alone is its name and its step: no counts.
   const alone = running.kind === "site";
-  const counts = alone ? "" : [running.pace, `${running.done} done`, ...(running.needs ? [`${running.needs} ${running.needs === 1 ? "needs" : "need"} you`] : []), ...(running.failed ? [`${running.failed} failed`] : [])].filter(Boolean).join(" · ");
+  const counts = alone ? "" : [running.pace ? localize(running.pace) : "", tn(running.done, "{n} done", "{n} done"), ...(running.needs ? [tn(running.needs, "{n} needs you", "{n} need you")] : []), ...(running.failed ? [tn(running.failed, "{n} failed", "{n} failed")] : [])].filter(Boolean).join(" · ");
   const stop = running.stopping
-    ? h("p", { className: "muted", textContent: "Stopping after the sites running." })
-    : button(alone ? "Stop" : "Stop after the sites running", "secondary wide danger", async () => {
+    ? h("p", { className: "muted", textContent: t("Stopping after the sites running.") })
+    : button(alone ? t("Stop") : t("Stop after the sites running"), "secondary wide danger", async () => {
         await link.ask({ t: "stop" });
-        say(alone ? `Stopped ${running.title}.` : "Stopping. The sites running finish first.");
+        say(alone ? t("Stopped {site}.", { site: running.title }) : t("Stopping. The sites running finish first."));
       });
   runningCard.replaceChildren(
-    h("div", { className: "card-head" }, h("h2", { textContent: running.title }), ...(running.scheduled ? [h("span", { className: "pill", textContent: running.scheduled })] : [])),
+    h("div", { className: "card-head" }, h("h2", { textContent: localize(running.title) }), ...(running.scheduled ? [h("span", { className: "pill", textContent: localize(running.scheduled) })] : [])),
     ...(running.profile ? [h("p", { className: "muted", textContent: running.profile })] : []),
-    ...(running.kind !== "site" ? [h("p", { className: "progress" }, h("strong", { textContent: String(running.ended) }), ` of ${running.total} sites`, ...(running.left ? [h("span", { className: "left", textContent: running.left })] : [])), meter] : []),
-    ...(running.section ? [h("p", { className: "muted", textContent: `Now: ${running.section}` })] : []),
+    ...(running.kind !== "site" ? [h("p", { className: "progress" }, ...tfn<Node>(running.total, "{ended} of {n} site", "{ended} of {n} sites", { ended: h("strong", { textContent: formatNumber(running.ended) }) }), ...(running.left ? [h("span", { className: "left", textContent: localize(running.left) })] : [])), meter] : []),
+    ...(running.section ? [h("p", { className: "muted", textContent: t("Now: {section}", { section: localize(running.section) }) })] : []),
     ...(counts ? [h("p", { className: "muted", textContent: counts })] : []),
-    ...(running.waiting ? [h("p", { className: "wait", textContent: `Next site at ${new Date(running.waiting.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. ${running.waiting.reason}` })] : []),
+    ...(running.waiting ? [h("p", { className: "wait", textContent: t("Next site at {time}. {reason}", { time: formatTime(new Date(running.waiting.until)), reason: localize(running.waiting.reason) }) })] : []),
     // Its step, but not one a prompt below already says.
-    ...(alone ? running.now.filter((n) => !(n.needsYou && state?.prompts.some((p) => p.site === n.site))).map((n) => h("p", { className: n.needsYou ? "wait" : "muted", textContent: n.step })) : []),
-    ...(running.now.length && !alone ? [h("ul", { className: "now" }, ...running.now.map((n) => h("li", { className: n.needsYou ? "asks" : "" }, h("span", { className: "site", textContent: n.site }), h("span", { className: "step", textContent: n.step }))))] : []),
+    ...(alone ? running.now.filter((n) => !(n.needsYou && state?.prompts.some((p) => p.site === n.site))).map((n) => h("p", { className: n.needsYou ? "wait" : "muted", textContent: localize(n.step) })) : []),
+    ...(running.now.length && !alone ? [h("ul", { className: "now" }, ...running.now.map((n) => h("li", { className: n.needsYou ? "asks" : "" }, h("span", { className: "site", textContent: n.site }), h("span", { className: "step", textContent: localize(n.step) }))))] : []),
     ...(state?.remote ? [stop] : []),
   );
 }
@@ -341,38 +354,38 @@ function drawPrompts(list: readonly PromptView[]): void {
 
 function promptCard(prompt: PromptView): HTMLElement {
   // Skipping is the one thing a step's prompt can do here, so it is its button; beside a code or answers, a link.
-  const skip = prompt.canSkip ? button("Skip this site", prompt.kind === "step" ? "secondary wide" : "link", async () => {
+  const skip = prompt.canSkip ? button(t("Skip this site"), prompt.kind === "step" ? "secondary wide" : "link", async () => {
         await link.ask({ t: "skip", prompt: prompt.id });
-        say(`Skipped ${prompt.site}. It waits in Needs you on your computer.`);
+        say(t("Skipped {site}. It waits in Needs you on your computer.", { site: prompt.site }));
       }) : null;
   const head = h("div", { className: "card-head" }, h("h2", { textContent: prompt.site }), ...(prompt.until ? [h("span", { className: "pill warn clock", textContent: leftOf(prompt.until) })] : []));
   if (prompt.kind === "code") {
-    const code = h("input", { type: "text", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 12, placeholder: "Code", className: "code-input" });
-    const send = button("Send code", "primary", async () => {
+    const code = h("input", { type: "text", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 12, placeholder: t("Code"), className: "code-input" });
+    const send = button(t("Send code"), "primary", async () => {
       const value = code.value.trim();
-      if (!/^[A-Za-z0-9-]{3,12}$/.test(value)) throw new Error("Enter the code the site emailed you.");
+      if (!/^[A-Za-z0-9-]{3,12}$/.test(value)) throw new Error(t("Enter the code the site emailed you."));
       await link.ask({ t: "answer", prompt: prompt.id, code: value });
-      say(`Sent ${prompt.site} the code.`);
+      say(t("Sent {site} the code.", { site: prompt.site }));
     });
-    return h("section", { className: "card prompt" }, head, h("p", { textContent: prompt.reason }), h("div", { className: "row" }, code, send), ...(skip ? [h("div", { className: "row end" }, skip)] : []));
+    return h("section", { className: "card prompt" }, head, h("p", { textContent: localize(prompt.reason) }), h("div", { className: "row" }, code, send), ...(skip ? [h("div", { className: "row end" }, skip)] : []));
   }
   if (prompt.kind === "question") {
     const fields = (prompt.questions ?? []).map((q) => questionField(q.question, q.control, q.options));
-    const save = button("Answer", "primary", async () => {
+    const save = button(t("Answer"), "primary", async () => {
       const answers = fields.map((f) => ({ question: f.question, answer: f.value() }));
-      if (answers.some((a) => !a.answer)) throw new Error("Answer each question.");
+      if (answers.some((a) => !a.answer)) throw new Error(t("Answer each question."));
       await link.ask({ t: "answer", prompt: prompt.id, answers });
-      say(`Answered ${prompt.site}'s questions. It's saved for next time too.`);
+      say(t("Answered {site}'s questions. It's saved for next time too.", { site: prompt.site }));
     });
-    return h("section", { className: "card prompt" }, head, h("p", { textContent: prompt.reason }), ...fields.map((f) => f.el), h("div", { className: "row end" }, skip, save));
+    return h("section", { className: "card prompt" }, head, h("p", { textContent: localize(prompt.reason) }), ...fields.map((f) => f.el), h("div", { className: "row end" }, skip, save));
   }
-  return h("section", { className: "card prompt step" }, head, h("p", { textContent: prompt.reason }), skip);
+  return h("section", { className: "card prompt step" }, head, h("p", { textContent: localize(prompt.reason) }), skip);
 }
 
 /** A question's field: a choice's options, or a box to type in. */
 function questionField(question: string, control: "text" | "choice", options: readonly string[]): { el: HTMLElement; question: string; value(): string } {
   if (control === "choice") {
-    const select = h("select", {}, h("option", { value: "", textContent: "Choose…" }), ...options.map((o) => h("option", { value: o, textContent: o })));
+    const select = h("select", {}, h("option", { value: "", textContent: t("Choose…") }), ...options.map((o) => h("option", { value: o, textContent: o })));
     return { el: h("label", { className: "field" }, h("span", { textContent: question }), select), question, value: () => select.value };
   }
   const input = h("input", { type: "text" });
@@ -403,7 +416,7 @@ async function askPlan(): Promise<void> {
       if (reply.plan) plans.set(profileId, reply.plan);
     }
   } catch (err) {
-    if (asked === planning) say(err instanceof Error ? err.message : String(err), true);
+    if (asked === planning) say(localize(err instanceof Error ? err.message : String(err)), true);
   }
   drawn.delete("start");
   drawStart();
@@ -411,12 +424,15 @@ async function askPlan(): Promise<void> {
 
 function planText(p: YoloPlanView): string {
   const total = p.count + p.done;
-  if (!p.count) return `All ${total} sites are done already.`;
-  const left = p.done ? ` ${p.done} already done ${p.done === 1 ? "is" : "are"} left out.` : "";
-  const sections = p.sections?.length ? ` ${p.sections.filter((s) => s.count).map((s) => `${s.title} ${s.count}`).join(", ")}.` : "";
-  const trial = p.trialOnly ? " On the free trial, sign-ups only." : "";
-  const waits = (p.waiting ?? []).map((w) => ` ${w.count} ${w.platform} ${w.count === 1 ? "site waits" : "sites wait"} for codes.`).join("");
-  return `Runs ${p.count} ${p.count === 1 ? "site" : "sites"}.${left}${sections}${trial}${waits}${p.test ? " Test mode: nothing is submitted." : ""}`;
+  if (!p.count) return tn(total, "The {n} site is done already.", "All {n} sites are done already.");
+  return [
+    tn(p.count, "Runs {n} site.", "Runs {n} sites."),
+    ...(p.done ? [tn(p.done, "{n} already done is left out.", "{n} already done are left out.")] : []),
+    ...(p.sections?.length ? [`${p.sections.filter((s) => s.count).map((s) => `${localize(s.title)} ${formatNumber(s.count)}`).join(", ")}.`] : []),
+    ...(p.trialOnly ? [t("On the free trial, sign-ups only.")] : []),
+    ...(p.waiting ?? []).map((w) => tn(w.count, "{n} {platform} site waits for codes.", "{n} {platform} sites wait for codes.", { platform: w.platform })),
+    ...(p.test ? [t("Test mode: nothing is submitted.")] : []),
+  ].join(" ");
 }
 
 function drawStart(): void {
@@ -439,7 +455,7 @@ function drawStart(): void {
       choice.scope = c.scope;
       void askPlan();
     });
-    return h("label", { className: "choice" }, input, h("span", { textContent: c.title }));
+    return h("label", { className: "choice" }, input, h("span", { textContent: localize(c.title) }));
   }));
   const profile = h("select", { name: "profile" }, ...state.profiles.map((p) => h("option", { value: p.id, textContent: p.name, selected: p.id === choice.profileIds[0] })));
   profile.addEventListener("change", () => {
@@ -469,8 +485,8 @@ function drawStart(): void {
   const picked = choice.profileIds.map((id, i) => ({ id, plan: plans.get(id), parallel: shares[i]! }));
   const ready = picked.every((p) => p.plan);
   const count = picked.reduce((n, p) => n + (p.plan?.count ?? 0), 0);
-  const name = (id: string) => state!.profiles.find((p) => p.id === id)?.name ?? "A profile";
-  const go = button(ready ? (count ? `Start ${count} ${count === 1 ? "site" : "sites"}` : "Nothing to run") : "Working out the sites…", "primary wide", async () => {
+  const name = (id: string) => state!.profiles.find((p) => p.id === id)?.name ?? t("A profile");
+  const go = button(ready ? (count ? tn(count, "Start {n} site", "Start {n} sites") : t("Nothing to run")) : t("Working out the sites…"), "primary wide", async () => {
     const running = picked.filter((p) => p.plan?.count);
     if (!ready || !running.length || !choice.scope) return;
     const [first] = running;
@@ -478,21 +494,21 @@ function drawStart(): void {
       t: "start", profileId: first!.id, scope: choice.scope, count: first!.plan!.count, parallel: several ? first!.parallel : choice.parallel,
       ...(running.length > 1 ? { profiles: running.map((p) => ({ profileId: p.id, count: p.plan!.count, parallel: Math.min(p.parallel, p.plan!.count) })) } : {}),
     });
-    say("Started. It runs on your computer.");
+    say(t("Started. It runs on your computer."));
     plans = new Map();
     planning = 0;
   }, { disabled: !ready || !count });
-  const told = !ready ? "Asking your computer which sites it would run…"
-    : several ? picked.map((p) => `${name(p.id)}: ${planText(p.plan!)}`).join(" ")
+  const told = !ready ? t("Asking your computer which sites it would run…")
+    : several ? picked.map((p) => t("{profile}: {plan}", { profile: name(p.id), plan: planText(p.plan!) })).join(" ")
     : planText(picked[0]!.plan!);
   startCard.replaceChildren(
-    h("div", { className: "card-head" }, h("h2", { textContent: "Start a YOLO run" })),
-    h("fieldset", {}, h("legend", { textContent: "What to run" }), scopes),
-    ...(together ? [h("fieldset", {}, h("legend", { textContent: "Profiles, at the same time" }), picks)]
-      : state.profiles.length > 1 ? [h("label", { className: "field" }, h("span", { textContent: "Profile" }), profile)] : []),
-    h("label", { className: "field inline" }, h("span", { textContent: several ? `Sites at once, ${shares.join(" and ")}` : "Sites at once" }), parallel),
+    h("div", { className: "card-head" }, h("h2", { textContent: t("Start a YOLO run") })),
+    h("fieldset", {}, h("legend", { textContent: t("What to run") }), scopes),
+    ...(together ? [h("fieldset", {}, h("legend", { textContent: t("Profiles, at the same time") }), picks)]
+      : state.profiles.length > 1 ? [h("label", { className: "field" }, h("span", { textContent: t("Profile") }), profile)] : []),
+    h("label", { className: "field inline" }, h("span", { textContent: several ? t("Sites at once, {shares}", { shares: formatList(shares.map((n) => formatNumber(n))) }) : t("Sites at once") }), parallel),
     h("p", { className: "muted plan", textContent: told }),
-    h("p", { className: "muted small", textContent: several ? "Each profile's run is its own, never the same site twice at once. Each site that needs you is set aside, and the next one starts, as on your computer. Your plan's rules apply to each." : "Each site that needs you is set aside, and the next one starts, as on your computer. Your plan's rules apply." }),
+    h("p", { className: "muted small", textContent: several ? t("Each profile's run is its own, never the same site twice at once. Each site that needs you is set aside, and the next one starts, as on your computer. Your plan's rules apply to each.") : t("Each site that needs you is set aside, and the next one starts, as on your computer. Your plan's rules apply.") }),
     go,
   );
 }
@@ -500,29 +516,29 @@ function drawStart(): void {
 /** "today at 2:00 AM", "tomorrow at 2:00 AM", or "Oct 18 at 2:00 AM", as the computer's Scheduled card says it. */
 function whenOf(iso: string): string {
   const date = new Date(iso);
-  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/ (AM|PM)$/, "\u00a0$1");
+  const time = formatTime(date);
   const day = (offset: number) => {
     const d = new Date();
     d.setDate(d.getDate() + offset);
     return d.toDateString();
   };
-  if (date.toDateString() === day(0)) return `today at ${time}`;
-  if (date.toDateString() === day(1)) return `tomorrow at ${time}`;
-  return `${date.toLocaleDateString([], { month: "short", day: "numeric" })} at ${time}`;
+  if (date.toDateString() === day(0)) return t("today at {time}", { time });
+  if (date.toDateString() === day(1)) return t("tomorrow at {time}", { time });
+  return t("{day} at {time}", { day: formatDate(date, { month: "short", day: "numeric" }), time });
 }
 
 function drawSchedule(): void {
   const schedule = state?.remote ? state.schedule : null;
   scheduleCard.hidden = !schedule;
   if (!schedule || !state || !changed("schedule", { schedule, running: !!state.running, online: computerOnline })) return;
-  const when = schedule.next ? `Next run ${whenOf(schedule.next)}.` : "It doesn't start again by itself.";
+  const when = schedule.next ? t("Next run {when}.", { when: whenOf(schedule.next) }) : t("It doesn't start again by itself.");
   scheduleCard.replaceChildren(
-    h("div", { className: "card-head" }, h("h2", { textContent: "Schedule" })),
-    h("p", { textContent: schedule.what }),
+    h("div", { className: "card-head" }, h("h2", { textContent: t("Schedule") })),
+    h("p", { textContent: localize(schedule.what) }),
     h("p", { className: "muted", textContent: when }),
-    ...(state.running || !computerOnline ? [] : [button("Run it now", "secondary wide", async () => {
+    ...(state.running || !computerOnline ? [] : [button(t("Run it now"), "secondary wide", async () => {
       await link.ask({ t: "scheduleNow" });
-      say("The scheduled run started on your computer.");
+      say(t("The scheduled run started on your computer."));
     })]),
   );
 }
@@ -531,15 +547,15 @@ function drawQuestions(list: readonly QuestionView[]): void {
   questionsCard.hidden = !list.length || !state?.remote;
   if (questionsCard.hidden || !changed("questions", list)) return;
   questionsCard.replaceChildren(
-    h("div", { className: "card-head" }, h("h2", { textContent: "Site questions" })),
-    h("p", { className: "muted small", textContent: "Questions sites asked that your profile has no answer for. Answer one, and that site's next run fills it in." }),
+    h("div", { className: "card-head" }, h("h2", { textContent: t("Site questions") })),
+    h("p", { className: "muted small", textContent: t("Questions sites asked that your profile has no answer for. Answer one, and that site's next run fills it in.") }),
     ...list.map((q) => {
       const field = questionField(q.question, q.control, q.options);
-      return h("div", { className: "question" }, h("p", { className: "site", textContent: q.siteName }), field.el, button("Save", "secondary", async () => {
+      return h("div", { className: "question" }, h("p", { className: "site", textContent: q.siteName }), field.el, button(t("Save"), "secondary", async () => {
         const answer = field.value();
-        if (!answer) throw new Error("Choose or type an answer first.");
+        if (!answer) throw new Error(t("Choose or type an answer first."));
         await link.ask({ t: "question", site: q.site, question: q.question, answer });
-        say(`Saved. ${q.siteName}'s next run uses it.`);
+        say(t("Saved. {site}'s next run uses it.", { site: q.siteName }));
       }));
     }),
   );
@@ -549,9 +565,9 @@ function drawLastRun(last: LastRunView | null): void {
   lastRunCard.hidden = !last;
   if (!last || !changed("lastRun", last)) return;
   lastRunCard.replaceChildren(
-    h("div", { className: "card-head" }, h("h2", { textContent: "Last YOLO run" })),
-    h("p", { textContent: last.summary }),
-    h("p", { className: "muted small", textContent: `Ended ${whenOf(last.endedAt)}.` }),
+    h("div", { className: "card-head" }, h("h2", { textContent: t("Last YOLO run") })),
+    h("p", { textContent: localize(last.summary) }),
+    h("p", { className: "muted small", textContent: t("Ended {when}.", { when: whenOf(last.endedAt) }) }),
   );
 }
 
@@ -559,8 +575,8 @@ function drawResults(list: readonly ResultView[]): void {
   resultsCard.hidden = !list.length;
   if (!list.length || !changed("results", list)) return;
   resultsCard.replaceChildren(
-    h("div", { className: "card-head" }, h("h2", { textContent: "Recent results" })),
-    h("ul", { className: "results-list" }, ...list.map((r) => h("li", {}, h("div", { className: "result-head" }, h("span", { className: "site", textContent: r.site }), h("span", { className: `pill ${r.tone}`, textContent: r.outcome })), ...(r.said ? [h("p", { className: "muted small", textContent: r.said })] : []), h("p", { className: "muted small", textContent: new Date(r.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) })))),
+    h("div", { className: "card-head" }, h("h2", { textContent: t("Recent results") })),
+    h("ul", { className: "results-list" }, ...list.map((r) => h("li", {}, h("div", { className: "result-head" }, h("span", { className: "site", textContent: r.site }), h("span", { className: `pill ${r.tone}`, textContent: localize(r.outcome) })), ...(r.said ? [h("p", { className: "muted small", textContent: r.said })] : []), h("p", { className: "muted small", textContent: formatDateTime(new Date(r.at), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) })))),
   );
 }
 
@@ -570,41 +586,52 @@ function pushPossible(): boolean {
 }
 
 async function notifications(on: boolean): Promise<void> {
-  if (!state) throw new Error("Wait for your computer to connect.");
+  if (!state) throw new Error(t("Wait for your computer to connect."));
   const registration = await navigator.serviceWorker.ready;
   if (!on) {
     await (await registration.pushManager.getSubscription())?.unsubscribe();
     await link.ask({ t: "push", subscription: null });
-    say("Notifications are off.");
+    say(t("Notifications are off."));
     return;
   }
-  if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are turned off for OneProfile in your phone's settings. Turn them on there first.");
+  if ((await Notification.requestPermission()) !== "granted") throw new Error(t("Notifications are turned off for OneProfile in your phone's settings. Turn them on there first."));
   const old = await registration.pushManager.getSubscription();
   // A subscription made with another computer's key (a pair before) is made again with this one's.
   if (old) await old.unsubscribe();
   const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(state.push.key) });
   await link.ask({ t: "push", subscription: subscription.toJSON() as never });
-  say("You'll be told here when a YOLO run finishes.");
+  say(t("You'll be told here when a YOLO run finishes."));
 }
 
 function drawSettings(): void {
   const on = !!state?.push.on;
   if (!changed("settings", { on, ready: !!state, email: auth.email(), computer: link.current()?.computer.label, possible: pushPossible() })) return;
   const toggle = pushPossible()
-    ? button(on ? "Turn off notifications" : "Notify me when a YOLO run finishes", on ? "secondary wide" : "primary wide", () => notifications(!on), { disabled: !state })
-    : h("p", { className: "muted small", textContent: isIos ? "To be told when a YOLO run finishes, add OneProfile to your Home Screen and open it from there." : "This browser can't show OneProfile's notifications." });
+    ? button(on ? t("Turn off notifications") : t("Notify me when a YOLO run finishes"), on ? "secondary wide" : "primary wide", () => notifications(!on), { disabled: !state })
+    : h("p", { className: "muted small", textContent: isIos ? t("To be told when a YOLO run finishes, add OneProfile to your Home Screen and open it from there.") : t("This browser can't show OneProfile's notifications.") });
   settingsCard.replaceChildren(
-    h("div", { className: "card-head" }, h("h2", { textContent: "This phone" })),
+    h("div", { className: "card-head" }, h("h2", { textContent: t("This phone") })),
     toggle,
-    h("p", { className: "muted small", textContent: `Signed in as ${auth.email() ?? ""}${link.current()?.computer.label ? `, paired with ${link.current()!.computer.label}` : ""}.` }),
-    h("div", { className: "row end" }, button("Unpair", "link danger", async () => {
-      if (!confirm("Unpair this phone from your computer? It can't see or start runs until it's paired again.")) return;
+    h("p", { className: "muted small", textContent: link.current()?.computer.label ? t("Signed in as {email}, paired with {computer}.", { email: auth.email() ?? "", computer: link.current()!.computer.label ?? "" }) : t("Signed in as {email}.", { email: auth.email() ?? "" }) }),
+    languageField(),
+    h("div", { className: "row end" }, button(t("Unpair"), "link danger", async () => {
+      if (!confirm(t("Unpair this phone from your computer? It can't see or start runs until it's paired again."))) return;
       await link.unpair();
       state = null;
-      say("Unpaired.");
+      say(t("Unpaired."));
       go("pair");
-    }), button("Sign out", "link", signOut)),
+    }), button(t("Sign out"), "link", signOut)),
   );
+}
+
+/** The language picker, each language in its own words: chosen, it is kept on this phone and the page loads again in it. */
+function languageField(): HTMLElement {
+  const select = h("select", { name: "language" }, ...LANGUAGES.map(({ code, name }) => h("option", { value: code, textContent: name, lang: code, selected: code === language() })));
+  select.addEventListener("change", () => {
+    localStorage.setItem(LANGUAGE_KEY, select.value);
+    location.reload();
+  });
+  return h("label", { className: "field inline" }, h("span", { textContent: t("Language") }), select);
 }
 
 async function signOut(): Promise<void> {
@@ -629,7 +656,7 @@ function render(): void {
     for (const el of prompts.values()) el.remove();
     prompts.clear();
   }
-  if (screen === "loading") main.replaceChildren(h("p", { className: "muted waiting", textContent: "Opening…" }));
+  if (screen === "loading") main.replaceChildren(h("p", { className: "muted waiting", textContent: t("Opening…") }));
   else if (screen === "signin") renderSignIn();
   else if (screen === "code") renderCode();
   else if (screen === "pair") renderPair();

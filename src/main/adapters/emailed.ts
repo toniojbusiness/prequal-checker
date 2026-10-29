@@ -1,3 +1,4 @@
+import { msg } from "../../shared/i18n";
 import { DEEP } from "../cdp";
 import { blockerShowing, codeStepShowing, type SiteBlocker } from "./guards";
 import { clickButton, fillSteps } from "./stepFiller";
@@ -150,7 +151,7 @@ async function focusBox(ctx: AdapterContext, box: string): Promise<void> {
   if (await has()) return;
   await cdp.click(sel(box));
   const focused = await has();
-  if (!focused) throw new Error("something else on the page has the keyboard focus");
+  if (!focused) throw new Error(msg("something else on the page has the keyboard focus"));
 }
 
 /**
@@ -208,7 +209,7 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
   if (email?.kind !== "code") return "";
   if (email.typedAt && Date.now() - email.typedAt < REFUSED_MS) {
     email.typedAt = undefined;
-    return `The site didn't take ${email.typedFrom === "phone" ? "the code from your phone" : "the code from your email"}.`;
+    return email.typedFrom === "phone" ? msg("The site didn't take the code from your phone.") : msg("The site didn't take the code from your email.");
   }
   const stop = new AbortController();
   // Ends with the wait, or with the run, which the read then reports.
@@ -233,22 +234,22 @@ export async function enterEmailedCode(ctx: AdapterContext, blockers: readonly S
  */
 export async function enterCode(ctx: AdapterContext, blockers: readonly SiteBlocker[], blocker: string, code: string, from: "email" | "phone"): Promise<true | string> {
   const email = ctx.email?.kind === "code" ? ctx.email : undefined;
-  const came = from === "email" ? "The code reached your Gmail" : "Your phone sent the code";
-  const typedWords = from === "email" ? "the code from your email" : "the code from your phone";
+  const fromEmail = from === "email";
   const what = blockers.find((b) => b.what === blocker);
   let boxes: string[] = [];
   try {
     boxes = await ctx.cdp.evaluate<string[]>(CODE_BOXES(what?.selector));
-    if (!boxes.length) return `${came}, but I couldn't find the box to type it in.`;
+    if (!boxes.length) return fromEmail ? msg("The code reached your Gmail, but I couldn't find the box to type it in.") : msg("Your phone sent the code, but I couldn't find the box to type it in.");
     // A site can clear its box as it takes the code: the step gone is the code taken (Harris Teeter's).
     const stillAsked = async () => (await blockerShowing(ctx.cdp, blockers).catch(() => blocker)) === blocker;
-    if (!(await typeCode(ctx, boxes, code, stillAsked))) return `${came}, but the box didn't keep all of it.`;
+    if (!(await typeCode(ctx, boxes, code, stillAsked))) return fromEmail ? msg("The code reached your Gmail, but the box didn't keep all of it.") : msg("Your phone sent the code, but the box didn't keep all of it.");
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    return `${came}, but I couldn't type it in (${err instanceof Error ? err.message : String(err)}).`;
+    const problem = err instanceof Error ? err.message : String(err);
+    return fromEmail ? msg("The code reached your Gmail, but I couldn't type it in ({problem}).", { problem }) : msg("Your phone sent the code, but I couldn't type it in ({problem}).", { problem });
   }
   if (email) Object.assign(email, { typedAt: Date.now(), typedFrom: from });
-  ctx.log(`Typed ${typedWords}`);
+  ctx.log(fromEmail ? msg("Typed the code from your email") : msg("Typed the code from your phone"));
   // A declared button the page no longer shows by its words (Eventbrite's "Submit", gone in a run
   // on 2026-10-17): the code is sent as a step with no declared button is, below.
   let confirmed = false;
@@ -258,7 +259,7 @@ export async function enterCode(ctx: AdapterContext, blockers: readonly SiteBloc
       confirmed = true;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      ctx.log("Couldn't find the site's button that sends the code by its words, so sending it with the button beside the box, else Enter");
+      ctx.log(msg("Couldn't find the site's button that sends the code by its words, so sending it with the button beside the box, else Enter"));
     }
   }
   // A code box of a bigger form, its other boxes still to fill, goes in with them: the run fills
@@ -280,16 +281,16 @@ export async function enterCode(ctx: AdapterContext, blockers: readonly SiteBloc
       sent = true;
       const button = await ctx.cdp.evaluate<string | null>(SEND_BUTTON(boxes[0]!, what?.selector));
       if (button) {
-        ctx.log("Sent the code with the button beside it");
+        ctx.log(msg("Sent the code with the button beside it"));
         await ctx.cdp.click(sel(button));
       } else if (await ctx.cdp.evaluate<boolean>(FOCUS_LAST(boxes.at(-1)!))) {
-        ctx.log("Sent the code with Enter, as its step has no button for it");
+        ctx.log(msg("Sent the code with Enter, as its step has no button for it"));
         await ctx.cdp.pressEnter();
       }
     }
   } while (Date.now() < deadline);
   if (email) email.typedAt = undefined;
-  return `I typed ${typedWords} and sent it, but the site still shows its code step, so the account isn't made.`;
+  return fromEmail ? msg("I typed the code from your email and sent it, but the site still shows its code step, so the account isn't made.") : msg("I typed the code from your phone and sent it, but the site still shows its code step, so the account isn't made.");
 }
 
 /**
@@ -312,13 +313,13 @@ async function stepGone(ctx: AdapterContext, boxes: string[], blockers: readonly
 }
 
 /** followEmailedLink's message once it has opened the link. */
-export const LINK_OPENED = "Sign-up sent, and the link it emailed you is open in the panel. Finish anything it asks there.";
+export const LINK_OPENED = msg("Sign-up sent, and the link it emailed you is open in the panel. Finish anything it asks there.");
 
 /** A password box a site's script shows as text, holding a password the site made up (WordPress's #pass1). */
 const REVEALED_PASSWORD = 'input[data-reveal][type="text"]';
 
 /** followEmailedLink's message once the page its link opened took the password (EmailedLink.setPassword). */
-export const PASSWORD_SET = "Sign-up sent, the link it emailed you was opened, and the password set.";
+export const PASSWORD_SET = msg("Sign-up sent, the link it emailed you was opened, and the password set.");
 
 /**
  * Once a sign-up whose site emails a link (EmailedLink) has been sent: waits for the email in
@@ -330,8 +331,8 @@ export const PASSWORD_SET = "Sign-up sent, the link it emailed you was opened, a
 export async function followEmailedLink(ctx: AdapterContext, setPassword?: RegExp): Promise<string | null> {
   if (ctx.email?.kind !== "link") return null;
   const read = await ctx.email.read();
-  if (!("found" in read)) return read.missing ? `Sign-up sent. ${read.missing} Open the link in that email yourself to finish the account.` : null;
-  ctx.log("Opening the link from your email");
+  if (!("found" in read)) return read.missing ? msg("Sign-up sent. {@missing} Open the link in that email yourself to finish the account.", { missing: read.missing }) : null;
+  ctx.log(msg("Opening the link from your email"));
   await ctx.cdp.goto(read.found);
   if (!setPassword) return LINK_OPENED;
   // WordPress's set-password page shows the password it generated in its box as text (#pass1,

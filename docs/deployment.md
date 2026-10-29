@@ -449,7 +449,9 @@ download from its CloudFront URL, and their installed apps update from it.
    its first start after updating to that version (never on a fresh install), and again from the
    sidebar's footer or **Help > What's New in OneProfile**; **Version history** (What's new's See
    all updates, the footer, or **Help > Version History**) shows every version's. The script, and
-   `npm test`, refuse a version without them, and `npm test` a version skipped.
+   `npm test`, refuse a version without them, and `npm test` a version skipped. Each note is said
+   in every language the app offers too, in `src/shared/locales/releaseNotes.ts`: `npm test`
+   refuses a note without them (docs/translations.md).
 2. Merge it to master, then **Actions > Release the app > Run workflow**: branch `master`, the
    environment, and its name typed again (`.github/workflows/release.yml`). With the
    environment's releaser role (section 15), it runs `npm run release` as below twice, each in a

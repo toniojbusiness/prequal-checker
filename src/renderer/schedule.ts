@@ -1,3 +1,4 @@
+import { t, formatDate, formatList, formatTime, localize, tn } from "../shared/i18n";
 import type { Api, ProfilesView, Schedule, ScheduledPass, ScheduledRun, ScheduleView, SiteSection } from "../shared/types";
 import { tally } from "./text";
 
@@ -5,7 +6,7 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
 
 /** The note beside a Sites at once choice: its most is this computer's, `max`. */
 export function parallelNote(max: number): string {
-  return `Up to ${max} on this computer, from its memory and processor`;
+  return t("Up to {count} on this computer, from its memory and processor", { count: max });
 }
 
 /** The time a new schedule is set for: overnight. */
@@ -44,41 +45,43 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
 
   const going = () => !!view.last && !view.last.endedAt && !view.last.interrupted;
   /** A time as the sidebar says it, never wrapped before its AM or PM. */
-  const timeOf = (iso: string) => options.timeOf(iso).replace(/ (AM|PM)$/, "\u00a0$1");
+  const timeOf = (iso: string) => options.timeOf(iso);
 
   /** "today at 2:00 AM", "tomorrow at 2:00 AM", or "Oct 18 at 2:00 AM". */
   function whenOf(iso: string): string {
     const date = new Date(iso);
-    const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/ (AM|PM)$/, "\u00a0$1");
+    const time = formatTime(date);
     const day = (offset: number) => {
       const d = new Date();
       d.setDate(d.getDate() + offset);
       return d.toDateString();
     };
-    if (date.toDateString() === day(0)) return `today at ${time}`;
-    if (date.toDateString() === day(1)) return `tomorrow at ${time}`;
-    return `${date.toLocaleDateString([], { month: "short", day: "numeric" })} at ${time}`;
+    if (date.toDateString() === day(0)) return t("today at {time}", { time });
+    if (date.toDateString() === day(1)) return t("tomorrow at {time}", { time });
+    return t("{day} at {time}", { day: formatDate(date, { month: "short", day: "numeric" }), time });
   }
 
   /** "2:00 AM", from "02:00". */
   function clockOf(time: string): string {
     const [hours, minutes] = time.split(":").map(Number);
-    return new Date(2000, 0, 1, hours, minutes).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/ (AM|PM)$/, "\u00a0$1");
+    return formatTime(new Date(2000, 0, 1, hours, minutes));
   }
 
   /** The profiles' names it runs, those still saved: all of them by name, or how many. */
   function profileNames(schedule: Schedule): string {
     const names = options.profiles().profiles.filter((p) => schedule.profiles.includes(p.id)).map((p) => p.name);
-    return names.length > 2 ? `${names.length} profiles` : names.join(" and ");
+    return names.length > 2 ? tn(names.length, "{n} profile", "{n} profiles") : formatList(names);
   }
 
   /** What it runs: "Prequalification and Sign-ups for Sam, 2 at once", "Sign-ups for Sam and Alex at the same time, 8 at once". */
   function whatOf(schedule: Schedule): string {
     const sections = schedule.sections.map((s) => options.title(s));
-    const listed = sections.length > 1 ? `${sections.slice(0, -1).join(", ")} and ${sections.at(-1)}` : sections[0] ?? "";
+    const listed = formatList(sections);
     const many = options.profiles().profiles.length > 1;
-    const together = schedule.together && schedule.profiles.length > 1 ? " at the same time" : "";
-    return `${listed}${many ? ` for ${profileNames(schedule) || "no saved profile"}${together}` : ""}${schedule.parallel > 1 ? `, ${schedule.parallel} at once` : ""}`;
+    const together = schedule.together && schedule.profiles.length > 1;
+    const who = profileNames(schedule) || t("no saved profile");
+    const what = !many ? listed : together ? t("{sections} for {profiles} at the same time", { sections: listed, profiles: who }) : t("{sections} for {profiles}", { sections: listed, profiles: who });
+    return schedule.parallel > 1 ? t("{what}, {count} at once", { what, count: schedule.parallel }) : what;
   }
 
   /** A pass by its section, and profile where there are several. */
@@ -90,11 +93,11 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
   function totals(run: ScheduledRun): string[] {
     const sum = (key: "done" | "needsYou" | "failed" | "skipped" | "retried") => run.passes.reduce((n, p) => n + (p[key] ?? 0), 0);
     const parts = [
-      ...(sum("done") ? [`${sum("done")} done`] : []),
-      ...(sum("needsYou") ? [`${sum("needsYou")} ${sum("needsYou") === 1 ? "needs" : "need"} you`] : []),
-      ...(sum("failed") ? [`${sum("failed")} failed`] : []),
-      ...(sum("skipped") ? [`${sum("skipped")} skipped`] : []),
-      ...(sum("retried") ? [`${sum("retried")} retried`] : []),
+      ...(sum("done") ? [tn(sum("done"), "{n} done", "{n} done")] : []),
+      ...(sum("needsYou") ? [tn(sum("needsYou"), "{n} needs you", "{n} need you")] : []),
+      ...(sum("failed") ? [tn(sum("failed"), "{n} failed", "{n} failed")] : []),
+      ...(sum("skipped") ? [tn(sum("skipped"), "{n} skipped", "{n} skipped")] : []),
+      ...(sum("retried") ? [tn(sum("retried"), "{n} retried", "{n} retried")] : []),
     ];
     return parts;
   }
@@ -103,7 +106,7 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
   function notes(run: ScheduledRun): HTMLElement | null {
     const said = run.passes.filter((p) => p.note);
     if (!said.length) return null;
-    return h("ul", { className: "schedule-notes" }, ...said.map((p) => h("li", {}, h("strong", { textContent: `${passName(p)}: ` }), p.note!)));
+    return h("ul", { className: "schedule-notes" }, ...said.map((p) => h("li", {}, h("strong", { textContent: `${passName(p)}: ` }), localize(p.note!))));
   }
 
   function render(): void {
@@ -113,16 +116,16 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
     const pill = $("schedule-state");
     pill.hidden = !schedule && !isGoing;
     pill.className = `pill schedule-state ${isGoing ? "yolo-running" : "yolo-queued"}`;
-    pill.textContent = isGoing ? "Running" : schedule?.repeat === "daily" ? "Every day" : "Once";
+    pill.textContent = isGoing ? t("Running") : schedule?.repeat === "daily" ? t("Every day") : t("Once");
     const stop = $("schedule-stop") as HTMLButtonElement;
     stop.hidden = !isGoing;
     stop.disabled = !!last?.stopping;
-    stop.textContent = last?.stopping ? "Stopping" : "Stop";
-    stop.title = "Ends the scheduled run: its YOLO run after the sites running, and any wait to run failed sites again";
+    stop.textContent = last?.stopping ? t("Stopping") : t("Stop");
+    stop.title = t("Ends the scheduled run: its YOLO run after the sites running, and any wait to run failed sites again");
     const edit = $("schedule-edit") as HTMLButtonElement;
     edit.hidden = editing;
-    edit.textContent = schedule ? "Edit" : "Schedule";
-    edit.title = schedule ? "Changes or removes the scheduled run" : "Schedules a YOLO run for a time of day";
+    edit.textContent = schedule ? t("Edit") : t("Schedule");
+    edit.title = schedule ? t("Changes or removes the scheduled run") : t("Schedules a YOLO run for a time of day");
 
     const next = $("schedule-next");
     if (isGoing && last) {
@@ -131,32 +134,34 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
       const pass = running[0];
       const many = options.profiles().profiles.length > 1;
       const names = running.map((p) => p.name);
-      const who = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : pass?.name;
+      const who = names.length > 1 ? formatList(names) : pass?.name ?? "";
       // Counted by section where its profiles run at the same time, by pass otherwise.
       const steps = running.length > 1 ? [...new Set(last.passes.map((p) => p.section))] : last.passes;
       const at = running.length > 1 ? (steps as SiteSection[]).indexOf(pass!.section) : last.passes.indexOf(pass!);
       next.textContent = last.retryAt
-        ? `Started ${timeOf(last.dueAt)}. Its failed sites run again at ${timeOf(last.retryAt)}.`
-        : pass ? `Started ${timeOf(last.dueAt)}: ${options.title(pass.section)}${many ? ` for ${who}` : ""}, ${at + 1} of ${steps.length}.` : `Started ${timeOf(last.dueAt)}.`;
+        ? t("Started {when}. Its failed sites run again at {retry}.", { when: timeOf(last.dueAt), retry: timeOf(last.retryAt) })
+        : pass ? (many ? t("Started {when}: {section} for {profiles}, {at} of {total}.", { when: timeOf(last.dueAt), section: options.title(pass.section), profiles: who, at: at + 1, total: steps.length })
+          : t("Started {when}: {section}, {at} of {total}.", { when: timeOf(last.dueAt), section: options.title(pass.section), at: at + 1, total: steps.length }))
+        : t("Started {when}.", { when: timeOf(last.dueAt) });
     } else if (schedule) {
       next.textContent = view.next
-        ? `Next run ${whenOf(view.next)}: ${whatOf(schedule)}.`
-        : `Ran once at ${clockOf(schedule.time)}: ${whatOf(schedule)}. Edit it to run again.`;
+        ? t("Next run {when}: {what}.", { when: whenOf(view.next), what: whatOf(schedule) })
+        : t("Ran once at {time}: {what}. Edit it to run again.", { time: clockOf(schedule.time), what: whatOf(schedule) });
     } else {
-      next.textContent = "No YOLO run is scheduled. Schedule one for when you're away, overnight say, and OneProfile starts it then if it's open.";
+      next.textContent = t("No YOLO run is scheduled. Schedule one for when you're away, overnight say, and OneProfile starts it then if it's open.");
     }
 
     const shown = $("schedule-last");
     // While one goes on, its tally so far; after, the last one's.
     shown.hidden = !last || editing || (isGoing && !totals(last).length);
     if (last) {
-      const when = last.missed ? `Missed ${timeOf(last.dueAt)}: OneProfile wasn't open then, or the computer was asleep.`
-        : last.interrupted ? `Last run ${timeOf(last.dueAt)}; the app closed before it ended`
-        : isGoing ? "So far" : `Last run ${timeOf(last.dueAt)}`;
+      const when = last.missed ? t("Missed {when}: OneProfile wasn't open then, or the computer was asleep.", { when: timeOf(last.dueAt) })
+        : last.interrupted ? t("Last run {when}; the app closed before it ended", { when: timeOf(last.dueAt) })
+        : isGoing ? t("So far") : t("Last run {when}", { when: timeOf(last.dueAt) });
       const parts = last.missed ? [] : totals(last);
       shown.replaceChildren(
-        tally([when, ...(parts.length || isGoing || last.note || last.missed ? parts : ["no site ran"])]),
-        ...(last.note && !isGoing ? [`. ${last.note}`] : []),
+        tally([when, ...(parts.length || isGoing || last.note || last.missed ? parts : [t("no site ran")])]),
+        ...(last.note && !isGoing ? [`. ${localize(last.note)}`] : []),
       );
       const said = editing ? null : notes(last);
       if (said) shown.append(said);
@@ -180,20 +185,20 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
     const schedule = view.schedule;
     const { profiles, active } = options.profiles();
     const sections = options.sections();
-    const sectionPicks = picks("scheduleSection", "Sections", sections.map((s) => [s, options.title(s)]), schedule?.sections ?? [options.section()]);
+    const sectionPicks = picks("scheduleSection", t("Sections"), sections.map((s) => [s, options.title(s)]), schedule?.sections ?? [options.section()]);
     // One profile: it's the one; several: those it runs, the one in use to start with.
-    const profilePicks = profiles.length > 1 ? picks("scheduleProfile", "Profiles", profiles.map((p) => [p.id, p.name]), schedule?.profiles ?? [active]) : null;
+    const profilePicks = profiles.length > 1 ? picks("scheduleProfile", t("Profiles"), profiles.map((p) => [p.id, p.name]), schedule?.profiles ?? [active]) : null;
     const time = h("input", { type: "time", name: "scheduleTime", value: schedule?.time ?? DEFAULT_TIME, required: true });
     const repeat = h("select", { name: "scheduleRepeat" },
-      h("option", { value: "daily", textContent: "Every day" }),
-      h("option", { value: "once", textContent: "Once" }));
+      h("option", { value: "daily", textContent: t("Every day") }),
+      h("option", { value: "once", textContent: t("Once") }));
     repeat.value = schedule?.repeat ?? "daily";
-    const parallel = h("select", { className: "theme", name: "scheduleParallel", title: "How many sites each YOLO run takes at the same time: the first shows in the panel, the others run beside it, unseen." },
+    const parallel = h("select", { className: "theme", name: "scheduleParallel", title: t("How many sites each YOLO run takes at the same time: the first shows in the panel, the others run beside it, unseen.") },
       ...Array.from({ length: options.maxParallel() }, (_, i) => h("option", { value: String(i + 1), textContent: String(i + 1) })));
     parallel.value = String(schedule?.parallel ?? 1);
     // With several profiles picked: theirs at the same time, sharing Sites at once, or one after another.
     const together = profilePicks
-      ? h("label", { className: "include-done wide" }, h("input", { type: "checkbox", name: "scheduleTogether", checked: !!schedule?.together }), h("span", { textContent: "Run the profiles at the same time, sharing Sites at once" }))
+      ? h("label", { className: "include-done wide" }, h("input", { type: "checkbox", name: "scheduleTogether", checked: !!schedule?.together }), h("span", { textContent: t("Run the profiles at the same time, sharing Sites at once") }))
       : null;
     const parallelNoteEl = h("span", { className: "parallel-note" });
     const togetherBox = together?.querySelector("input");
@@ -202,7 +207,7 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
       const several = !!profilePicks && profilePicks.querySelectorAll("input:checked").length > 1;
       if (together) together.hidden = !several;
       const shared = several && !!togetherBox?.checked;
-      parallelNoteEl.textContent = shared ? `${parallelNote(options.maxParallel())}, split evenly between the profiles` : parallelNote(options.maxParallel());
+      parallelNoteEl.textContent = shared ? t("{note}, split evenly between the profiles", { note: parallelNote(options.maxParallel()) }) : parallelNote(options.maxParallel());
       // Each profile takes at least one at once.
       const picked = profilePicks?.querySelectorAll("input:checked").length ?? 1;
       if (shared && Number(parallel.value) < picked) parallel.value = String(Math.min(picked, options.maxParallel()));
@@ -215,25 +220,25 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
     });
     showTogether();
     const login = view.loginItems
-      ? h("label", { className: "include-done wide" }, h("input", { type: "checkbox", name: "scheduleLogin", checked: view.openAtLogin }), h("span", { textContent: "Open OneProfile at login" }))
+      ? h("label", { className: "include-done wide" }, h("input", { type: "checkbox", name: "scheduleLogin", checked: view.openAtLogin }), h("span", { textContent: t("Open OneProfile at login") }))
       : null;
     const error = h("div", { className: "form-error", role: "alert", hidden: true });
-    const remove = h("button", { className: "link danger", type: "button", textContent: "Remove schedule", hidden: !schedule });
-    const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
-    const save = h("button", { className: "primary", type: "submit", textContent: schedule ? "Save changes" : "Schedule" });
+    const remove = h("button", { className: "link danger", type: "button", textContent: t("Remove schedule"), hidden: !schedule });
+    const cancel = h("button", { className: "secondary", type: "button", textContent: t("Cancel") });
+    const save = h("button", { className: "primary", type: "submit", textContent: schedule ? t("Save changes") : t("Schedule") });
     form.replaceChildren(
       sectionPicks,
       ...(profilePicks ? [profilePicks] : []),
-      h("label", { className: "field" }, h("span", { textContent: "Time" }), time),
-      h("label", { className: "field" }, h("span", { textContent: "Repeat" }), repeat),
+      h("label", { className: "field" }, h("span", { textContent: t("Time") }), time),
+      h("label", { className: "field" }, h("span", { textContent: t("Repeat") }), repeat),
       ...(together ? [together] : []),
-      h("label", { className: "parallel wide" }, h("span", { textContent: "Sites at once" }), parallel, parallelNoteEl),
+      h("label", { className: "parallel wide" }, h("span", { textContent: t("Sites at once") }), parallel, parallelNoteEl),
       h(
         "ul",
         { className: "confirm-list schedule-rules" },
-        h("li", { textContent: "Each section runs as a YOLO run you start would, of its sites not done yet, one profile after another, or with several profiles at the same time, all of theirs at once. Your plan's rules apply: on OneProfile Run, each profile's run is charged as it starts." }),
-        h("li", { textContent: "Sites that failed are run once more, 15 minutes after. A bot check, or a site that needs you, stays as it is." }),
-        h("li", { textContent: "OneProfile must be open at that time; it keeps the computer awake while it runs." }),
+        h("li", { textContent: t("Each section runs as a YOLO run you start would, of its sites not done yet, one profile after another, or with several profiles at the same time, all of theirs at once. Your plan's rules apply: on OneProfile Run, each profile's run is charged as it starts.") }),
+        h("li", { textContent: t("Sites that failed are run once more, 15 minutes after. A bot check, or a site that needs you, stays as it is.") }),
+        h("li", { textContent: t("OneProfile must be open at that time; it keeps the computer awake while it runs.") }),
       ),
       ...(login ? [login] : []),
       error,
@@ -253,7 +258,7 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
     cancel.addEventListener("click", closeForm);
     remove.addEventListener("click", () => {
       void api.removeSchedule().then((next) => {
-        options.log("The scheduled run was removed.");
+        options.log(t("The scheduled run was removed."));
         closeForm();
         show(next);
       }, fail);
@@ -274,7 +279,7 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
           let next = await api.saveSchedule(asked);
           const open = form.querySelector<HTMLInputElement>("input[name=scheduleLogin]");
           if (open && open.checked !== next.openAtLogin) next = await api.setOpenAtLogin(open.checked);
-          options.log(next.next ? `A YOLO run is scheduled ${whenOf(next.next)}.` : "The scheduled run was saved.");
+          options.log(next.next ? t("A YOLO run is scheduled {when}.", { when: whenOf(next.next) }) : t("The scheduled run was saved."));
           closeForm();
           show(next);
         } catch (err) {
@@ -295,7 +300,8 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
     const ended = next.last?.endedAt;
     if (ended && ended !== lastEnded && lastEnded !== undefined && next.last && !next.last.missed) {
       const parts = totals(next.last);
-      options.log(`Scheduled run ${next.last.note ? "ended" : "done"}: ${parts.length ? parts.join(", ") : "no site ran"}.${next.last.note ? ` ${next.last.note}` : ""}`, !!next.last.note);
+      const what = parts.length ? parts.join(", ") : t("no site ran");
+      options.log(next.last.note ? t("Scheduled run ended: {what}. {note}", { what, note: localize(next.last.note) }) : t("Scheduled run done: {what}.", { what }), !!next.last.note);
     }
     lastEnded = ended ?? "";
     render();

@@ -1,3 +1,4 @@
+import { msg, msgn } from "../../shared/i18n";
 import { boxKey, type BoxKey, codeKey, computerProofOf, newMessageId, newPairId, newPairingCode, newPairingKeys, open, PAIRING_MS, pairKeysOf, phoneProofOf, proofHolds, proofOf, Received, seal, shownCode } from "../../shared/phoneCrypto";
 import { commandOf, type ComputerMessage, type PhoneCommand, type PhoneShare, type PromptView, type QuestionAsked, type StateMessage, type YoloPlanView } from "../../shared/phoneProtocol";
 import { RelayClient, type RelayFrame, type RelayOptions } from "../../shared/relayClient";
@@ -74,13 +75,13 @@ export interface RemoteDeps {
 }
 
 /** Why a phone's command isn't acted on, while remote control is off. */
-export const REMOTE_OFF = "Remote control is off on this computer. Turn it on in OneProfile's Phone card to start or stop runs from your phone.";
+export const REMOTE_OFF = msg("Remote control is off on this computer. Turn it on in OneProfile's Phone card to start or stop runs from your phone.");
 
 /** A backend error, in the user's words, for the Phone card: null for one that passes by itself (this computer not registered yet, as it signs in). */
 function problemOf(err: unknown): string | null {
   if (err instanceof ApiError && err.code === "device_unregistered") return null;
-  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "OneProfile's servers couldn't be reached, so your phones can't be listed now. It tries again in a moment.";
-  return `Your phones couldn't be listed just now (${err instanceof ApiError && err.code ? err.code : err instanceof Error ? err.message : String(err)}). It tries again in a moment.`;
+  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return msg("OneProfile's servers couldn't be reached, so your phones can't be listed now. It tries again in a moment.");
+  return msg("Your phones couldn't be listed just now ({problem}). It tries again in a moment.", { problem: err instanceof ApiError && err.code ? err.code : err instanceof Error ? err.message : String(err) });
 }
 
 /** How soon the paired phones are asked for again after the backend couldn't say. */
@@ -214,7 +215,7 @@ export class RemoteControl {
 
   /** Turns remote control on or off; the phones watching are told. */
   setRemote(on: boolean): PhoneView {
-    if (!this.account) throw new Error("Sign in to use your phone with OneProfile.");
+    if (!this.account) throw new Error(msg("Sign in to use your phone with OneProfile."));
     this.kept.remote = on;
     this.save();
     this.changed(0);
@@ -229,9 +230,9 @@ export class RemoteControl {
   async pair(): Promise<PhoneView> {
     const phone = this.deps.phone();
     const base = this.deps.host.phoneUrl();
-    if (!phone || !base) throw new Error("This build of OneProfile has no backend to pair a phone with.");
-    if (!this.account) throw new Error("Sign in to pair a phone.");
-    if (this.kept.pairs.length >= this.max) throw new Error(`This computer has ${this.max} phones paired. Unpair one to pair another.`);
+    if (!phone || !base) throw new Error(msg("This build of OneProfile has no backend to pair a phone with."));
+    if (!this.account) throw new Error(msg("Sign in to pair a phone."));
+    if (this.kept.pairs.length >= this.max) throw new Error(msgn(this.max, "This computer has {n} phone paired. Unpair it to pair another.", "This computer has {n} phones paired. Unpair one to pair another."));
     if (this.pairing) this.pairing.cancelled = true;
     const code = newPairingCode();
     const pairId = newPairId();
@@ -269,7 +270,7 @@ export class RemoteControl {
     while (!pairing.cancelled) {
       await new Promise((resolve) => setTimeout(resolve, this.deps.pollMs ?? 2000));
       if (pairing.cancelled) return;
-      if (this.now() > until) return fail("The code expired before a phone used it. Pair again for a new one.");
+      if (this.now() > until) return fail(msg("The code expired before a phone used it. Pair again for a new one."));
       let offer: Awaited<ReturnType<PhoneService["pairing"]>>;
       try {
         offer = await phone.pairing();
@@ -277,14 +278,14 @@ export class RemoteControl {
         continue;
       }
       if (pairing.cancelled) return;
-      if (!offer || offer.pairId !== pairing.pairId) return fail("The pairing was cancelled, or another computer started one. Pair again.");
+      if (!offer || offer.pairId !== pairing.pairId) return fail(msg("The pairing was cancelled, or another computer started one. Pair again."));
       if (!offer.phone) continue;
       Object.assign(pairing, { phase: "checking" });
       this.show();
       const theirs = offer.phone;
       if (!(await proofHolds(key, phoneProofOf(pairing.pairId, mine.publicKey, theirs.key), theirs.proof))) {
         await phone.cancel().catch(() => undefined);
-        return fail("The phone's code didn't match this computer's, so it wasn't paired. Pair again, and type the code exactly as shown.");
+        return fail(msg("The phone's code didn't match this computer's, so it wasn't paired. Pair again, and type the code exactly as shown."));
       }
       try {
         const keys = await pairKeysOf(mine, theirs.key, pairing.pairId, key, mine.publicKey, theirs.key);
@@ -296,9 +297,9 @@ export class RemoteControl {
       } catch (err) {
         this.kept.pairs = this.kept.pairs.filter((p) => p.pairId !== pairing.pairId);
         this.save();
-        return fail(`The phone couldn't be paired: ${err instanceof Error ? err.message : String(err)}`);
+        return fail(msg("The phone couldn't be paired: {problem}", { problem: err instanceof Error ? err.message : String(err) }));
       }
-      Object.assign(pairing, { phase: "paired", message: `${theirs.label} is paired. Open OneProfile on it to watch and start runs.` });
+      Object.assign(pairing, { phase: "paired", message: msg("{phone} is paired. Open OneProfile on it to watch and start runs.", { phone: theirs.label }) });
       this.deps.host.log(`PHONE paired ${theirs.label}`);
       this.relay.restart();
       this.show();
@@ -309,7 +310,7 @@ export class RemoteControl {
   /** Unpairs a phone: on the backend (which tells it), and here, its keys forgotten. */
   async unpair(pairId: string): Promise<PhoneView> {
     const phone = this.deps.phone();
-    if (!phone) throw new Error("This build of OneProfile has no backend.");
+    if (!phone) throw new Error(msg("This build of OneProfile has no backend."));
     await phone.unpair(pairId);
     this.dropPair(pairId);
     return this.view();
@@ -416,7 +417,7 @@ export class RemoteControl {
       this.show();
     }
     const command = commandOf(message);
-    if (!command) return this.send(pair, { t: "done", re: message.id, ok: false, error: "This computer's OneProfile didn't understand that. Update OneProfile on the computer." });
+    if (!command) return this.send(pair, { t: "done", re: message.id, ok: false, error: msg("This computer's OneProfile didn't understand that. Update OneProfile on the computer.") });
     await this.handle(pair, command, message.id);
   }
 
@@ -454,15 +455,15 @@ export class RemoteControl {
         case "answer":
         case "skip": {
           const prompt = this.prompts.get(command.prompt);
-          if (!prompt) throw new Error("The run isn't waiting on that any more.");
+          if (!prompt) throw new Error(msg("The run isn't waiting on that any more."));
           if (command.t === "skip") {
-            if (!prompt.view.canSkip) throw new Error("That can't be set aside from the phone.");
+            if (!prompt.view.canSkip) throw new Error(msg("That can't be set aside from the phone."));
             prompt.resolve({ skip: true });
           } else if (command.code !== undefined) {
-            if (prompt.view.kind !== "code") throw new Error("The run isn't waiting on a code.");
+            if (prompt.view.kind !== "code") throw new Error(msg("The run isn't waiting on a code."));
             prompt.resolve({ code: command.code });
           } else if (command.answers) {
-            if (prompt.view.kind !== "question") throw new Error("The run isn't waiting on questions.");
+            if (prompt.view.kind !== "question") throw new Error(msg("The run isn't waiting on questions."));
             prompt.resolve({ answers: command.answers });
           }
           this.prompts.delete(command.prompt);

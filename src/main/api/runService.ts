@@ -1,3 +1,4 @@
+import { msg } from "../../shared/i18n";
 import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -146,7 +147,7 @@ export class RunService {
     if (!api || !this.options.signedIn()) return UNCHARGED;
     // The person couldn't be claimed (the backend not reached): as if the run couldn't be said.
     if (!run.fingerprint) {
-      if (this.options.plan() === "run") throw new Error(`This run didn't start: ${problemOf(new ApiError("network", "unreached"))}`);
+      if (this.options.plan() === "run") throw new Error(msg("This run didn't start: {@why}", { why: problemOf(new ApiError("network", "unreached")) }));
       return UNCHARGED;
     }
     // The run whose payment the customer was asked to confirm, started again: its own id, so the payment confirmed is its charge.
@@ -162,15 +163,15 @@ export class RunService {
         if (refused.problem.action === "confirm-payment" && refused.url) this.confirming = { ...run, runId, url: refused.url };
         else this.confirming = null;
         this.show(refused.problem);
-        throw new Error(`This run didn't start. ${refused.problem.text}`);
+        throw new Error(msg("This run didn't start. {@why}", { why: refused.problem.text }));
       }
       if (failure instanceof ApiError && (failure.code === "run_refunded" || failure.code === "run_ended")) {
         this.confirming = null;
-        throw new Error("This run didn't start: it ended before its first site, and its payment was refunded or never taken. Start it again.");
+        throw new Error(msg("This run didn't start: it ended before its first site, and its payment was refunded or never taken. Start it again."));
       }
       // Any plan's: the profile is a person the account hasn't claimed (edited into one past the plan's).
-      if (failure instanceof ApiError && failure.code === "profile_not_claimed") throw new Error(`This run didn't start: ${NOT_CLAIMED}`);
-      if (this.options.plan() === "run") throw new Error(`This run didn't start: ${problemOf(failure)}`);
+      if (failure instanceof ApiError && failure.code === "profile_not_claimed") throw new Error(msg("This run didn't start: {@why}", { why: NOT_CLAIMED }));
+      if (this.options.plan() === "run") throw new Error(msg("This run didn't start: {@why}", { why: problemOf(failure) }));
       return UNCHARGED;
     }
     this.confirming = null;
@@ -190,8 +191,8 @@ export class RunService {
       await this.say(this.api!, `/runs/${runId}/begin`, {}, BEGIN_TIMEOUT_MS);
       this.options.billed?.();
     } catch (failure) {
-      if (failure instanceof ApiError && failure.code === "run_refunded") throw new Error("This run stopped before its first site: its payment was refunded, as it hadn't started. Start it again.");
-      throw new Error(`This run stopped before its first site: ${problemOf(failure)} Start it again: within 24 hours it starts without another charge, and a run whose first site never starts is refunded.`);
+      if (failure instanceof ApiError && failure.code === "run_refunded") throw new Error(msg("This run stopped before its first site: its payment was refunded, as it hadn't started. Start it again."));
+      throw new Error(msg("This run stopped before its first site: {@why} Start it again: within 24 hours it starts without another charge, and a run whose first site never starts is refunded.", { why: problemOf(failure) }));
     }
   }
 
@@ -264,7 +265,7 @@ function sameRun(a: RunAsk, b: RunAsk): boolean {
 }
 
 /** Why a run or a sign-up can't start for a profile whose person the account didn't claim: edited into another person past the plan's. */
-export const NOT_CLAIMED = "this profile is now a person your plan doesn't cover. Replace a person from your Account, or change the profile back.";
+export const NOT_CLAIMED = msg("this profile is now a person your plan doesn't cover. Replace a person from your Account, or change the profile back.");
 
 /** Whether `err` may pass by itself (no answer, too many requests at once, or the backend's own failure), so saying it again may get one. */
 function passing(err: unknown): boolean {
@@ -278,43 +279,43 @@ function refusalOf(err: unknown): { problem: RunPaymentView; url: string | null 
   if (err.code === "payment_needs_authentication") {
     const url = typeof err.details.url === "string" && /^https:\/\//.test(err.details.url) ? err.details.url : null;
     return {
-      problem: { kind: "authentication", title: "Confirm this run's payment", text: "Your card's bank asks you to confirm this payment. Confirm it on Stripe's page, then start the run again: it starts on the payment you confirmed.", action: "confirm-payment" },
+      problem: { kind: "authentication", title: msg("Confirm this run's payment"), text: msg("Your card's bank asks you to confirm this payment. Confirm it on Stripe's page, then start the run again: it starts on the payment you confirmed."), action: "confirm-payment" },
       url,
     };
   }
   if (err.code === "payment_method_missing") {
-    return { problem: { kind: "no-card", title: "Add a card for OneProfile Run", text: "There's no card on your account for OneProfile Run, which charges each run as it starts. Add one, then start the run again.", action: "update-card" }, url: null };
+    return { problem: { kind: "no-card", title: msg("Add a card for OneProfile Run"), text: msg("There's no card on your account for OneProfile Run, which charges each run as it starts. Add one, then start the run again."), action: "update-card" }, url: null };
   }
-  const why = said ?? "Your card was declined.";
-  return { problem: { kind: "declined", title: "Card declined", text: `${why.replace(/\.$/, "")}, so nothing was charged. Update your card, then start the run again.`, action: "update-card" }, url: null };
+  const why = said ?? msg("Your card was declined.");
+  return { problem: { kind: "declined", title: msg("Card declined"), text: msg("{@why}, so nothing was charged. Update your card, then start the run again.", { why: why.replace(/\.$/, "") }), action: "update-card" }, url: null };
 }
 
 /** Why a run on OneProfile Run couldn't be said, in words. */
 function problemOf(err: unknown): string {
-  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "OneProfile's server couldn't be reached, and OneProfile Run charges each run before it starts. Check your internet connection and try again.";
-  if (err instanceof ApiError && err.code === "account_expired") return "your OneProfile plan has ended. Choose a plan to keep running sites.";
-  if (err instanceof ApiError && err.code === "account_disabled") return "this account is turned off.";
-  if (err instanceof ApiError && err.code === "terms_required") return "accept the Terms of Service and Privacy Policy first.";
-  if (err instanceof ApiError && (err.code === "session_in_use" || err.code === "session_taken_over")) return "OneProfile is in use on another computer.";
-  if (err instanceof ApiError && (err.code === "device_unregistered" || err.code === "review_required")) return "this computer isn't one of your account's computers yet. Sign in on it again.";
-  return "OneProfile's server couldn't take it, and OneProfile Run charges each run before it starts. Try again in a moment.";
+  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return msg("OneProfile's server couldn't be reached, and OneProfile Run charges each run before it starts. Check your internet connection and try again.");
+  if (err instanceof ApiError && err.code === "account_expired") return msg("your OneProfile plan has ended. Choose a plan to keep running sites.");
+  if (err instanceof ApiError && err.code === "account_disabled") return msg("this account is turned off.");
+  if (err instanceof ApiError && err.code === "terms_required") return msg("accept the Terms of Service and Privacy Policy first.");
+  if (err instanceof ApiError && (err.code === "session_in_use" || err.code === "session_taken_over")) return msg("OneProfile is in use on another computer.");
+  if (err instanceof ApiError && (err.code === "device_unregistered" || err.code === "review_required")) return msg("this computer isn't one of your account's computers yet. Sign in on it again.");
+  return msg("OneProfile's server couldn't take it, and OneProfile Run charges each run before it starts. Try again in a moment.");
 }
 
 /** Why a trial's sign-up can't run, in words. */
 function trialProblemOf(err: unknown): string {
   if (err instanceof ApiError && err.code === "trial_signups_used") return TRIAL_USED_UP;
-  if (err instanceof ApiError && err.code === "profile_not_claimed") return `This sign-up didn't start: ${NOT_CLAIMED}`;
-  if (err instanceof ApiError && err.code === "account_expired") return "Your free trial is over. Choose a plan to keep using OneProfile.";
-  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "OneProfile's server couldn't be reached to count this sign-up, and your free trial counts each one. Check your internet connection and try again.";
-  if (err instanceof ApiError && err.code === "account_disabled") return "This account is turned off.";
-  if (err instanceof ApiError && err.code === "terms_required") return "Accept the Terms of Service and Privacy Policy first.";
-  if (err instanceof ApiError && (err.code === "session_in_use" || err.code === "session_taken_over")) return "OneProfile is in use on another computer.";
-  if (err instanceof ApiError && (err.code === "device_unregistered" || err.code === "review_required")) return "This computer isn't one of your account's computers yet. Sign in on it again.";
-  return "OneProfile's server couldn't count this sign-up, and your free trial counts each one. Try again in a moment.";
+  if (err instanceof ApiError && err.code === "profile_not_claimed") return msg("This sign-up didn't start: {@why}", { why: NOT_CLAIMED });
+  if (err instanceof ApiError && err.code === "account_expired") return msg("Your free trial is over. Choose a plan to keep using OneProfile.");
+  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return msg("OneProfile's server couldn't be reached to count this sign-up, and your free trial counts each one. Check your internet connection and try again.");
+  if (err instanceof ApiError && err.code === "account_disabled") return msg("This account is turned off.");
+  if (err instanceof ApiError && err.code === "terms_required") return msg("Accept the Terms of Service and Privacy Policy first.");
+  if (err instanceof ApiError && (err.code === "session_in_use" || err.code === "session_taken_over")) return msg("OneProfile is in use on another computer.");
+  if (err instanceof ApiError && (err.code === "device_unregistered" || err.code === "review_required")) return msg("This computer isn't one of your account's computers yet. Sign in on it again.");
+  return msg("OneProfile's server couldn't count this sign-up, and your free trial counts each one. Try again in a moment.");
 }
 
 /** Why a sign-up can't start once the trial's sign-ups are all used. */
-export const TRIAL_USED_UP = "You've used your free trial's 30 sign-ups. Choose a plan to keep signing up.";
+export const TRIAL_USED_UP = msg("You've used your free trial's 30 sign-ups. Choose a plan to keep signing up.");
 
 function saved(file: string): Buffer | undefined {
   try {

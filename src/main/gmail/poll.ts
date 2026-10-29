@@ -1,3 +1,4 @@
+import { msgn } from "../../shared/i18n";
 /**
  * How a run's wait for an email looks in Gmail: at once, then every POLL_MS until the wait's end.
  * Each look is a search and the new messages it finds (5 quota units each), so even six sites
@@ -12,9 +13,9 @@ export const WAIT_MS = 45_000;
 /** WAIT_MS in words, for the run's log and the hand-off: "45 seconds". */
 export function waitWords(ms = WAIT_MS): string {
   const seconds = Math.round(ms / 1000);
-  if (seconds % 60) return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  if (seconds % 60) return msgn(seconds, "{n} second", "{n} seconds");
   const minutes = seconds / 60;
-  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  return msgn(minutes, "{n} minute", "{n} minutes");
 }
 
 /** The first wait after Gmail says it is asked too often, doubling each time it says so again, to BUSY_MAX_MS. */

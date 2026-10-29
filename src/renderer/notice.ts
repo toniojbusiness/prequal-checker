@@ -1,3 +1,4 @@
+import { t } from "../shared/i18n";
 import type { Api, NoticeView } from "../shared/types";
 
 /** Where the dismissed notice is kept, so it stays hidden from one start to the next. */
@@ -34,7 +35,7 @@ export function initNotice(api: Api, bar: HTMLElement, storage: Storage, resized
       link.hidden = !view.url;
       text.hidden = !!view.url;
       (view.url ? link : text).textContent = view.text;
-      link.title = view.url ? `Opens ${view.url} in your browser` : "";
+      link.title = view.url ? t("Opens {url} in your browser", { url: view.url }) : "";
     }
   };
 

@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { EVERYTHING, SITE_SECTIONS, type SiteSection, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloStart } from "../shared/types";
 import { fitShares } from "../shared/shares";
 import type { StartedRun } from "./api/runService";
@@ -50,7 +51,7 @@ export function checkYoloStart(input: unknown, max = MAX_PARALLEL): YoloStart {
     if (!Number.isInteger(share.count) || share.count! < 0 || !Number.isInteger(share.parallel) || share.parallel! < 1) throw new Error("Bad YOLO request");
     ids.add(share.profile);
   }
-  if (shares.length > max) throw new Error(`This computer runs at most ${max} sites at once, so at most ${max} profiles.`);
+  if (shares.length > max) throw new Error(msg("This computer runs at most {count} sites at once, so at most {count} profiles.", { count: max }));
   const fitted = fitShares(shares.map((share: YoloShare) => share.parallel), max);
   return { ...start, profiles: shares.map((share: YoloShare, i) => ({ profile: share.profile, count: share.count, parallel: fitted[i]! })) };
 }
@@ -115,7 +116,7 @@ export async function startYolo<S extends { id: string; name: string }>(start: Y
   deps.check(scope);
   const shares: YoloShare[] = start.profiles ?? [{ profile: deps.inUse(), count: start.count, parallel: start.parallel }];
   const several = shares.length > 1;
-  const named = (profile: string, message: string) => (several ? `${deps.nameOf(profile)}: ${message}` : message);
+  const named = (profile: string, message: string) => (several ? msg("{profile}: {@problem}", { profile: deps.nameOf(profile), problem: message }) : message);
   const ready: Array<{ share: YoloShare; fingerprint: string | null; queue: S[]; skipped: number }> = [];
   for (const share of shares) {
     ready.push(await deps.inProfile(share.profile, async () => {
@@ -123,8 +124,8 @@ export async function startYolo<S extends { id: string; name: string }>(start: Y
         throw several ? new Error(named(share.profile, err instanceof Error ? err.message : String(err))) : err;
       });
       const queue = await deps.queue(scope, includeDone);
-      if (queue.length !== share.count) throw new Error(named(share.profile, "The list of sites changed. Click YOLO again."));
-      if (!queue.length) throw new Error(named(share.profile, "There are no sites to run"));
+      if (queue.length !== share.count) throw new Error(named(share.profile, msg("The list of sites changed. Click YOLO again.")));
+      if (!queue.length) throw new Error(named(share.profile, msg("There are no sites to run")));
       return { share, fingerprint, queue, skipped: deps.total(scope) - queue.length };
     }));
   }

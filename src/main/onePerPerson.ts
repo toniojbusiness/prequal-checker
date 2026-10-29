@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import type { YoloState } from "../shared/types";
 import { PERSON_HAS_ACCOUNT } from "./adapters/accountExists";
 import type { Platform } from "./platforms";
@@ -38,5 +39,5 @@ export function personAccount(
   const ids = new Set([site.id, ...(perPerson ? platformSites : [])]);
   const other = others().find((o) => o.accounts.some((id) => ids.has(id)));
   if (!says && !other) return null;
-  return `Account already exists: this person has one here (another profile${other ? `, ${other.name}` : ""}), and the site allows one per person.`;
+  return other ? msg("Account already exists: this person has one here (another profile, {profile}), and the site allows one per person.", { profile: other.name }) : msg("Account already exists: this person has one here (another profile), and the site allows one per person.");
 }

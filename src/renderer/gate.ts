@@ -1,6 +1,9 @@
+import { t, tf, language, localize, tr } from "../shared/i18n";
+import { PRIVACY_IN_SHORT } from "../shared/legalSummary";
 import { PASSWORD_POLICY, passwordProblem } from "../shared/password";
 import { type PlanAction, planStatus, termLines } from "../shared/plan";
 import type { AccountDocument, Api, AuthView, GateView, PlanView, UpgradeView } from "../shared/types";
+import { languagePicker } from "./language";
 import { logo } from "./logo";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -9,7 +12,7 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
 type Form = "sign-in" | "sign-up" | "forgot";
 
 /** What the trial or plan step says where GET /me answered nothing of the account. */
-const PLAN_UNKNOWN = "OneProfile's server didn't say what your account can do. Check your internet connection and try again.";
+const PLAN_UNKNOWN = t("OneProfile's server didn't say what your account can do. Check your internet connection and try again.");
 
 /**
  * The window until the app opens (GateView, src/main/api/accessGate.ts): OneProfile's name and
@@ -46,23 +49,24 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
   const field = (label: string, input: HTMLInputElement, hint?: string) => h("label", { className: "field" }, h("span", { textContent: label }), input, ...(hint ? [h("span", { className: "field-hint", textContent: hint })] : []));
   const emailInput = () => h("input", { name: "email", type: "email", value: email, autocomplete: "username", spellcheck: false, required: true });
   const passwordInput = (fresh: boolean) => h("input", { name: "password", type: "password", autocomplete: fresh ? "new-password" : "current-password", required: true });
-  const codeInput = () => h("input", { name: "code", className: "code-input", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, pattern: "[0-9]{6}", placeholder: "6-digit code", required: true });
+  const codeInput = () => h("input", { name: "code", className: "code-input", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, pattern: "[0-9]{6}", placeholder: t("6-digit code"), required: true });
   const doc = (document: AccountDocument, text: string) => button("link", text, () => api.openAccountDocument(document));
+  const documents = () => ({ terms: doc("terms", t("Terms of Service")), privacy: doc("privacy", t("Privacy Policy")) });
   const agreement = () => {
     const box = h("input", { type: "checkbox", name: "agree" });
-    return { box, label: h("label", { className: "agree" }, box, h("span", {}, "I agree to the ", doc("terms", "Terms of Service"), " and ", doc("privacy", "Privacy Policy"))) };
+    return { box, label: h("label", { className: "agree" }, box, h("span", {}, ...tf<Node>("I agree to the {terms} and {privacy}", documents()))) };
   };
   const problemBox = () => h("div", { className: "form-error", role: "alert", hidden: true });
   const say = (box: HTMLElement, text: string | null) => {
     box.hidden = !text;
-    box.textContent = text ?? "";
+    box.textContent = text ? localize(text) : "";
   };
   const switchTo = (next: Form) => () => {
     form = next;
     render(true);
   };
   /** A line under a form, with the link that goes to another: "New to OneProfile? Create account". */
-  const other = (text: string, link: string, next: Form) => h("p", { className: "gate-switch" }, `${text} `, button("link", link, switchTo(next)));
+  const other = (text: string, link: string, next: Form) => h("p", { className: "gate-switch" }, ...tf<Node>(text, { link: button("link", link, switchTo(next)) }));
 
   /**
    * A form that sends `send`'s request: its button busy meanwhile, a problem shown in it. `check`
@@ -109,7 +113,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
 
   /** What the last step said that no form shows: a password changed, a sign-in that ended. */
   function notices(): HTMLElement[] {
-    return auth?.notice ? [h("p", { className: "gate-notice", role: "status", textContent: auth.notice })] : [];
+    return auth?.notice ? [h("p", { className: "gate-notice", role: "status", textContent: localize(auth.notice) })] : [];
   }
 
   const emailOf = (el: HTMLFormElement) => (email = (el.elements.namedItem("email") as HTMLInputElement).value.trim());
@@ -117,17 +121,17 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
 
   function signInForm(): HTMLElement {
     return stepForm({
-      title: "Sign in",
-      fields: [field("Email", emailInput()), field("Password", passwordInput(false))],
-      aside: h("p", { className: "gate-aside" }, button("link", "Forgot password?", () => {
+      title: t("Sign in"),
+      fields: [field(t("Email"), emailInput()), field(t("Password"), passwordInput(false))],
+      aside: h("p", { className: "gate-aside" }, button("link", t("Forgot password?"), () => {
         const el = screen.querySelector<HTMLFormElement>(".gate-form");
         if (el) emailOf(el);
         switchTo("forgot")();
       })),
-      submit: "Sign in",
-      busy: "Signing in…",
-      after: [other("New to OneProfile?", "Create account", "sign-up")],
-      check: (el) => (!emailOf(el) ? "Enter your email address." : !valueOf(el, "password") ? "Enter your password." : null),
+      submit: t("Sign in"),
+      busy: t("Signing in…"),
+      after: [other(t("New to OneProfile? {link}"), t("Create account"), "sign-up")],
+      check: (el) => (!emailOf(el) ? t("Enter your email address.") : !valueOf(el, "password") ? t("Enter your password.") : null),
       send: (el) => api.signIn(email, valueOf(el, "password")),
       // A wrong password is typed again, from empty.
       failed: (el) => {
@@ -143,14 +147,14 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     // A friend's code, from their referral link's page: 8 letters and numbers, entered once the account is made.
     const code = h("input", { name: "referral", value: referral, autocomplete: "off", spellcheck: false, maxLength: 12, placeholder: "K7Q2M9XD" });
     code.addEventListener("input", () => (referral = code.value));
-    const codeProblem = () => (referral.trim() && !/^[A-HJ-KM-NP-Z2-9]{8}$/.test(referral.toUpperCase().replace(/[\s-]+/g, "")) ? "A referral code is 8 letters and numbers, like K7Q2M9XD. Check it, or leave it empty." : null);
+    const codeProblem = () => (referral.trim() && !/^[A-HJ-KM-NP-Z2-9]{8}$/.test(referral.toUpperCase().replace(/[\s-]+/g, "")) ? t("A referral code is 8 letters and numbers, like K7Q2M9XD. Check it, or leave it empty.") : null);
     return stepForm({
-      title: "Create your account",
-      fields: [field("Email", emailInput()), field("Password", passwordInput(true), PASSWORD_POLICY), field("Referral code (optional)", code, "From a friend's OneProfile referral link."), label],
-      submit: "Create account",
-      busy: "Creating account…",
-      after: [other("Already have an account?", "Sign in", "sign-in")],
-      check: (el) => (!emailOf(el) ? "Enter your email address." : (passwordProblem(valueOf(el, "password")) ?? codeProblem() ?? (box.checked ? null : "Tick the box to agree to the Terms of Service and Privacy Policy."))),
+      title: t("Create your account"),
+      fields: [field(t("Email"), emailInput()), field(t("Password"), passwordInput(true), tr(PASSWORD_POLICY)), field(t("Referral code (optional)"), code, t("From a friend's OneProfile referral link.")), label],
+      submit: t("Create account"),
+      busy: t("Creating account…"),
+      after: [other(t("Already have an account? {link}"), t("Sign in"), "sign-in")],
+      check: (el) => (!emailOf(el) ? t("Enter your email address.") : (passwordProblem(valueOf(el, "password")) ?? codeProblem() ?? (box.checked ? null : t("Tick the box to agree to the Terms of Service and Privacy Policy.")))),
       send: (el) => api.signUp(email, valueOf(el, "password"), box.checked, referral.trim()),
       done: (next) => {
         if (next.email) referral = "";
@@ -160,19 +164,19 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
 
   function forgotForm(): HTMLElement {
     return stepForm({
-      title: "Reset your password",
-      intro: "We'll email you a code for choosing a new password.",
-      fields: [field("Email", emailInput())],
-      submit: "Send code",
-      busy: "Sending…",
-      after: [h("p", { className: "gate-switch" }, button("link", "Back to sign in", switchTo("sign-in")))],
-      check: (el) => (!emailOf(el) ? "Enter your email address." : null),
+      title: t("Reset your password"),
+      intro: t("We'll email you a code for choosing a new password."),
+      fields: [field(t("Email"), emailInput())],
+      submit: t("Send code"),
+      busy: t("Sending…"),
+      after: [h("p", { className: "gate-switch" }, button("link", t("Back to sign in"), switchTo("sign-in")))],
+      check: (el) => (!emailOf(el) ? t("Enter your email address.") : null),
       send: () => api.forgotPassword(email),
     });
   }
 
   /** A step of the main process's: back to signing in ends it. */
-  const cancel = () => h("p", { className: "gate-switch" }, button("link", "Back to sign in", () => {
+  const cancel = () => h("p", { className: "gate-switch" }, button("link", t("Back to sign in"), () => {
     void api.cancelAuth().then((next) => {
       form = "sign-in";
       showAuth(next);
@@ -184,17 +188,17 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     if (!step) return null;
     if (step.kind === "reset-password") {
       return stepForm({
-        title: "Choose a new password",
-        intro: `${step.sentTo ? `We emailed a code to ${step.sentTo}.` : "We emailed you a code."} Enter it and choose a new password.`,
+        title: t("Choose a new password"),
+        intro: step.sentTo ? t("We emailed a code to {email}. Enter it and choose a new password.", { email: step.sentTo }) : t("We emailed you a code. Enter it and choose a new password."),
         fields: [
-          field("Code", codeInput()),
-          h("p", { className: "gate-resend" }, button("link", "Send a new code", () => void api.resendCode().then(showAuth, (err) => showProblem(cleanError(err))))),
-          field("New password", passwordInput(true), PASSWORD_POLICY),
+          field(t("Code"), codeInput()),
+          h("p", { className: "gate-resend" }, button("link", t("Send a new code"), () => void api.resendCode().then(showAuth, (err) => showProblem(cleanError(err))))),
+          field(t("New password"), passwordInput(true), tr(PASSWORD_POLICY)),
         ],
-        submit: "Save password",
-        busy: "Saving…",
+        submit: t("Save password"),
+        busy: t("Saving…"),
         after: [cancel()],
-        check: (el) => (/^\d{6}$/.test(valueOf(el, "code").trim()) ? passwordProblem(valueOf(el, "password")) : "Enter the 6-digit code from the email."),
+        check: (el) => (/^\d{6}$/.test(valueOf(el, "code").trim()) ? passwordProblem(valueOf(el, "password")) : t("Enter the 6-digit code from the email.")),
         send: (el) => api.resetPassword(valueOf(el, "code").trim(), valueOf(el, "password")),
         done: () => {
           email = step.email;
@@ -204,24 +208,24 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     }
     if (step.kind === "new-password") {
       return stepForm({
-        title: "Choose your password",
-        intro: `Choose your own password for ${step.email}.`,
-        fields: [field("New password", passwordInput(true), PASSWORD_POLICY)],
-        submit: "Save password",
-        busy: "Saving…",
+        title: t("Choose your password"),
+        intro: t("Choose your own password for {email}.", { email: step.email }),
+        fields: [field(t("New password"), passwordInput(true), tr(PASSWORD_POLICY))],
+        submit: t("Save password"),
+        busy: t("Saving…"),
         after: [cancel()],
         check: (el) => passwordProblem(valueOf(el, "password")),
         send: (el) => api.setNewPassword(valueOf(el, "password")),
       });
     }
     return stepForm({
-      title: "Enter your code",
-      intro: "Enter the 6-digit code from your authenticator app.",
-      fields: [field("Code", codeInput())],
-      submit: "Verify",
-      busy: "Verifying…",
+      title: t("Enter your code"),
+      intro: t("Enter the 6-digit code from your authenticator app."),
+      fields: [field(t("Code"), codeInput())],
+      submit: t("Verify"),
+      busy: t("Verifying…"),
       after: [cancel()],
-      check: (el) => (/^\d{6}$/.test(valueOf(el, "code").trim()) ? null : "Enter the 6-digit code from your authenticator app."),
+      check: (el) => (/^\d{6}$/.test(valueOf(el, "code").trim()) ? null : t("Enter the 6-digit code from your authenticator app.")),
       send: (el) => api.submitMfaCode(valueOf(el, "code").trim()),
     });
   }
@@ -234,7 +238,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
 
   /** The signed-in account, over what it needs, with Sign out. */
   function accountRow(): HTMLElement {
-    const out = button("link", "Sign out", () => {
+    const out = button("link", t("Sign out"), () => {
       out.disabled = true;
       api.signOut().then(
         (next) => {
@@ -252,23 +256,23 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
 
   /** The backend being asked whether the account may use the app, or, unreachable past the day, why it can't be, with Try again. */
   function checking(current: GateView): HTMLElement[] {
-    if (!current.problem) return [h("h2", { className: "gate-title", textContent: "Checking your account…" }), note("This takes a moment.")];
-    const again = button("primary gate-submit", "Try again", () => {
+    if (!current.problem) return [h("h2", { className: "gate-title", textContent: t("Checking your account…") }), note(t("This takes a moment."))];
+    const again = button("primary gate-submit", t("Try again"), () => {
       again.disabled = true;
-      again.textContent = "Checking…";
+      again.textContent = t("Checking…");
       void api.checkGate().then(showGate, () => showGate(current));
     });
-    return [h("h2", { className: "gate-title", textContent: "Can't check your account" }), h("div", { className: "form-error", role: "alert", textContent: current.problem }), again];
+    return [h("h2", { className: "gate-title", textContent: t("Can't check your account") }), h("div", { className: "form-error", role: "alert", textContent: localize(current.problem) }), again];
   }
 
   function termsForm(): HTMLElement {
     const { box, label } = agreement();
-    const submit = h("button", { className: "primary gate-submit", type: "submit", textContent: "Continue" });
+    const submit = h("button", { className: "primary gate-submit", type: "submit", textContent: t("Continue") });
     const problem = problemBox();
-    const el = h("form", { className: "gate-form", noValidate: true }, h("h2", { className: "gate-title", textContent: "Accept the terms" }), note("To go on, agree to the Terms of Service and Privacy Policy."), label, problem, submit);
+    const el = h("form", { className: "gate-form", noValidate: true }, h("h2", { className: "gate-title", textContent: t("Accept the terms") }), note(t("To go on, agree to the Terms of Service and Privacy Policy.")), label, problem, submit);
     el.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!box.checked) return say(problem, "Tick the box to agree to the Terms of Service and Privacy Policy.");
+      if (!box.checked) return say(problem, t("Tick the box to agree to the Terms of Service and Privacy Policy."));
       submit.disabled = true;
       api.acceptTerms().then(
         (next) => {
@@ -290,7 +294,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
    * place ("Subscriptions open soon").
    */
   function upgradeButton(action: PlanAction, kind: "primary" | "secondary"): HTMLElement {
-    if (upgrade && !upgrade.open) return h("span", { className: "status-soon", textContent: upgrade.message ?? "Subscriptions open soon" });
+    if (upgrade && !upgrade.open) return h("span", { className: "status-soon", textContent: upgrade.message ? localize(upgrade.message) : t("Subscriptions open soon") });
     const b = button(`${kind} gate-plan`, action.label, () => {
       if (!upgrade?.open) return;
       b.disabled = true;
@@ -308,7 +312,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     });
     if (action.detail) {
       b.title = action.detail;
-      b.setAttribute("aria-label", `${action.label}: ${action.detail}`);
+      b.setAttribute("aria-label", t("{action}: {detail}", { action: action.label, detail: action.detail }));
     }
     // Its name over its price and what it covers, as the Account card's.
     const at = action.kind === "subscribe" && action.plan ? action.label.indexOf(" · ") : -1;
@@ -326,34 +330,34 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
   function planStep(welcome: boolean): HTMLElement[] {
     // GET /me answered nothing of the account (offline, say): why, with Try again, not a wait that never ends.
     if (plan?.state === "unknown") {
-      const again = button("primary gate-submit", "Try again", () => {
+      const again = button("primary gate-submit", t("Try again"), () => {
         again.disabled = true;
-        again.textContent = "Checking…";
+        again.textContent = t("Checking…");
         askPlan(true);
       });
-      return [h("h2", { className: "gate-title", textContent: "Can't check your account" }), h("div", { className: "form-error", role: "alert", textContent: PLAN_UNKNOWN }), again];
+      return [h("h2", { className: "gate-title", textContent: t("Can't check your account") }), h("div", { className: "form-error", role: "alert", textContent: PLAN_UNKNOWN }), again];
     }
     const status = plan ? planStatus(plan) : null;
-    if (!status) return [h("h2", { className: "gate-title", textContent: "Checking your account…" }), note("This takes a moment.")];
+    if (!status) return [h("h2", { className: "gate-title", textContent: t("Checking your account…") }), note(t("This takes a moment."))];
     const panel = h("div", { className: `status ${status.tone}` }, h("div", { className: "status-head" }, h("p", { className: "status-title", textContent: status.title })), h("p", { className: "status-text", textContent: status.text }));
     const plans = status.actions.map((action) => upgradeButton(action, !welcome && action === status.actions.at(-1) ? "primary" : "secondary"));
-    const said = upgradeSaid ? [h("p", { className: "gate-text", role: "status", textContent: upgradeSaid })] : [];
+    const said = upgradeSaid ? [h("p", { className: "gate-text", role: "status", textContent: localize(upgradeSaid) })] : [];
     // What a run is, under Run's button, as the Account card says it.
     const explained = status.note && plans.length ? [h("p", { className: "status-note", textContent: status.note })] : [];
     if (welcome) {
-      const go = button("primary gate-submit", "Start using OneProfile", () => {
+      const go = button("primary gate-submit", t("Start using OneProfile"), () => {
         go.disabled = true;
         void api.continueGate().then(showGate);
       });
-      return [h("h2", { className: "gate-title", textContent: "Welcome to OneProfile" }), panel, ...(plans.length ? [note("Subscribe now, or any time before your free sign-ups are used:"), h("div", { className: "gate-plans" }, ...plans, ...explained)] : []), ...said, go];
+      return [h("h2", { className: "gate-title", textContent: t("Welcome to OneProfile") }), panel, ...(plans.length ? [note(t("Subscribe now, or any time before your free sign-ups are used:")), h("div", { className: "gate-plans" }, ...plans, ...explained)] : []), ...said, go];
     }
-    const again = button("secondary gate-submit", "Check again", () => {
+    const again = button("secondary gate-submit", t("Check again"), () => {
       again.disabled = true;
-      again.textContent = "Checking…";
+      again.textContent = t("Checking…");
       upgradeSaid = null;
       askPlan(true);
     });
-    const title = status.kind === "paused" ? "Update your payment to go on" : status.kind === "disabled" ? "This account is turned off" : "Choose a plan to go on";
+    const title = status.kind === "paused" ? t("Update your payment to go on") : status.kind === "disabled" ? t("This account is turned off") : t("Choose a plan to go on");
     return [h("h2", { className: "gate-title", textContent: title }), panel, ...(plans.length ? [h("div", { className: "gate-plans" }, ...plans, ...explained)] : []), ...said, again];
   }
 
@@ -377,7 +381,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
   /** The panel's contents for the gate and account now. */
   function contents(): HTMLElement[] {
     const current = gate!;
-    if (auth && !auth.available) return [h("h2", { className: "gate-title", textContent: "Sign in" }), note("This build of OneProfile has no account service to sign in to.")];
+    if (auth && !auth.available) return [h("h2", { className: "gate-title", textContent: t("Sign in") }), note(t("This build of OneProfile has no account service to sign in to."))];
     if (current.state === "signed-out" || !auth?.email) {
       const step = auth ? stepFormFor(auth) : null;
       return [step ?? (form === "sign-up" ? signUpForm() : form === "forgot" ? forgotForm() : signInForm())];
@@ -403,22 +407,38 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
       h(
         "div",
         { className: "gate-card" },
-        h("header", { className: "gate-brand" }, logo(), h("h1", { className: "gate-name", textContent: "OneProfile" }), h("p", { className: "gate-tagline", textContent: "Prequal checks and sign-ups, filled from your profile" })),
-        h("section", { className: "gate-panel", ariaLabel: "Your OneProfile account" }, ...parts),
+        h("header", { className: "gate-brand" }, logo(), h("h1", { className: "gate-name", textContent: "OneProfile" }), h("p", { className: "gate-tagline", textContent: t("Prequal checks and sign-ups, filled from your profile") })),
+        h("section", { className: "gate-panel", ariaLabel: t("Your OneProfile account") }, ...parts),
         agreeing
-          ? h("p", { className: "gate-terms" }, "Your profile stays on this computer, encrypted.")
-          : h("p", { className: "gate-terms" }, "Your profile stays on this computer, encrypted. By using OneProfile you agree to its ", doc("terms", "Terms of Service"), " and ", doc("privacy", "Privacy Policy"), "."),
+          ? h("p", { className: "gate-terms" }, t("Your profile stays on this computer, encrypted."))
+          : h("p", { className: "gate-terms" }, ...tf<Node>("Your profile stays on this computer, encrypted. By using OneProfile you agree to its {terms} and {privacy}.", documents())),
+        ...inEnglish(),
         reportLine(),
+        h("p", { className: "gate-terms gate-language" }, languagePicker(api, "theme language gate-language-picker")),
       ),
     );
     focusFirst();
   }
 
+  /**
+   * In a language but English: the terms and the privacy policy are binding in English, said so,
+   * with the privacy policy's key points (its "In short") in the language, folded.
+   */
+  function inEnglish(): HTMLElement[] {
+    if (language() === "en") return [];
+    return [
+      h("p", { className: "gate-terms gate-binding" }, t("The Terms of Service and Privacy Policy are in English, and the English text is the one that applies.")),
+      h("details", { className: "gate-terms gate-summary" },
+        h("summary", { textContent: t("The Privacy Policy in short") }),
+        h("ul", {}, ...PRIVACY_IN_SHORT.map((point) => h("li", { textContent: tr(point) })))),
+    ];
+  }
+
   /** The way to Report a problem, under every step: signed out, or whatever the account needs. */
   function reportLine(): HTMLElement {
-    const link = h("button", { className: "link", type: "button", textContent: "Report a problem" });
+    const link = h("button", { className: "link", type: "button", textContent: t("Report a problem") });
     link.addEventListener("click", () => report(link));
-    return h("p", { className: "gate-terms gate-report" }, "Something not working? ", link);
+    return h("p", { className: "gate-terms gate-report" }, ...tf<Node>("Something not working? {link}", { link }));
   }
 
   /** The first field still empty, where the user goes on typing. */
@@ -475,7 +495,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     },
     (err) => {
       screen.hidden = false;
-      screen.replaceChildren(h("div", { className: "gate-card" }, h("div", { className: "form-error", role: "alert", textContent: cleanError(err) })));
+      screen.replaceChildren(h("div", { className: "gate-card" }, h("div", { className: "form-error", role: "alert", textContent: cleanError(err) }), h("p", { className: "gate-terms gate-language" }, languagePicker(api, "theme language gate-language-picker"))));
     },
   );
 }

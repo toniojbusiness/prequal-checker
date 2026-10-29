@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import type { SiteQuestionEntry } from "../shared/types";
 
 /**
@@ -17,7 +18,7 @@ export const SITE_QUESTIONS_LISTED: { version: number; questions: SiteQuestionEn
       control: "choice",
       options: ["Men", "Women", "Prefer Not to Disclose", "Not Specified"],
       answer: "",
-      note: "Used only where your profile's gender is not set or has no match here (non-binary).",
+      note: msg("Used only where your profile's gender is not set or has no match here (non-binary)."),
     },
     {
       site: "birkenstock-signup",
@@ -26,7 +27,7 @@ export const SITE_QUESTIONS_LISTED: { version: number; questions: SiteQuestionEn
       control: "choice",
       options: ["Ms.", "Mr.", "Mrs.", "Mx.", "No salutation"],
       answer: "",
-      note: "Used only where your profile's title is not set, or is Miss or Dr.",
+      note: msg("Used only where your profile's title is not set, or is Miss or Dr."),
     },
     {
       site: "us-bank-loan",
@@ -35,7 +36,7 @@ export const SITE_QUESTIONS_LISTED: { version: number; questions: SiteQuestionEn
       control: "choice",
       options: ["Yes", "No"],
       answer: "",
-      note: "Asked before its rate check starts. A client may be sent to log in instead of the guest form.",
+      note: msg("Asked before its rate check starts. A client may be sent to log in instead of the guest form."),
     },
   ],
 };

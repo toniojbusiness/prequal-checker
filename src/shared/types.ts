@@ -1,5 +1,6 @@
 import type { Category } from "./categories";
 import type { GmailGuideLink } from "./gmailClient";
+import { type AppLanguage, mark } from "./i18n";
 
 export const SIDEBAR_WIDTH = 360;
 
@@ -38,15 +39,15 @@ export type IncomePeriod = "annual" | "monthly";
 
 /** Job categories as sites list them (U.S. Bank's list); matched to a site's own wording. */
 export const JOB_CATEGORIES = [
-  "Accountant", "Actor/Artist/Dancer", "Administrative/Clerical/Human Resources", "Architect", "Attorney/Judge/Legal",
-  "Banking/Investments", "Cashier/Clerk", "Casino/Gaming", "CEO/Executive", "Construction/Electrician/Plumbing",
-  "Conv. Store Mgr/Owner", "Counselor/Psychologist", "Doctor/Dentist", "EMT/Fire/Police", "Engineer", "Farming/Agriculture",
-  "Fitness/Health/Professional Sports", "Food Services/Server/Cook/Bartender", "Government Official/Politician",
-  "Hair Stylist/Salon/Spa", "Homemaker", "Hospitality/Travel", "Information Technology/Software Development", "Insurance",
-  "Jeweler", "Journalist", "Landscaping", "Manufacturing", "Marketing", "Mechanic/Automotive", "Military", "Musician",
-  "Nurse/Medical Technician/Healthcare", "Pharmacist/Scientist", "Pilot/Flight Attendant", "Project Management",
-  "Real Estate/Property Mgmt", "Religious Professionals", "Restaurant Owner", "Retail Store Owner", "Sales/Retail",
-  "School/College Administration", "Student", "Social Worker", "Teacher/Professor", "Transportation", "Unemployed", "Other",
+  mark("Accountant"), mark("Actor/Artist/Dancer"), mark("Administrative/Clerical/Human Resources"), mark("Architect"), mark("Attorney/Judge/Legal"),
+  mark("Banking/Investments"), mark("Cashier/Clerk"), mark("Casino/Gaming"), mark("CEO/Executive"), mark("Construction/Electrician/Plumbing"),
+  mark("Conv. Store Mgr/Owner"), mark("Counselor/Psychologist"), mark("Doctor/Dentist"), mark("EMT/Fire/Police"), mark("Engineer"), mark("Farming/Agriculture"),
+  mark("Fitness/Health/Professional Sports"), mark("Food Services/Server/Cook/Bartender"), mark("Government Official/Politician"),
+  mark("Hair Stylist/Salon/Spa"), mark("Homemaker"), mark("Hospitality/Travel"), mark("Information Technology/Software Development"), mark("Insurance"),
+  mark("Jeweler"), mark("Journalist"), mark("Landscaping"), mark("Manufacturing"), mark("Marketing"), mark("Mechanic/Automotive"), mark("Military"), mark("Musician"),
+  mark("Nurse/Medical Technician/Healthcare"), mark("Pharmacist/Scientist"), mark("Pilot/Flight Attendant"), mark("Project Management"),
+  mark("Real Estate/Property Mgmt"), mark("Religious Professionals"), mark("Restaurant Owner"), mark("Retail Store Owner"), mark("Sales/Retail"),
+  mark("School/College Administration"), mark("Student"), mark("Social Worker"), mark("Teacher/Professor"), mark("Transportation"), mark("Unemployed"), mark("Other"),
 ] as const;
 
 /** An answer the user gave on a site to a multiple-choice question the profile had no field for. */
@@ -293,11 +294,11 @@ export type Revealable = (typeof REVEALABLE)[number];
 
 /** Each variant as the sidebar and the run's log name it: never its value. */
 export const PASSWORD_NAMES: Record<PasswordVariant, string> = {
-  main: "your main password",
-  "no-special": "your password without special characters",
-  long: "your long password",
-  "long-special": "your long password with a special character",
-  site: "the password saved for this site",
+  main: mark("your main password"),
+  "no-special": mark("your password without special characters"),
+  long: mark("your long password"),
+  "long-special": mark("your long password with a special character"),
+  site: mark("the password saved for this site"),
 };
 
 /**
@@ -445,10 +446,10 @@ export interface PrequalOutcome {
 
 /** Each result as the site list and summaries name it. */
 export const PREQUAL_RESULTS: Record<PrequalResult, string> = {
-  offers: "Offers shown",
-  approved: "Approved",
-  declined: "Declined",
-  "no-decision": "No decision",
+  offers: mark("Offers shown"),
+  approved: mark("Approved"),
+  declined: mark("Declined"),
+  "no-decision": mark("No decision"),
 };
 
 /**
@@ -2001,6 +2002,10 @@ export interface Api {
   getTheme(): Promise<Theme>;
   /** Applies the theme at once and remembers it across restarts. */
   setTheme(theme: Theme): Promise<void>;
+  /** The app's language (src/shared/i18n.ts), as the sidebar loaded: the one chosen here, else the computer's where the app has it, else English. */
+  readonly language: AppLanguage;
+  /** Saves the app's language for this computer, the main process's words (its menu, notifications) taking it at once: the sidebar reloads in it. */
+  setLanguage(language: AppLanguage): Promise<void>;
   /** What went wrong in the app this session, oldest first, in words for the user: a save that failed, a record that couldn't be read. */
   warnings(): Promise<string[]>;
   onWarning(callback: (message: string) => void): void;

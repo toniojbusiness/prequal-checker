@@ -1,3 +1,4 @@
+import { t, localize } from "../shared/i18n";
 import type { Api, ReportPreview } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -7,7 +8,7 @@ const PLATFORMS: Record<string, string> = { darwin: "macOS", win32: "Windows", l
 
 /** A size in bytes, as "812 B", "4 KB". */
 export function sizeOf(bytes: number): string {
-  return bytes < 1024 ? `${bytes} B` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return bytes < 1024 ? t("{size} B", { size: bytes }) : t("{size} KB", { size: Math.max(1, Math.round(bytes / 1024)) });
 }
 
 /** How long the note waits, once typing stops, before what is sent is asked for again. */
@@ -30,20 +31,20 @@ export function initReport(api: Api, h: H, dialog: HTMLDialogElement, cleanError
   let timer: ReturnType<typeof setTimeout> | undefined;
   let sending = false;
 
-  const note = h("textarea", { name: "report-note", className: "report-note", rows: 4, maxLength: 2000, placeholder: "What you were doing, and what you saw" });
+  const note = h("textarea", { name: "report-note", className: "report-note", rows: 4, maxLength: 2000, placeholder: t("What you were doing, and what you saw") });
   const noteSent = h("p", { className: "field-hint report-note-sent", hidden: true });
-  const sent = h("section", { className: "report-sent", ariaLabel: "What is sent" });
+  const sent = h("section", { className: "report-sent", ariaLabel: t("What is sent") });
   const problem = h("div", { className: "form-error", role: "alert", hidden: true });
-  const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
-  const send = h("button", { className: "primary", type: "submit", textContent: "Send report" });
+  const cancel = h("button", { className: "secondary", type: "button", textContent: t("Cancel") });
+  const send = h("button", { className: "primary", type: "submit", textContent: t("Send report") });
   const kicker = h("p", { className: "session-kicker", textContent: "OneProfile" });
   const form = h(
     "form",
     { className: "session-dialog report-dialog", noValidate: true },
     kicker,
-    h("h2", { className: "session-title", id: "report-title", textContent: "Report a problem" }),
-    h("p", { className: "session-text", textContent: "Say what went wrong. The app's logs go with your note, so we can see what happened." }),
-    h("label", { className: "field" }, h("span", { textContent: "What happened? (optional)" }), note),
+    h("h2", { className: "session-title", id: "report-title", textContent: t("Report a problem") }),
+    h("p", { className: "session-text", textContent: t("Say what went wrong. The app's logs go with your note, so we can see what happened.") }),
+    h("label", { className: "field" }, h("span", { textContent: t("What happened? (optional)") }), note),
     noteSent,
     sent,
     problem,
@@ -61,7 +62,7 @@ export function initReport(api: Api, h: H, dialog: HTMLDialogElement, cleanError
 
   function renderSent(): void {
     if (!preview) {
-      sent.replaceChildren(h("h3", { className: "report-sent-title", textContent: "What is sent" }), h("p", { className: "admin-empty", role: "status", textContent: "Getting the app's logs…" }));
+      sent.replaceChildren(h("h3", { className: "report-sent-title", textContent: t("What is sent") }), h("p", { className: "admin-empty", role: "status", textContent: t("Getting the app's logs…") }));
       send.disabled = true;
       return;
     }
@@ -73,22 +74,22 @@ export function initReport(api: Api, h: H, dialog: HTMLDialogElement, cleanError
           h(
             "details",
             { className: "report-log" },
-            h("summary", {}, h("span", { className: "report-log-name", textContent: log.name }), h("span", { className: "report-log-size", textContent: `${sizeOf(log.bytes)}${log.truncated ? " · its last part" : ""}` })),
-            h("pre", { className: "report-log-text", tabIndex: 0, textContent: log.text || "(empty)" }),
+            h("summary", {}, h("span", { className: "report-log-name", textContent: log.name }), h("span", { className: "report-log-size", textContent: log.truncated ? `${sizeOf(log.bytes)} · ${t("its last part")}` : sizeOf(log.bytes) })),
+            h("pre", { className: "report-log-text", tabIndex: 0, textContent: log.text || t("(empty)") }),
           ),
         )
-      : [h("p", { className: "report-none", textContent: "No logs yet." })];
+      : [h("p", { className: "report-none", textContent: t("No logs yet.") })];
     sent.replaceChildren(
-      h("h3", { className: "report-sent-title" }, "What is sent", h("span", { className: "report-size", textContent: sizeOf(preview.bytes) })),
+      h("h3", { className: "report-sent-title" }, t("What is sent"), h("span", { className: "report-size", textContent: sizeOf(preview.bytes) })),
       h(
         "dl",
         { className: "report-facts" },
-        ...fact("App", [`OneProfile ${app.version}`, app.environment, app.build === "internal" ? "internal build" : null].filter(Boolean).join(" · ")),
-        ...fact("Computer", where || "Unknown"),
-        ...fact("Account", preview.account ?? "Not signed in: sent with this computer's installation id", preview.account ? "" : "muted"),
+        ...fact(t("App"), [`OneProfile ${app.version}`, app.environment, app.build === "internal" ? t("internal build") : null].filter(Boolean).join(" · ")),
+        ...fact(t("Computer"), where || t("Unknown")),
+        ...fact(t("Account"), preview.account ?? t("Not signed in: sent with this computer's installation id"), preview.account ? "" : "muted"),
       ),
       h("div", { className: "report-logs" }, ...logs),
-      h("p", { className: "field-hint", textContent: "Your profiles' details, email addresses, codes and long numbers, keys and tokens, and links' details are taken out first, as shown here." }),
+      h("p", { className: "field-hint", textContent: t("Your profiles' details, email addresses, codes and long numbers, keys and tokens, and links' details are taken out first, as shown here.") }),
     );
     send.disabled = sending;
   }
@@ -99,7 +100,7 @@ export function initReport(api: Api, h: H, dialog: HTMLDialogElement, cleanError
     const goes = preview && previewFor === note.value ? (preview.note ?? "") : null;
     const differs = goes !== null && goes !== typed.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
     noteSent.hidden = !differs;
-    noteSent.textContent = differs ? `Sent as: ${goes || "(nothing)"}` : "";
+    noteSent.textContent = differs ? t("Sent as: {note}", { note: goes || t("(nothing)") }) : "";
   }
 
   /** Asks main for the report for the note as it is now. */
@@ -131,14 +132,14 @@ export function initReport(api: Api, h: H, dialog: HTMLDialogElement, cleanError
   }
 
   function done(text: string): void {
-    const ok = h("button", { className: "primary", type: "button", textContent: "Done" });
+    const ok = h("button", { className: "primary", type: "button", textContent: t("Done") });
     ok.addEventListener("click", () => dialog.close());
     dialog.replaceChildren(
       h(
         "div",
         { className: "session-dialog report-dialog", role: "status" },
         kicker,
-        h("h2", { className: "session-title", id: "report-title", textContent: "Report sent" }),
+        h("h2", { className: "session-title", id: "report-title", textContent: t("Report sent") }),
         h("p", { className: "session-text report-thanks", textContent: text }),
         h("div", { className: "account-actions" }, ok),
       ),
@@ -160,26 +161,26 @@ export function initReport(api: Api, h: H, dialog: HTMLDialogElement, cleanError
     send.disabled = true;
     cancel.disabled = true;
     note.readOnly = true;
-    send.textContent = "Sending…";
+    send.textContent = t("Sending…");
     clearTimeout(timer);
     // A note typed since the last preview is shown, as it goes, before it is sent.
     const ready = previewFor === note.value ? Promise.resolve(preview) : prepare();
     void ready
       .then((shown) => {
-        if (!shown) throw new Error("The report couldn't be made. Try again.");
+        if (!shown) throw new Error(t("The report couldn't be made. Try again."));
         return api.sendReport(shown.id);
       })
       .then(
         (text) => {
           sending = false;
-          done(text);
+          done(localize(text));
         },
         (err) => {
           sending = false;
           send.disabled = false;
           cancel.disabled = false;
           note.readOnly = false;
-          send.textContent = "Send report";
+          send.textContent = t("Send report");
           say(cleanError(err));
         },
       );
@@ -208,7 +209,7 @@ export function initReport(api: Api, h: H, dialog: HTMLDialogElement, cleanError
       note.readOnly = false;
       noteSent.hidden = true;
       cancel.disabled = false;
-      send.textContent = "Send report";
+      send.textContent = t("Send report");
       say(null);
       dialog.replaceChildren(form);
       renderSent();

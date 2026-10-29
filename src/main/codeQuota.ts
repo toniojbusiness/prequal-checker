@@ -1,3 +1,4 @@
+import { msg, msgn } from "../shared/i18n";
 import { randomBytes } from "node:crypto";
 import { renameSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -103,7 +104,7 @@ const KEEP_MS = 7 * 24 * HOUR;
 /** Whether a run may ask the platform for a code for this address now, and if not, until when and why. */
 export type QuotaState =
   | { open: true }
-  | { open: false; until: number; reason: string; accounts?: true };
+  | { open: false; until: number; reason: string; accounts?: true; cause?: string };
 
 /** "3:10 PM", for a reason the sidebar and a command-line run show. */
 function clock(ms: number): string {
@@ -124,11 +125,16 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
     const pause = Math.min((limit?.pauseMs ?? PAUSE_MS) * 2 ** (misses - 1), MAX_PAUSE_MS);
     const until = requests.at(-1)!.at + pause;
     if (now < until) {
+      const params = { platform: platform.name, time: clock(requests.at(-1)!.at), count: misses };
+      const cause = limit?.counts === "accounts"
+        ? misses > 1 ? msg("{platform} stopped making this address new accounts at {time} ({count} times in a row)", params) : msg("{platform} stopped making this address new accounts at {time}", params)
+        : misses > 1 ? msg("{platform} stopped sending this address codes at {time} ({count} times in a row)", params) : msg("{platform} stopped sending this address codes at {time}", params);
       return {
         open: false,
         until,
         ...(limit?.counts === "accounts" ? { accounts: true as const } : {}),
-        reason: `${platform.name} stopped ${limit?.counts === "accounts" ? "making this address new accounts" : "sending this address codes"} at ${clock(requests.at(-1)!.at)}${misses > 1 ? ` (${misses} times in a row)` : ""}, so its sites wait until ${clock(until)}.`,
+        reason: msg("{@cause}, so its sites wait until {time}.", { cause, time: clock(until) }),
+        cause,
       };
     }
   }
@@ -137,14 +143,19 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
   if (recent.length + pending < limit.codes) return { open: true };
   // With codes pending, the window frees up no sooner than its oldest code leaves it.
   const until = (recent[0]?.at ?? now) + limit.windowMs;
-  const per = limit.windowMs % HOUR === 0 ? `${limit.windowMs / HOUR} h` : `${Math.round(limit.windowMs / MINUTE)} min`;
+  const per = limit.windowMs % HOUR === 0 ? msg("{hours} h", { hours: limit.windowMs / HOUR }) : msg("{minutes} min", { minutes: Math.round(limit.windowMs / MINUTE) });
+  const params = { platform: platform.name, per, had: recent.length + pending };
+  const cause = limit.counts === "accounts"
+    ? msgn(limit.codes, "{platform} makes one address about {n} new account per {@per}, and this one has had {had}", "{platform} makes one address about {n} new accounts per {@per}, and this one has had {had}", params)
+    : limit.source === "learned"
+    ? msgn(limit.codes, "{platform} sends one address about {n} code per {@per} (learned when it stopped sending them), and this one has had {had}", "{platform} sends one address about {n} codes per {@per} (learned when it stopped sending them), and this one has had {had}", params)
+    : msgn(limit.codes, "{platform} sends one address about {n} code per {@per}, and this one has had {had}", "{platform} sends one address about {n} codes per {@per}, and this one has had {had}", params);
   return {
     open: false,
     until: Math.max(until, now + MINUTE),
     ...(limit.counts === "accounts" ? { accounts: true as const } : {}),
-    reason: limit.counts === "accounts"
-      ? `${platform.name} makes one address about ${limit.codes} new account${limit.codes === 1 ? "" : "s"} per ${per}, and this one has had ${recent.length + pending}, so its sites wait until ${clock(Math.max(until, now + MINUTE))}.`
-      : `${platform.name} sends one address about ${limit.codes} code${limit.codes === 1 ? "" : "s"} per ${per}${limit.source === "learned" ? " (learned when it stopped sending them)" : ""}, and this one has had ${recent.length + pending}, so its sites wait until ${clock(Math.max(until, now + MINUTE))}.`,
+    reason: msg("{@cause}, so its sites wait until {time}.", { cause, time: clock(Math.max(until, now + MINUTE)) }),
+    cause,
   };
 }
 
@@ -225,7 +236,7 @@ export class CodeQuotas {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const data = readResult(file, this.vault, quotaKind(email ? [email] : []), {
-          setAside: (name) => this.warn(`An older copy of the record of the codes runs asked each platform for couldn't be read. It is kept as ${name}.`),
+          setAside: (name) => this.warn(msg("An older copy of the record of the codes runs asked each platform for couldn't be read. It is kept as {file}.", { file: name })),
         });
         if (data) return data;
         break;
@@ -235,7 +246,7 @@ export class CodeQuotas {
         const aside = `${file}.unreadable-${Date.now()}`;
         try {
           renameSync(file, aside);
-          this.warn(`The record of the codes runs asked each platform for couldn't be read, so a new one was started (the old one is kept as ${path.basename(aside)}). Until it has learned again, a platform may be asked for more codes than it sends.`);
+          this.warn(msg("The record of the codes runs asked each platform for couldn't be read, so a new one was started (the old one is kept as {file}). Until it has learned again, a platform may be asked for more codes than it sends.", { file: path.basename(aside) }));
         } catch (renameErr) {
           console.error("Could not set the unreadable code quota record aside", renameErr);
           break;
@@ -253,7 +264,7 @@ export class CodeQuotas {
       rmSync(plainOf(file), { force: true });
     } catch (err) {
       console.error("Could not save the code quota record", err);
-      this.warn(`The code a run asked for couldn't be saved to the record of each platform's codes: ${whyNotSaved(err)}.`);
+      this.warn(msg("The code a run asked for couldn't be saved to the record of each platform's codes: {@why}.", { why: whyNotSaved(err) }));
     }
   }
 

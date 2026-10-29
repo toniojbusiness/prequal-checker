@@ -1,3 +1,4 @@
+import { msg } from "../../shared/i18n";
 import { PREQUAL_RESULTS, type PrequalOutcome, type PrequalResult } from "../../shared/types";
 
 // What a YOLO run reads on a prequalification's final step before it submits it, and on the page
@@ -48,11 +49,11 @@ function quote(sentence: string): string {
 export function submitDecision(text: string, phrases: readonly string[] = []): SubmitDecision {
   const lines = sentences(text);
   const hard = lines.find((s) => HARD_INQUIRY.test(s));
-  if (hard) return { submit: false, wording: quote(hard), why: "it mentions a hard inquiry" };
+  if (hard) return { submit: false, wording: quote(hard), why: msg("it mentions a hard inquiry") };
   const own = phrases.map((p) => p.toLowerCase()).filter(Boolean);
   const soft = lines.find((s) => own.some((p) => s.toLowerCase().includes(p)) || SOFT_PULL.some((re) => re.test(s)));
   if (soft) return { submit: true, wording: quote(soft) };
-  return { submit: false, wording: "", why: "it doesn't say checking won't affect your credit score" };
+  return { submit: false, wording: "", why: msg("it doesn't say checking won't affect your credit score") };
 }
 
 /** Wording on the page a submitted prequalification leads to, by what it means; the first that matches wins. */
@@ -85,12 +86,13 @@ function sentenceOf(words: string): string {
 
 /** A YOLO run's summary of a prequalification it submitted, quoting the page's soft-pull wording and the site's answer. */
 export function submittedMessage(wording: string, { result, said }: PrequalOutcome): string {
-  const answer = said ? `${PREQUAL_RESULTS[result]}: ${sentenceOf(said)}` : result === "no-decision" ? "No decision yet: the site shows another step or nothing it decided." : `${PREQUAL_RESULTS[result]}.`;
-  return `Submitted, as its page says ${sentenceOf(wording)} ${answer}`;
+  const answer = said ? msg("{@result}: {said}", { result: PREQUAL_RESULTS[result], said: sentenceOf(said) }) : result === "no-decision" ? msg("No decision yet: the site shows another step or nothing it decided.") : msg("{@result}.", { result: PREQUAL_RESULTS[result] });
+  return msg("Submitted, as its page says {wording} {@answer}", { wording: sentenceOf(wording), answer });
 }
 
 /** The same for a prequalification it left unsubmitted (SubmitDecision): under Needs you, to review. */
 export function reviewMessage(decision: Extract<SubmitDecision, { submit: false }>): string {
-  const why = decision.wording ? `${decision.why}: ${sentenceOf(decision.wording)}` : `${decision.why}.`;
-  return `Filled up to its final step but not submitted, as ${why} Review before submitting: run it again to see it in the panel.`;
+  return decision.wording
+    ? msg("Filled up to its final step but not submitted, as {@why}: {wording} Review before submitting: run it again to see it in the panel.", { why: decision.why, wording: sentenceOf(decision.wording) })
+    : msg("Filled up to its final step but not submitted, as {@why}. Review before submitting: run it again to see it in the panel.", { why: decision.why });
 }

@@ -1,3 +1,4 @@
+import { msg, msgn } from "../shared/i18n";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -91,7 +92,7 @@ function theVault(): Vault {
 export class ProfileUnreadable extends Error {}
 
 /** Thrown for a profile asked for while no account is signed in: the sidebar's and the spool's refusals say it. */
-export const SIGNED_OUT = "Sign in to your OneProfile account to use your profiles.";
+export const SIGNED_OUT = msg("Sign in to your OneProfile account to use your profiles.");
 
 function inUse(): Entry {
   const entry = runIn.getStore() ?? current;
@@ -135,9 +136,9 @@ export function written(): void {
 /** A profile's name as kept: spaces tidied, at most NAME_LIMIT characters, none other's (any case). */
 export function cleanName(name: unknown, others: readonly ProfileRef[]): string {
   const clean = String(name ?? "").replace(/\s+/g, " ").trim();
-  if (!clean) throw new Error("Give the profile a name");
+  if (!clean) throw new Error(msg("Give the profile a name"));
   if (clean.length > NAME_LIMIT) throw new Error(`A profile's name can be ${NAME_LIMIT} characters at most`);
-  if (others.some((p) => p.name.toLowerCase() === clean.toLowerCase())) throw new Error("Another profile already has that name");
+  if (others.some((p) => p.name.toLowerCase() === clean.toLowerCase())) throw new Error(msg("Another profile already has that name"));
   return clean;
 }
 
@@ -194,7 +195,7 @@ function migrate(): void {
 
 /** Runs `work` with userData's profiles to itself, so two starts at once don't both migrate them. */
 function locked<T>(work: () => T): T {
-  return withLock(path.join(root, "profiles.lock"), work, { waitMs: 30_000, message: "Another OneProfile has been setting up the profiles for 30 s; try again once it has started" });
+  return withLock(path.join(root, "profiles.lock"), work, { waitMs: 30_000, message: msg("Another OneProfile has been setting up the profiles for 30 s; try again once it has started") });
 }
 
 /**
@@ -215,7 +216,7 @@ export function openProfiles(userData: string, store: Vault, owner: string | nul
     if (!existsSync(indexPath()) && !existsSync(path.join(root, DIR, MIGRATING)) && !OLD_FILES.some((f) => existsSync(path.join(root, f)))) {
       const rebuilt = rebuildIndex(null);
       if (rebuilt) {
-        notice = `The list of profiles was missing, so it was made again from the ${rebuilt.profiles.length === 1 ? "profile" : `${rebuilt.profiles.length} profiles`} saved, each named by its first name. Rename them in the profile menu if they were named otherwise.`;
+        notice = msgn(rebuilt.profiles.length, "The list of profiles was missing, so it was made again from the profile saved, each named by its first name. Rename them in the profile menu if they were named otherwise.", "The list of profiles was missing, so it was made again from the {n} profiles saved, each named by its first name. Rename them in the profile menu if they were named otherwise.");
         return;
       }
     }
@@ -227,7 +228,7 @@ export function openProfiles(userData: string, store: Vault, owner: string | nul
       if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
       const rebuilt = rebuildIndex(err);
       if (!rebuilt) throw err;
-      notice = `The list of profiles couldn't be read, so it was made again from the ${rebuilt.profiles.length === 1 ? "profile" : `${rebuilt.profiles.length} profiles`} saved, each named by its first name; nothing in them was lost. Rename them in the profile menu if they were named otherwise. The old list is kept as ${INDEX}.unreadable.`;
+      notice = msgn(rebuilt.profiles.length, "The list of profiles couldn't be read, so it was made again from the profile saved, each named by its first name; nothing in them was lost. Rename them in the profile menu if they were named otherwise. The old list is kept as {file}.", "The list of profiles couldn't be read, so it was made again from the {n} profiles saved, each named by its first name; nothing in them was lost. Rename them in the profile menu if they were named otherwise. The old list is kept as {file}.", { file: `${INDEX}.unreadable` });
     }
   });
   useAccount(owner, pick);
@@ -328,7 +329,7 @@ export function withProfile<T>(name: string, work: () => T): T {
   const wanted = name.replace(/\s+/g, " ").trim().toLowerCase();
   const entry = owned(readIndex()).find((p) => p.name.toLowerCase() === wanted);
   // Not named: the name given may be a profile value.
-  if (!entry) throw new Error("The job names none of the saved profiles; their names are in the profile card's list");
+  if (!entry) throw new Error(msg("The job names none of the saved profiles; their names are in the profile card's list"));
   mkdirSync(dirOf(entry.id), { recursive: true });
   return runIn.run(entry, work);
 }
@@ -389,7 +390,7 @@ function hasDetails(id: string): boolean {
 /** Profile `id`, the account's: another account's is as good as not there. */
 function entryOf(index: Index, id: string): Entry {
   const entry = owned(index).find((p) => p.id === id);
-  if (!entry) throw new Error("That profile isn't there any more");
+  if (!entry) throw new Error(msg("That profile isn't there any more"));
   return entry;
 }
 
@@ -446,7 +447,7 @@ export function deleteProfile(id: string): void {
   const index = readIndex();
   const entry = entryOf(index, id);
   const mine = owned(index).filter((p) => p.id !== id);
-  if (!mine.length) throw new Error("This is your only profile, so it can't be deleted");
+  if (!mine.length) throw new Error(msg("This is your only profile, so it can't be deleted"));
   const profiles = index.profiles.filter((p) => p.id !== id);
   const ownActive = index.actives?.[entry.owner!];
   const next = ownActive && ownActive !== id && mine.some((p) => p.id === ownActive) ? ownActive : mine[0]!.id;
@@ -510,7 +511,7 @@ export interface ProfileContent {
  */
 export function profilesContent(): ProfileContent[] {
   inUse();
-  return owned(readIndex()).map((entry) => contentOf(entry, "exported"));
+  return owned(readIndex()).map((entry) => contentOf(entry, msg("exported")));
 }
 
 /**
@@ -525,7 +526,7 @@ function contentOf(entry: Entry, done: string): ProfileContent {
       return parse(readFileSync(path.join(dir, file)));
     } catch (err) {
       if ((err as { code?: unknown }).code === VAULT_UNAVAILABLE) throw err;
-      throw new ProfileUnreadable(`The profile "${entry.name}" couldn't be read, so nothing was ${done}. Open it and save its details again, then try again.`, { cause: err });
+      throw new ProfileUnreadable(msg("The profile \"{profile}\" couldn't be read, so nothing was {@done}. Open it and save its details again, then try again.", { profile: entry.name, done }), { cause: err });
     }
   };
   return {
@@ -549,7 +550,7 @@ export interface SyncedContent extends ProfileContent {
 /** Every profile of the account signed in, in the order they were made, as its backup holds it (backupSync.ts). Throws for one that can't be read, as profilesContent does. */
 export function syncedProfiles(): SyncedContent[] {
   inUse();
-  return owned(readIndex()).map((entry) => ({ ...contentOf(entry, "backed up"), id: syncIdOf(entry), localId: entry.id }));
+  return owned(readIndex()).map((entry) => ({ ...contentOf(entry, msg("backed up")), id: syncIdOf(entry), localId: entry.id }));
 }
 
 /** `name`, or "name 2", "name 3"... (shortened to fit) where another of `others` has it: a name a sync gives never fails for being taken. */
@@ -597,7 +598,7 @@ export function updateSynced(id: string, change: (now: ProfileContent) => Profil
   const values = path.join(dir, PROFILE_FILE);
   const next = updateShared(plainLedger, () =>
     updateShared(values, () => {
-      const wanted = change(contentOf(entry, "synced"));
+      const wanted = change(contentOf(entry, msg("synced")));
       if (!wanted) return null;
       if (wanted.ledger) writeAtomic(ledger, theVault().encrypt(JSON.stringify(wanted.ledger)));
       else rmSync(ledger, { force: true });

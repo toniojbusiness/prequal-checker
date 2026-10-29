@@ -1,3 +1,4 @@
+import { t, msg } from "../../shared/i18n";
 import { ipcMain, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
@@ -55,8 +56,8 @@ interface Stored {
 }
 
 /** A run's words where the profile's Gmail can't be read: never connected, or ended by Google. */
-const NOT_CONNECTED = "Gmail isn't connected for this profile, so your email wasn't read. Connect it on the Gmail codes card.";
-const ENDED = "Google ended this profile's Gmail connection (it does 7 days after connecting, for an app in testing mode), so your email wasn't read. Click Reconnect Gmail on the Gmail codes card.";
+const NOT_CONNECTED = msg("Gmail isn't connected for this profile, so your email wasn't read. Connect it on the Gmail codes card.");
+const ENDED = msg("Google ended this profile's Gmail connection (it does 7 days after connecting, for an app in testing mode), so your email wasn't read. Click Reconnect Gmail on the Gmail codes card.");
 
 /**
  * The inbox an address's mail reaches, as a key for comparing two: any case, a "+tag" dropped (Gmail
@@ -274,7 +275,7 @@ async function tokenRequest(form: Record<string, string>, signal?: AbortSignal):
   const res = await fetch(TOKEN_URL, { method: "POST", body: new URLSearchParams(form), signal });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    const error = new Error(`Google refused the request: ${String(body.error_description ?? body.error ?? res.status)}`);
+    const error = new Error(msg("Google refused the request: {problem}", { problem: String(body.error_description ?? body.error ?? res.status) }));
     (error as Error & { code?: unknown }).code = body.error;
     throw error;
   }
@@ -287,7 +288,7 @@ const PAGE = (message: string) =>
 /** Waits for Google to send the browser back to the loopback address with the sign-in's code, for profile `profile`. */
 function awaitRedirect(server: Server, state: string, profile: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => finish(new Error("Google sign-in took longer than 5 minutes; click Connect to try again")), SIGN_IN_MS);
+    const timer = setTimeout(() => finish(new Error(msg("Google sign-in took longer than 5 minutes; click Connect to try again"))), SIGN_IN_MS);
     const finish = (result: string | Error) => {
       clearTimeout(timer);
       signIn = null;
@@ -296,7 +297,7 @@ function awaitRedirect(server: Server, state: string, profile: string): Promise<
       if (result instanceof Error) reject(result);
       else resolve(result);
     };
-    signIn = { cancel: () => finish(new Error("Gmail sign-in cancelled")), profile };
+    signIn = { cancel: () => finish(new Error(msg("Gmail sign-in cancelled"))), profile };
     server.on("request", (req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       // Only Google's redirect for this sign-in: the browser also asks for /favicon.ico.
@@ -308,11 +309,11 @@ function awaitRedirect(server: Server, state: string, profile: string): Promise<
       const error = url.searchParams.get("error");
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       if (code) {
-        res.end(PAGE("OneProfile has your Gmail sign-in. You can close this tab and go back to the app."));
+        res.end(PAGE(t("OneProfile has your Gmail sign-in. You can close this tab and go back to the app.")));
         finish(code);
       } else {
-        res.end(PAGE("Gmail wasn't connected. You can close this tab and try again from the app."));
-        finish(new Error(error === "access_denied" ? "Gmail access wasn't allowed" : `Google sign-in failed (${error ?? "no code"})`));
+        res.end(PAGE(t("Gmail wasn't connected. You can close this tab and try again from the app.")));
+        finish(new Error(error === "access_denied" ? msg("Gmail access wasn't allowed") : msg("Google sign-in failed ({problem})", { problem: error ?? "no code" })));
       }
     });
   });
@@ -327,12 +328,12 @@ function awaitRedirect(server: Server, state: string, profile: string): Promise<
  * the same Gmail. Resolves with the sidebar's status.
  */
 export async function connectGmail(open: (url: string) => Promise<void> = (url) => shell.openExternal(url)): Promise<GmailStatus> {
-  if (signIn) throw new Error("A Gmail sign-in is already open in your browser");
+  if (signIn) throw new Error(msg("A Gmail sign-in is already open in your browser"));
   // Saved to the profile it was started for.
   const file = storePath();
   const profile = profileId();
   const stored = await loadShared(file);
-  if (!stored?.clientId || !stored.clientSecret) throw new Error("Save your Google OAuth client ID and secret first");
+  if (!stored?.clientId || !stored.clientSecret) throw new Error(msg("Save your Google OAuth client ID and secret first"));
   const hint = (await signUpAddress()) || stored.account || "";
   const verifier = base64url(randomBytes(32));
   const state = base64url(randomBytes(16));
@@ -377,7 +378,7 @@ export async function connectGmail(open: (url: string) => Promise<void> = (url) 
     const granted = String(tokens.scope ?? "").split(" ");
     if (!refreshToken || !granted.includes(SCOPE)) {
       if (refreshToken) await revoke(refreshToken).catch(() => undefined);
-      throw new Error("Google didn't grant read access to Gmail. Connect again and allow \"View your email messages and settings\".");
+      throw new Error(msg("Google didn't grant read access to Gmail. Connect again and allow \"View your email messages and settings\"."));
     }
     accessTokens.set(profile, { token: String(tokens.access_token), expires: Date.now() + (Number(tokens.expires_in) || 3600) * 1000 });
     const me = await gmail<{ emailAddress?: string }>("/profile");
@@ -420,7 +421,7 @@ export async function disconnectGmail(): Promise<GmailStatus> {
   if (!(await othersReading(stored, file)).length) await revoke(stored.refreshToken).catch((err) => (failure = err));
   await save(clientOf(stored), file);
   if (failure) {
-    throw new Error(`Disconnected here, but Google couldn't be reached to revoke access (${failure instanceof Error ? failure.message : failure}). Remove the app's access at myaccount.google.com/connections.`);
+    throw new Error(msg("Disconnected here, but Google couldn't be reached to revoke access ({problem}). Remove the app's access at myaccount.google.com/connections.", { problem: failure instanceof Error ? failure.message : String(failure) }));
   }
   return gmailStatus();
 }
@@ -495,8 +496,9 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
       const deadline = Date.now() + waitMs;
       const unread = new Set<string>();
       run.log(run.fromStart
-        ? `Looking in Gmail once more for the ${what} ${adapter.name} emailed you`
-        : `Waiting up to ${waitWords(waitMs)} for the ${what} ${adapter.name} emails you to reach Gmail. You can enter it in the panel yourself instead.`);
+        ? what === "link" ? msg("Looking in Gmail once more for the link {site} emailed you", { site: adapter.name }) : msg("Looking in Gmail once more for the code {site} emailed you", { site: adapter.name })
+        : what === "link" ? msg("Waiting up to {@wait} for the link {site} emails you to reach Gmail. You can enter it in the panel yourself instead.", { wait: waitWords(waitMs), site: adapter.name })
+        : msg("Waiting up to {@wait} for the code {site} emails you to reach Gmail. You can enter it in the panel yourself instead.", { wait: waitWords(waitMs), site: adapter.name }));
       try {
         const found = await pollUntil(async () => {
           const list = await gmail<{ messages?: Array<{ id: string }> }>(messagesSearch(declared.from, since, 10), signal);
@@ -522,13 +524,19 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
         if (run.signal.aborted) throw run.signal.reason;
         if (signal.aborted) return { missing: "" };
         if (err instanceof NotConnected) return { missing: err.message };
-        return { missing: `Gmail couldn't be read (${err instanceof Error ? err.message : String(err)}).` };
+        return { missing: msg("Gmail couldn't be read ({problem}).", { problem: err instanceof Error ? err.message : String(err) }) };
       }
       if (run.signal.aborted) throw run.signal.reason;
       if (signal.aborted) return { missing: "" };
       // Not "No email from": its platform isn't taken to have sent none (codeQuota.ts), nor is it looked for again.
-      if (connection.mismatch) return { missing: `No ${what} from ${adapter.name} reached the Gmail connected to this profile, which isn't the address the profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.` };
-      return { missing: run.fromStart ? `No email from ${adapter.name} with a ${what} has reached your Gmail since the sign-up was sent.` : `No email from ${adapter.name} with a ${what} reached your Gmail in ${waitWords(waitMs)}.` };
+      const site = adapter.name;
+      if (connection.mismatch) {
+        return { missing: what === "link"
+          ? msg("No link from {site} reached the Gmail connected to this profile, which isn't the address the profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.", { site })
+          : msg("No code from {site} reached the Gmail connected to this profile, which isn't the address the profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.", { site }) };
+      }
+      if (run.fromStart) return { missing: what === "link" ? msg("No email from {site} with a link has reached your Gmail since the sign-up was sent.", { site }) : msg("No email from {site} with a code has reached your Gmail since the sign-up was sent.", { site }) };
+      return { missing: what === "link" ? msg("No email from {site} with a link reached your Gmail in {@wait}.", { site, wait: waitWords(waitMs) }) : msg("No email from {site} with a code reached your Gmail in {@wait}.", { site, wait: waitWords(waitMs) }) };
     },
   };
 }

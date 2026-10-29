@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 
@@ -139,9 +140,9 @@ export function stamp(file: string): string {
 /** Why a write failed, in words for the user: a full disk, a folder they can't write to, or the error. */
 export function whyNotSaved(err: unknown): string {
   const code = (err as NodeJS.ErrnoException | null)?.code;
-  if (code === "ENOSPC") return "the disk is full";
-  if (code === "EDQUOT") return "the disk quota is used up";
-  if (code === "EROFS") return "the disk is read-only";
-  if (code === "EACCES" || code === "EPERM") return "the app isn't allowed to write there";
+  if (code === "ENOSPC") return msg("the disk is full");
+  if (code === "EDQUOT") return msg("the disk quota is used up");
+  if (code === "EROFS") return msg("the disk is read-only");
+  if (code === "EACCES" || code === "EPERM") return msg("the app isn't allowed to write there");
   return err instanceof Error ? err.message : String(err);
 }
