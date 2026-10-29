@@ -22,6 +22,8 @@ export const QUOTE_SUBMIT = /^((see|get|view|show) (my |your )?(quote|price|pric
  * that shows the price (`submit`), which a real run clicks and a test run stops on; required
  * terms are ticked and marketing boxes unticked as for a sign-up. It stops as soon as a price or
  * plan list shows (QUOTE_SHOWN), and never matches a button that buys, binds, enrolls or applies.
+ * A test run also stops on a step with credit or consumer-report wording, or a button that reads as
+ * showing the quote (StepRules.quote).
  */
 export function fillQuote(ctx: AdapterContext, rules: Partial<StepRules> = {}): Promise<FillOutcome> {
   const next = rules.next ?? QUOTE_NEXT;
@@ -31,7 +33,7 @@ export function fillQuote(ctx: AdapterContext, rules: Partial<StepRules> = {}): 
       throw new Error(`A quote's ${name} pattern matches a buy, bind, enroll or apply button: ${re.source}`);
     }
   }
-  return fillSteps(ctx, { maxSteps: 25, resultsPage: QUOTE_SHOWN, ...rules, next, submit, signUp: true });
+  return fillSteps(ctx, { maxSteps: 25, resultsPage: QUOTE_SHOWN, ...rules, next, submit, signUp: true, quote: { ownNext: !!rules.next } });
 }
 
 /**

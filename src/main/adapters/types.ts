@@ -29,8 +29,9 @@ export interface AdapterContext {
   /**
    * A test run (or a health check): nothing is sent. Besides the final button it stops on, it never
    * clicks a step's button where that step may send the form whatever the button says (fillSteps'
-   * testRunStopsAt): a prequalification's or quote's step with the SSN or a credit-check
-   * disclosure, a sign-up's with its terms box.
+   * testRunStopsAt): a step with the SSN, a prequalification's or quote's with a credit,
+   * consumer-report or insurance-score disclosure or consent (testStop.ts), a quote's whose button
+   * shows the quote, a sign-up's with its terms box.
    */
   testRun?: boolean;
   /**

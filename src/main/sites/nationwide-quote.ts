@@ -39,7 +39,8 @@ const NAME_BUTTONS = `(() => {
  * Nationwide, on its quote site (Nationwide Connect): "Build your own bundle" asks the products
  * (Renters for a profile that rents, Home for one that owns; never auto, as the profile has no
  * vehicle; "Start your quote"), then "The basics" the address, name, birth date, gender and marital
- * status beside its Credit Notice, then a page at a time (the profile's Home fields) until the
+ * status beside its consent to consumer reports and a credit-based insurance score (its "Credit
+ * Notice"), where a test run stops, then a page at a time (the profile's Home fields) until the
  * price, where the run stops. Never a purchase or bind.
  */
 export default {
@@ -55,10 +56,6 @@ export default {
     await declineCookies(ctx.cdp, { reject: /^decline$/i });
     return fillQuote(ctx, {
       questions: QUESTIONS,
-      // "The basics" sends the name, birth date and address with its Credit Notice (the insurance
-      // score it may order), a disclosure behind a button the test-run guard can't read: a test run
-      // stops on its Continue.
-      ...(ctx.testRun ? { nextOnlyIfText: /^(?![\s\S]*\bcredit notice\b)/i, submit: /^continue$/i, submitOnlyIfText: /\bcredit notice\b/i } : {}),
       beforePage: async ({ cdp }) => {
         await cdp.evaluate(NAME_BUTTONS);
       },
