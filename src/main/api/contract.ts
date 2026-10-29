@@ -208,6 +208,17 @@ export interface TermsAccepted {
   terms: { current: string; accepted: string; acceptedAt: string };
 }
 
+/** POST /account/email {email}: its code emailed to the new address, where to as Cognito masks it ("w***@e***"). */
+export interface EmailCodeSent {
+  sentTo: string | null;
+}
+
+/** POST /account/email {code} or {}: the account's email now, and whether its Stripe customer's is too ("pending": Stripe didn't answer, asked again later with {}). */
+export interface EmailChanged {
+  email: string;
+  billing: "updated" | "none" | "pending";
+}
+
 /** POST /devices/register. */
 export interface RegisterDevice {
   platform: string;

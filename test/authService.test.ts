@@ -48,17 +48,21 @@ beforeEach(() => {
   fake.calls.length = 0;
   fake.apiCalls.length = 0;
   fake.failNext = null;
+  fake.emailed.length = 0;
+  fake.billingEmails.length = 0;
+  fake.billingDown = false;
+  fake.recentSignInMs = 5 * 60_000;
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const configFor = (pool = POOL_ID): BackendConfig => ({ state: "configured", environment: "dev", apiUrl: fake.url, region: "us-east-1", userPoolId: pool, userPoolClientId: "testclient" });
 
 /** The app's AuthService and API client as backend.ts puts them together, against the stand-in; `clock` is its time, ms. */
-function service(options: { pool?: string; clock?: { now: number }; endpoint?: string; referred?: (code: string) => Promise<unknown> } = {}) {
+function service(options: { pool?: string; clock?: { now: number }; endpoint?: string; referred?: (code: string) => Promise<unknown>; file?: string } = {}) {
   let api: ApiClient | null = null;
   const auth = new AuthService({
     config: configFor(options.pool),
-    file,
+    file: options.file ?? file,
     vault,
     api: () => api,
     platform: "darwin",
@@ -400,7 +404,7 @@ test("a sign-in sealed with another key, or a damaged auth.json, is no sign-in, 
 
 test("a build with no backend has no account to sign in to, and sends nothing", async () => {
   const auth = new AuthService({ config: { state: "unconfigured", environment: "prod", reason: "no prod backend is deployed yet" }, file, vault });
-  assert.deepEqual(auth.view(), { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null });
+  assert.deepEqual(auth.view(), { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null, emailChange: null });
   assert.equal(await auth.accessToken(), null);
   assert.match(await refusal(auth.signIn("sam@example.com", PASSWORD)), /no account service/);
   assert.equal(fake.calls.length, 0);
@@ -507,4 +511,170 @@ test("an account deleted on another computer (an answer of 401 account_deleted) 
   auth.accountDeleted();
   assert.equal(auth.signedIn(), false);
   assert.deepEqual([told.length, told[0]?.email, told[0]?.notice], [1, null, DELETED_ELSEWHERE_NOTICE]);
+});
+
+test("changing the email: the password proved by a sign-in of its own, the code emailed to the new address alone, and once entered the sign-in goes on with the new email", async () => {
+  const clock = { now: Date.now() };
+  const { auth } = service({ clock });
+  await signedUp(auth);
+  fake.calls.length = 0;
+  fake.apiCalls.length = 0;
+  const sent = await auth.startEmailChange(" New@Example.com ", PASSWORD);
+  assert.deepEqual(sent.emailChange, { kind: "code", email: "new@example.com", sentTo: "n***@e***" });
+  assert.equal(sent.email, "sam@example.com", "the email is as it was until the code is entered");
+  assert.deepEqual(fake.operations(), ["InitiateAuth USER_SRP_AUTH", "Respond PASSWORD_VERIFIER", "Respond DEVICE_SRP_AUTH", "Respond DEVICE_PASSWORD_VERIFIER"], "the password proved as this computer's remembered device");
+  assert.deepEqual(fake.apiCalls, ['POST /account/email {"email":"new@example.com"}']);
+  assert.deepEqual(fake.emailed.map((e) => e.to), ["new@example.com"], "nothing to the old address");
+
+  const changed = await auth.confirmEmailChange(` ${fake.emailed[0]!.code.slice(0, 3)} ${fake.emailed[0]!.code.slice(3)} `);
+  assert.equal(changed.email, "new@example.com");
+  assert.equal(changed.emailChange, null);
+  assert.equal(changed.lastEmail, "new@example.com");
+  assert.equal(changed.notice, "Your email is now new@example.com. Sign in with it from now on.");
+  assert.deepEqual(fake.billingEmails, ["new@example.com"]);
+  assert.equal(fake.operations().at(-1), "RevokeToken", "the proof's sign-in ended");
+  assert.equal(auth.signedIn(), true);
+  // Still signed in: the refresh is bound to this computer's device, kept under the new email.
+  clock.now += 56 * 60_000;
+  fake.calls.length = 0;
+  assert.ok(await auth.accessToken());
+  assert.deepEqual(fake.operations(), ["InitiateAuth REFRESH_TOKEN_AUTH"]);
+  assert.match(String((fake.calls[0]?.body.AuthParameters as Record<string, string>).DEVICE_KEY), /^us-east-1_/);
+  // Signed out and in again with the new email, as the remembered device; the old email is no account's.
+  await auth.signOut();
+  fake.calls.length = 0;
+  await auth.signIn("new@example.com", PASSWORD);
+  assert.deepEqual(fake.operations(), ["InitiateAuth USER_SRP_AUTH", "Respond PASSWORD_VERIFIER", "Respond DEVICE_SRP_AUTH", "Respond DEVICE_PASSWORD_VERIFIER"]);
+  await auth.signOut();
+  assert.match(await refusal(auth.signIn("sam@example.com", PASSWORD)), /That email and password don't match an account/);
+});
+
+test("changing the email: a wrong password, the same address, another account's, or no address are refused in words, and nothing is emailed", async () => {
+  const { auth } = service();
+  fake.addUser("taken@example.com", PASSWORD);
+  await signedUp(auth);
+  assert.match(await refusal(auth.startEmailChange("new@example.com", "Wrong-Horse-9-Battery")), /That password isn't right/);
+  assert.match(await refusal(auth.startEmailChange("Sam@Example.com", PASSWORD)), /That's your email already/);
+  assert.match(await refusal(auth.startEmailChange("taken@example.com", PASSWORD)), /Another OneProfile account has that email/);
+  assert.match(await refusal(auth.startEmailChange("not an email", PASSWORD)), /Enter your email address/);
+  assert.match(await refusal(auth.confirmEmailChange("123456")), /There's no change of email waiting for a code/);
+  assert.deepEqual(fake.emailed, []);
+  assert.equal(auth.view().emailChange, null);
+  assert.equal(auth.view().email, "sam@example.com");
+  // Each refused proof's sign-in ended.
+  assert.equal(fake.operations().filter((op) => op === "RevokeToken").length, 1);
+});
+
+test("changing the email: a code sent again replaces the last, with the proof while it's fresh and the password again once it isn't; a wrong code is said; Cancel keeps the email", async () => {
+  const clock = { now: Date.now() };
+  const { auth } = service({ clock });
+  await signedUp(auth);
+  await auth.startEmailChange("new@example.com", PASSWORD);
+  const again = await auth.resendEmailCode();
+  assert.equal(again.emailChange?.kind, "code");
+  assert.deepEqual(fake.emailed.map((e) => e.to), ["new@example.com", "new@example.com"]);
+  assert.match(await refusal(auth.confirmEmailChange(fake.emailed[0]!.code)), /That code isn't right. Check the latest email we sent/);
+  assert.match(await refusal(auth.confirmEmailChange("12")), /Enter the 6-digit code/);
+  // Minutes later the proof is too old to send another: the password is asked again, the address kept.
+  clock.now += 5 * 60_000;
+  const stale = await auth.resendEmailCode();
+  assert.deepEqual(stale.emailChange, { kind: "password", email: "new@example.com" });
+  assert.equal(fake.emailed.length, 2);
+  // The code already emailed still works meanwhile.
+  const changed = await auth.confirmEmailChange(fake.emailed[1]!.code);
+  assert.equal(changed.email, "new@example.com");
+
+  await auth.startEmailChange("third@example.com", PASSWORD);
+  const cancelled = await auth.cancelEmailChange();
+  assert.equal(cancelled.emailChange, null);
+  assert.equal(cancelled.email, "new@example.com");
+  assert.equal(fake.users.get("new@example.com")?.email, "new@example.com", "the account's email as it was");
+  assert.equal(fake.operations().at(-1), "RevokeToken", "the change's proof ended");
+  assert.match(await refusal(auth.resendEmailCode()), /There's no code to send again/);
+});
+
+test("changing the email: a sign-in proved too long ago is asked again with the password", async () => {
+  const { auth } = service();
+  await signedUp(auth);
+  await auth.startEmailChange("new@example.com", PASSWORD);
+  fake.recentSignInMs = -1;
+  const asked = await auth.resendEmailCode();
+  assert.deepEqual(asked.emailChange, { kind: "password", email: "new@example.com" });
+  assert.equal(fake.emailed.length, 1);
+});
+
+test("changing the email with Stripe not answering: the change is made, and the Stripe customer's email set at the next sign-in check", async () => {
+  const { auth } = service();
+  await signedUp(auth);
+  await auth.startEmailChange("new@example.com", PASSWORD);
+  fake.billingDown = true;
+  await auth.confirmEmailChange(fake.emailed[0]!.code);
+  assert.equal(auth.view().email, "new@example.com");
+  assert.deepEqual(fake.billingEmails, []);
+  fake.billingDown = false;
+  /** Waits for `done`, as a request the service makes on its own finishes. */
+  const until = async (done: () => boolean) => {
+    for (let waited = 0; !done(); waited += 10) {
+      if (waited > 5000) assert.fail("it never happened");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  // The app started again: its first sign-in check asks once.
+  const restarted = service().auth;
+  restarted.current();
+  await until(() => fake.billingEmails.length === 1);
+  assert.deepEqual(fake.billingEmails, ["new@example.com"]);
+  await until(() => !restarted.view().emailChange && restarted.view().terms !== "unknown");
+  // Done, never asked again.
+  fake.apiCalls.length = 0;
+  const later = service().auth;
+  later.current();
+  await until(() => later.view().terms !== "unknown");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(fake.apiCalls, ["GET /me"]);
+  assert.deepEqual(fake.billingEmails, ["new@example.com"]);
+});
+
+test("the email changed on another computer is learned at the next refresh, from the ID token, and this computer's device kept under it", async () => {
+  const clock = { now: Date.now() };
+  const { auth } = service({ clock });
+  await signedUp(auth);
+  // Another computer: its own userData, the same account.
+  const other = service({ file: path.join(dir, "other-auth.json") }).auth;
+  await other.signIn("sam@example.com", PASSWORD);
+  await other.startEmailChange("new@example.com", PASSWORD);
+  await other.confirmEmailChange(fake.emailed[0]!.code);
+  const told: AuthView[] = [];
+  auth.onChange((view) => told.push(view));
+  clock.now += 56 * 60_000;
+  assert.ok(await auth.accessToken());
+  assert.equal(auth.view().email, "new@example.com");
+  assert.equal(told.at(-1)?.email, "new@example.com");
+  await auth.signOut();
+  fake.calls.length = 0;
+  await auth.signIn("new@example.com", PASSWORD);
+  assert.ok(fake.operations().includes("Respond DEVICE_SRP_AUTH"), "the remembered device, under the new email");
+});
+
+test("the email changed while signed out here (an administrator's change, or on another computer): signing in with the new one is this computer's remembered device still, found by the account's user id, and kept under the new email", async () => {
+  const { auth } = service();
+  await signedUp(auth);
+  await auth.signOut();
+  // As an administrator's change does: the account's email is another, verified, at once.
+  const user = fake.users.get("sam@example.com")!;
+  fake.users.delete("sam@example.com");
+  user.email = "new@example.com";
+  fake.users.set("new@example.com", user);
+  assert.equal(auth.view().lastEmail, "sam@example.com");
+  fake.calls.length = 0;
+  const signedIn = await auth.signIn("new@example.com", PASSWORD);
+  assert.equal(signedIn.email, "new@example.com");
+  assert.deepEqual(fake.operations(), ["InitiateAuth USER_SRP_AUTH", "Respond PASSWORD_VERIFIER", "Respond DEVICE_SRP_AUTH", "Respond DEVICE_PASSWORD_VERIFIER"], "no new device");
+  assert.equal(user.devices.size, 1);
+  // The old email is no account's now, and says so as any unknown one does.
+  await auth.signOut();
+  assert.match(await refusal(auth.signIn("sam@example.com", PASSWORD)), /That email and password don't match an account/);
+  fake.calls.length = 0;
+  await auth.signIn("new@example.com", PASSWORD);
+  assert.ok(!fake.operations().includes("ConfirmDevice"));
 });

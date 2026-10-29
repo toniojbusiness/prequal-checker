@@ -24,7 +24,8 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 /**
  * The sidebar's Account card (docs/aws-architecture.md, "Signing in"), from its own page only
  * (`fromSidebar`): narrow calls that each answer an AuthView, never a token. A password or a
- * password reset's code crosses from the renderer once, to the step it was typed for. Changes no request answered (a
+ * password reset's code crosses from the renderer once, to the step it was typed for; so do Change
+ * email's password and the code emailed to the new address. Changes no request answered (a
  * sign-in that ended) are pushed to it. And the account's plan and state, asked of the backend
  * when the card shows a signed-in account: "unknown" offline, as nothing waits on it. And this
  * computer as one of the account's devices, registered when the card shows a signed-in account
@@ -79,6 +80,10 @@ export function registerAccountIpc(
     return auth().signOut();
   });
   handle("auth:cancel", () => auth().cancel());
+  handle("auth:email-start", (email, password, code) => auth().startEmailChange(text(email), text(password), text(code)));
+  handle("auth:email-resend", () => auth().resendEmailCode());
+  handle("auth:email-confirm", (code) => auth().confirmEmailChange(text(code)));
+  handle("auth:email-cancel", () => auth().cancelEmailChange());
   let watchingPlan = false;
   ipcMain.handle("plan:get", (event): Promise<PlanView> => {
     fromSidebar(event);

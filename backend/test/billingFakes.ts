@@ -115,6 +115,12 @@ export function fakeProvider() {
       customers.set(id, account);
       return id;
     },
+    async updateCustomerEmail(customerId, email) {
+      calls.push({ call: "updateCustomerEmail", customerId, email });
+      fail("updateCustomerEmail");
+      const customer = customers.get(customerId);
+      if (customer) customers.set(customerId, { ...customer, email });
+    },
     async liveSubscriptions(customerId) {
       calls.push({ call: "liveSubscriptions", customerId });
       return [...subscriptions.values()].filter((s) => s.customerId === customerId && ["active", "trialing", "past_due", "unpaid"].includes(s.status)).reverse();

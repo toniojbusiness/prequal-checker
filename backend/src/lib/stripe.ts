@@ -215,6 +215,14 @@ export function stripeProvider(options: StripeOptions): PaymentProvider {
       );
       return customer.id;
     },
+    async updateCustomerEmail(customerId, email) {
+      try {
+        await (await stripe()).customers.update(customerId, { email });
+      } catch (err) {
+        // Deleted already: its account is being deleted.
+        if (!(err instanceof Stripe.errors.StripeInvalidRequestError) || err.code !== "resource_missing") throw err;
+      }
+    },
     async liveSubscriptions(customerId) {
       const { data } = await (await stripe()).subscriptions.list({ customer: customerId, status: "all", limit: 20, expand: [`data.${DISCOUNTS_EXPANDED}`] });
       return data.filter((subscription) => LIVE_STATUSES.has(subscription.status)).map(providerSubscriptionOf);

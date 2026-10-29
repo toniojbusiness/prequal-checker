@@ -22,8 +22,9 @@ import { BackendFunction, type FeatureProps } from "./feature.ts";
  * app is a public client: it holds no secret, as anything in it can be read. Customers sign up and
  * sign in inside the app, through the user pool's API (docs/aws-architecture.md, "Signing in"): no
  * code is emailed at sign-up, as the pre sign-up trigger checks the address and confirms the account.
- * The only email the user pool sends is a forgotten password's code, with Cognito's own sender, and
- * a password reset with it signs out every computer on the account (the post confirmation trigger).
+ * The user pool's emails are its codes, with Cognito's own sender: a forgotten password's, a password
+ * reset with which signs out every computer on the account (the post confirmation trigger); and a
+ * changed email's, to the new address alone (POST /account/email, backend/src/lib/accountEmail.ts).
  * And the owners group: the owner's account, unrestricted and never billed (backend/src/lib/roles.ts);
  * and the phone app's own client, the phone companion's.
  */
@@ -77,9 +78,9 @@ export class Auth extends Construct {
       // the customer turned one on.
       deviceTracking: { challengeRequiredOnNewDevice: true, deviceOnlyRememberedOnUserPrompt: false },
       // Cognito's own sender (COGNITO_DEFAULT), from no-reply@verificationemail.com: no domain or SES
-      // to set up, and its 50 emails a day are plenty for forgotten passwords alone.
+      // to set up, and its 50 emails a day are plenty for forgotten passwords and changed emails.
       email: UserPoolEmail.withCognito(),
-      // The code emailed for a forgotten password (and for a changed email, which the app doesn't offer).
+      // The code emailed for a forgotten password, and for a changed email (to the new address).
       userVerification: { emailStyle: VerificationEmailStyle.CODE, emailSubject: "Your OneProfile code", emailBody: "Your OneProfile code is {####}. If you didn't ask for it, you can ignore this email." },
       // An account an administrator makes has a temporary password, shown to whoever made it and
       // never emailed (MessageAction SUPPRESS), changed at its first sign-in.

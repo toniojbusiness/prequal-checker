@@ -1,5 +1,6 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { accessOf, limitsOf } from "../lib/accountCheck.ts";
+import { accountEmailHandler } from "../lib/accountEmail.ts";
 import { type AccountRecord, type Accounts, accountsFromEnvironment } from "../lib/accounts.ts";
 import { accountStatus, type TrialRefused } from "../lib/accountState.ts";
 import { withDiscount } from "../lib/billing.ts";
@@ -191,4 +192,9 @@ async function startTrial(
   return { record };
 }
 
-export const handler = meHandler(accountsFromEnvironment);
+/** The route of the account's email changed (accountEmail.ts), which GET /me's function serves too: the stack's resources are few (docs/deployment.md). */
+export const EMAIL_ROUTE = "POST /account/email";
+
+const me = meHandler(accountsFromEnvironment);
+const email = accountEmailHandler(accountsFromEnvironment);
+export const handler = (event: APIGatewayProxyEventV2WithJWTAuthorizer) => (event.requestContext.routeKey === EMAIL_ROUTE ? email(event) : me(event));
