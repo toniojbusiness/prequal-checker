@@ -1,3 +1,4 @@
+import { clickLink } from "../adapters/kit/links";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -33,6 +34,11 @@ export default {
   emailed: { from: ["bose.com"] },
   async fill(ctx) {
     await ctx.cdp.waitFor("input#email, input[name='Email']", 30_000);
+    // Since October 2026 the first page is the sign-in itself (email and password), with "Create
+    // account using your email" below it for a new one.
+    await clickLink(ctx.cdp, /^create account using your email$/i, 5000).catch((err) => {
+      if (err instanceof DOMException && err.name === "AbortError") throw err;
+    });
     return fillSteps(ctx, {
       next: /^(next|send verification code)$/i,
       submit: /^(continue|create)$/i,

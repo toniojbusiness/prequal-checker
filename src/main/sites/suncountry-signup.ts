@@ -22,7 +22,7 @@ export default {
   id: "suncountry-signup",
   name: "Sun Country Airlines (Sun Country Rewards)",
   startUrl: "https://www.suncountry.com/",
-  allowedDomains: ["suncountry.com"],
+  allowedDomains: ["suncountry.com", "contentful.com"],
   category: "travel",
   async fill(ctx) {
     // Its cookie notice has no preferences button: rejected where it offers that, else accepted.

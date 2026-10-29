@@ -10,7 +10,7 @@ export default {
   id: "smartpak-signup",
   name: "SmartPak",
   startUrl: "https://www.smartpakequine.com/account/Register?create=true",
-  allowedDomains: ["smartpakequine.com"],
+  allowedDomains: ["smartpakequine.com", "smartpak.com"],
   async fill(ctx) {
     await ctx.cdp.waitFor('form#registerme input[type="password"]', 30_000);
     // One page, so there is never a button to advance with.

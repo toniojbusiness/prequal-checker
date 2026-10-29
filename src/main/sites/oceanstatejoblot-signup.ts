@@ -19,13 +19,15 @@ export default {
   id: "oceanstatejoblot-signup",
   name: "Ocean State Job Lot",
   startUrl: "https://www.oceanstatejoblot.com/new-insider-signup",
-  allowedDomains: ["oceanstatejoblot.com"],
+  allowedDomains: ["oceanstatejoblot.com", "mozu.com"],
   async fill(ctx) {
-    await ctx.cdp.waitFor('form#mz-insider-signupform input#passwordSignup', 30_000);
+    // Its scripts come from its platform's CDN (Kibo's mozu.com); its form's ids changed in October 2026.
+    const form = "form:has(input#passwordSignupPg)";
+    await ctx.cdp.waitFor(`${form} input#passwordSignupPg`, 30_000);
     // One page, so there is never a button to advance with.
     // "At least 8 characters and include at least 1 number, 1 upper case letter and 1 lower case
     // letter"; it turned a password with special characters down as "does not comply with the password policy".
     const run = withPasswordRule(ctx, /^(?=.*\d)(?=.*[a-z])(?=.*[A-Z])[A-Za-z0-9]{8,}$/, "Ocean State Job Lot takes only passwords of 8 or more letters and digits, with a digit, a capital and a small letter");
-    return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: QUESTIONS, form: 'form#mz-insider-signupform', maxSteps: 2 });
+    return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: QUESTIONS, form, maxSteps: 2 });
   },
 } satisfies SignupAdapter;

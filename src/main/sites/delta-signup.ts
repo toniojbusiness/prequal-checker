@@ -26,11 +26,12 @@ const USERNAME_RULE = /^(?!\d+$)[A-Za-z0-9]{6,132}$/;
 const global = (id: string) => GLOBAL_QUESTIONS.find((q) => q.id === id)!;
 
 const QUESTIONS: SiteQuestion[] = [
-  // The date of birth is three lists ("Jan" to "Dec", 1 to 31, the years), labelled only by
-  // their placeholders ("MM", "DD", "YYYY") and named "month_dropdown" and so on.
-  { ...global("birthMonth"), ask: [/\bmonth_dropdown\b/] },
-  { ...global("birthDay"), ask: [/\bdate_dropdown\b/] },
-  { ...global("birthYear"), ask: [/\byear_dropdown\b/] },
+  // The date of birth is three lists ("Jan" to "Dec", 1 to 31, the years), named "month_dropdown"
+  // and so on; since October 2026 buttons that open a listbox, "Month", "Date" and "Year" over
+  // their placeholders ("MM", "DD", "YYYY"), known by those words alone.
+  { ...global("birthMonth"), ask: [/\bmonth_dropdown\b/, /^month( \||$)/] },
+  { ...global("birthDay"), ask: [/\bdate_dropdown\b/, /^date( \||$)/] },
+  { ...global("birthYear"), ask: [/\byear_dropdown\b/, /^year( \||$)/] },
 ];
 
 /**
@@ -57,7 +58,7 @@ export default {
   emailed: { from: ["delta.com"] },
   async fill(ctx) {
     // The month list is a custom dropdown whose own element doesn't show: it is waited for by its presence.
-    await ctx.cdp.waitUntil(`(() => { ${DEEP} return !!deepOne('[name="month_dropdown"], #month_dropdown'); })()`, 30_000, "the date of birth's month list");
+    await ctx.cdp.waitUntil(`(() => { ${DEEP} return !!deepOne('[name="month_dropdown"], #month_dropdown, button#month[aria-haspopup="listbox"]'); })()`, 30_000, "the date of birth's month list");
     const withPassword = withPasswordRule(ctx, takesPassword, "Delta takes only passwords of 8 to 20 characters with a number, a capital and a lowercase letter, no @ or <, at most 3 special characters, and not holding your email or username");
     const run = withUsernameRule(withPassword, USERNAME_RULE, "Delta takes only usernames of 6 or more letters and digits, not all digits");
     return fillSteps(run, {

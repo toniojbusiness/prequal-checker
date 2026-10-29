@@ -11,5 +11,5 @@ const QUESTIONS: SiteQuestion[] = [
   { id: "company", ask: [/\bformfield\[2\]\[6\]/], controls: ["text"], answer: () => leave() },
 ];
 
-/** Amerisleep (mattresses), on BigCommerce. */
-export default { ...bigcommerceSignup("amerisleep-signup", "Amerisleep", "amerisleep.com", "https://amerisleep.com/login.php?action=create_account", QUESTIONS), category: "retail-home" };
+/** Amerisleep (mattresses), on BigCommerce, its form drawn by scripts from BigCommerce's own CDN (cdn11.bigcommerce.com). */
+export default { ...bigcommerceSignup("amerisleep-signup", "Amerisleep", "amerisleep.com", "https://amerisleep.com/login.php?action=create_account", QUESTIONS), allowedDomains: ["amerisleep.com", "bigcommerce.com"], category: "retail-home" };
