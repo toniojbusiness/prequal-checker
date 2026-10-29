@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { msg } from "../../shared/i18n";
 import { passwordProblem } from "../../shared/password";
 import type { AccountDocument, AuthStep, AuthView, EmailChangeStep } from "../../shared/types";
 import { stamp, updateShared, writeAtomic } from "../files";
@@ -35,13 +36,13 @@ import { agreesToOutcomes, documentUrl, TERMS } from "./terms";
 const REFRESH_MARGIN_MS = 5 * 60_000;
 
 /** What the card says once this computer was removed from the account (docs/api-contract.md, DELETE /devices/{installationId}). */
-export const REMOVED_NOTICE = "This computer was removed from your OneProfile account, so it's signed out here. Sign in again to add it back, if your plan has room for it.";
+export const REMOVED_NOTICE = msg("This computer was removed from your OneProfile account, so it's signed out here. Sign in again to add it back, if your plan has room for it.");
 
 /** Where the account's password was reset (an answer of 401 signed_out): every computer signed in was signed out. */
-export const PASSWORD_RESET_NOTICE = "Your OneProfile password was reset, which signed out every computer on your account. Sign in with the new password.";
+export const PASSWORD_RESET_NOTICE = msg("Your OneProfile password was reset, which signed out every computer on your account. Sign in with the new password.");
 
 /** Where the account was deleted on another computer (an answer of 401 account_deleted). */
-export const DELETED_ELSEWHERE_NOTICE = "This OneProfile account was deleted, so it's signed out here.";
+export const DELETED_ELSEWHERE_NOTICE = msg("This OneProfile account was deleted, so it's signed out here.");
 
 /** A sign-in that proved the password just now, for a request that needs one (DELETE /account): its tokens, never kept. */
 export interface PasswordProof {
@@ -53,7 +54,7 @@ export interface PasswordProof {
 const PROOF_REUSE_MS = 4 * 60_000;
 
 /** On the computer that reset it. */
-export const RESET_NOTICE = "Your password is changed, and every computer signed in to your account is signed out. Sign in with the new password.";
+export const RESET_NOTICE = msg("Your password is changed, and every computer signed in to your account is signed out. Sign in with the new password.");
 
 /** This computer, as Cognito remembers it for an account. */
 interface StoredDevice {
@@ -218,15 +219,15 @@ export class AuthService {
   async signUp(email: string, password: string, agreed: boolean, referralCode = ""): Promise<AuthView> {
     const cognito = this.cognitoOrFail();
     const address = emailOf(email);
-    if (!agreed) throw new AuthProblem("Tick the box to agree to the Terms of Service and Privacy Policy.");
+    if (!agreed) throw new AuthProblem(msg("Tick the box to agree to the Terms of Service and Privacy Policy."));
     const referral = referralCode.trim() ? referralCodeOf(referralCode) : null;
-    if (referralCode.trim() && !referral) throw new AuthProblem("A referral code is 8 letters and numbers, like K7Q2M9XD. Check it, or leave it empty.");
+    if (referralCode.trim() && !referral) throw new AuthProblem(msg("A referral code is 8 letters and numbers, like K7Q2M9XD. Check it, or leave it empty."));
     const weak = passwordProblem(password);
     if (weak) throw new AuthProblem(weak);
     this.begin(address);
     try {
       const answer = await cognito.signUp(address, password);
-      if (!answer.UserConfirmed) throw new AuthProblem("Your account was made, but couldn't be confirmed. Contact support.");
+      if (!answer.UserConfirmed) throw new AuthProblem(msg("Your account was made, but couldn't be confirmed. Contact support."));
     } catch (err) {
       throw problem(err, "sign-up");
     }
@@ -238,11 +239,11 @@ export class AuthService {
   /** Emails the password reset's code again. */
   async resendCode(): Promise<AuthView> {
     const flow = this.flow;
-    if (flow?.kind !== "reset-password") throw new AuthProblem("There's no code to send again: start over.");
+    if (flow?.kind !== "reset-password") throw new AuthProblem(msg("There's no code to send again: start over."));
     try {
       const answer = await this.cognitoOrFail().forgotPassword(flow.email);
       this.flow = { ...flow, sentTo: answer.CodeDeliveryDetails?.Destination ?? flow.sentTo };
-      this.notice = "A new code is on its way.";
+      this.notice = msg("A new code is on its way.");
       return this.view();
     } catch (err) {
       throw problem(err, "code");
@@ -252,7 +253,7 @@ export class AuthService {
   /** Signs in with SRP: the password proves itself, and is dropped once this sign-in's proof is made. */
   async signIn(email: string, password: string): Promise<AuthView> {
     const address = emailOf(email);
-    if (!password) throw new AuthProblem("Enter your password.");
+    if (!password) throw new AuthProblem(msg("Enter your password."));
     this.cognitoOrFail();
     this.begin(address);
     try {
@@ -321,15 +322,15 @@ export class AuthService {
   /** Accepts the current terms for the signed-in account (POST /terms). */
   async acceptTerms(): Promise<AuthView> {
     const session = this.read().session;
-    if (!session) throw new AuthProblem("Sign in first.");
+    if (!session) throw new AuthProblem(msg("Sign in first."));
     const api = this.options.api?.();
-    if (!api) throw new AuthProblem("This build of the app has no backend to record your agreement with.");
+    if (!api) throw new AuthProblem(msg("This build of the app has no backend to record your agreement with."));
     const version = this.terms?.refreshToken === session.refreshToken ? this.terms.current : TERMS.version;
     try {
       const answer = await api.post<TermsAccepted>("/terms", { version });
       this.terms = { refreshToken: session.refreshToken, state: answer.terms.accepted === answer.terms.current ? "accepted" : "required", current: answer.terms.current, accepted: answer.terms.accepted };
     } catch {
-      throw new AuthProblem("Your agreement couldn't be recorded: the backend didn't answer. Check your internet connection and try again.");
+      throw new AuthProblem(msg("Your agreement couldn't be recorded: the backend didn't answer. Check your internet connection and try again."));
     }
     this.notice = null;
     return this.view();
@@ -353,7 +354,7 @@ export class AuthService {
     try {
       await this.cognitoOrFail().revokeToken(session.refreshToken);
     } catch {
-      this.notice = "Signed out here. The sign-in service couldn't be reached to end the sign-in itself, which ends on its own within 30 days.";
+      this.notice = msg("Signed out here. The sign-in service couldn't be reached to end the sign-in itself, which ends on its own within 30 days.");
     }
     return this.view();
   }
@@ -386,8 +387,8 @@ export class AuthService {
    */
   async confirmPassword(password: string, code = ""): Promise<PasswordProof | "code"> {
     const session = this.read().session;
-    if (!session) throw new AuthProblem("Sign in first.");
-    if (!password) throw new AuthProblem("Enter your password.");
+    if (!session) throw new AuthProblem(msg("Sign in first."));
+    if (!password) throw new AuthProblem(msg("Enter your password."));
     const email = emailOf(session.email);
     try {
       let signIn: { username: string; answer: AuthAnswer; device: StoredDevice | undefined };
@@ -397,7 +398,7 @@ export class AuthService {
         if (!(err instanceof CognitoError) || !["ResourceNotFoundException", "NotAuthorizedException"].includes(err.code) || !/device/i.test(err.detail)) throw err;
         signIn = await this.passwordSignIn(email, password, undefined, false);
       }
-      if (signIn.username !== session.username) throw new AuthProblem("That password is for another account.");
+      if (signIn.username !== session.username) throw new AuthProblem(msg("That password is for another account."));
       const device = signIn.device;
       let answer = signIn.answer;
       for (let step = 0; step < 5 && !answer.AuthenticationResult; step++) {
@@ -405,10 +406,10 @@ export class AuthService {
         else if (answer.ChallengeName === "SOFTWARE_TOKEN_MFA" && answer.Session) {
           if (!code.trim()) return "code";
           answer = await this.cognitoOrFail().respond("SOFTWARE_TOKEN_MFA", { USERNAME: signIn.username, SOFTWARE_TOKEN_MFA_CODE: codeOf(code), ...(device ? { DEVICE_KEY: device.key } : {}) }, answer.Session);
-        } else throw new AuthProblem(`Your account needs a sign-in step the app can't take here (${answer.ChallengeName ?? "none named"}). Sign out and in again first.`);
+        } else throw new AuthProblem(msg("Your account needs a sign-in step the app can't take here ({step}). Sign out and in again first.", { step: answer.ChallengeName ?? "none named" }));
       }
       const result = answer.AuthenticationResult;
-      if (!result?.AccessToken || !result.RefreshToken) throw new CognitoError("invalid-response", "Cognito's sign-in gave no tokens");
+      if (!result?.AccessToken || !result.RefreshToken) throw new CognitoError("invalid-response", msg("Cognito's sign-in gave no tokens"));
       return { accessToken: result.AccessToken, refreshToken: result.RefreshToken };
     } catch (err) {
       throw problem(err, "confirm");
@@ -470,10 +471,10 @@ export class AuthService {
    */
   async startEmailChange(email: string, password: string, code = ""): Promise<AuthView> {
     const session = this.read().session;
-    if (!session) throw new AuthProblem("Sign in first.");
+    if (!session) throw new AuthProblem(msg("Sign in first."));
     const api = this.apiOrFail();
     const address = emailOf(email);
-    if (address === emailOf(session.email)) throw new AuthProblem("That's your email already. Enter the new one.");
+    if (address === emailOf(session.email)) throw new AuthProblem(msg("That's your email already. Enter the new one."));
     const proof = await this.confirmPassword(password, code);
     if (proof === "code") {
       await this.dropChangeProof();
@@ -498,7 +499,7 @@ export class AuthService {
    */
   async resendEmailCode(): Promise<AuthView> {
     const change = this.emailChange;
-    if (change?.kind !== "code") throw new AuthProblem("There's no code to send again: start over.");
+    if (change?.kind !== "code") throw new AuthProblem(msg("There's no code to send again: start over."));
     const api = this.apiOrFail();
     if (!change.proof || this.now() - change.provedAt > PROOF_REUSE_MS) return this.passwordAgain(change.email);
     try {
@@ -519,7 +520,7 @@ export class AuthService {
    */
   async confirmEmailChange(code: string): Promise<AuthView> {
     const change = this.emailChange;
-    if (change?.kind !== "code" && change?.kind !== "password") throw new AuthProblem("There's no change of email waiting for a code: start over.");
+    if (change?.kind !== "code" && change?.kind !== "password") throw new AuthProblem(msg("There's no change of email waiting for a code: start over."));
     const api = this.apiOrFail();
     let changed: EmailChanged;
     try {
@@ -529,7 +530,7 @@ export class AuthService {
     }
     await this.endEmailChange();
     this.emailIs(changed.email, changed.billing === "pending");
-    this.notice = `Your email is now ${changed.email}. Sign in with it from now on.`;
+    this.notice = msg("Your email is now {email}. Sign in with it from now on.", { email: changed.email });
     return this.view();
   }
 
@@ -588,10 +589,10 @@ export class AuthService {
         this.flow = { kind: challenge === "NEW_PASSWORD_REQUIRED" ? "new-password" : "mfa", email, username, session: answer.Session, device };
         return this.view();
       } else {
-        throw new AuthProblem(`This account needs a sign-in step the app can't take yet (${challenge ?? "none named"}). Contact support.`);
+        throw new AuthProblem(msg("This account needs a sign-in step the app can't take yet ({step}). Contact support.", { step: challenge ?? "none named" }));
       }
     }
-    throw new AuthProblem("Signing in didn't finish. Try again.");
+    throw new AuthProblem(msg("Signing in didn't finish. Try again."));
   }
 
   /** DEVICE_SRP_AUTH: this computer proves it is the remembered device, with its own secret. */
@@ -613,7 +614,7 @@ export class AuthService {
   /** The tokens are in: remembers a new device, keeps the sign-in, and accepts the terms ticked at sign-up. */
   private async signedInWith(email: string, username: string, result: AuthenticationResult, device: StoredDevice | undefined): Promise<AuthView> {
     const cognito = this.cognitoOrFail();
-    if (!result.RefreshToken) throw new CognitoError("invalid-response", "Cognito's sign-in gave no refresh token");
+    if (!result.RefreshToken) throw new CognitoError("invalid-response", msg("Cognito's sign-in gave no refresh token"));
     let remembered = device;
     if (result.NewDeviceMetadata) {
       const { DeviceKey: key, DeviceGroupKey: groupKey } = result.NewDeviceMetadata;
@@ -665,7 +666,7 @@ export class AuthService {
     try {
       const answer = await this.cognitoOrFail().refresh(session.refreshToken, device?.username === session.username ? device.key : undefined);
       const result = answer.AuthenticationResult;
-      if (!result?.AccessToken) throw new CognitoError("invalid-response", "Cognito's refresh gave no access token");
+      if (!result?.AccessToken) throw new CognitoError("invalid-response", msg("Cognito's refresh gave no access token"));
       this.access = { token: result.AccessToken, expiresAt: this.now() + result.ExpiresIn * 1000, refreshToken: session.refreshToken };
       // The email changed on another computer: the ID token says the account's own.
       const email = jwtClaims(result.IdToken ?? "").email;
@@ -773,18 +774,18 @@ export class AuthService {
   }
 
   private flowOf<K extends Flow["kind"]>(kind: K): Extract<Flow, { kind: K }> {
-    if (this.flow?.kind !== kind) throw new AuthProblem("That step is over: start again.");
+    if (this.flow?.kind !== kind) throw new AuthProblem(msg("That step is over: start again."));
     return this.flow as Extract<Flow, { kind: K }>;
   }
 
   private apiOrFail(): ApiClient {
     const api = this.options.api?.();
-    if (!api) throw new AuthProblem("This build of the app has no backend to change your email with.");
+    if (!api) throw new AuthProblem(msg("This build of the app has no backend to change your email with."));
     return api;
   }
 
   private cognitoOrFail(): Cognito {
-    if (!this.cognito) throw new AuthProblem("This build of the app has no account service to sign in to.");
+    if (!this.cognito) throw new AuthProblem(msg("This build of the app has no account service to sign in to."));
     return this.cognito;
   }
 
@@ -883,13 +884,13 @@ function sealedFrom(value: unknown): Sealed {
 /** An email as the account goes by it: trimmed and in lower case, as Cognito compares them. */
 function emailOf(email: string): string {
   const address = String(email ?? "").trim().toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) throw new AuthProblem("Enter your email address.");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) throw new AuthProblem(msg("Enter your email address."));
   return address;
 }
 
 function codeOf(code: string): string {
   const digits = String(code ?? "").replace(/\s/g, "");
-  if (!/^\d{6}$/.test(digits)) throw new AuthProblem("Enter the 6-digit code.");
+  if (!/^\d{6}$/.test(digits)) throw new AuthProblem(msg("Enter the 6-digit code."));
   return digits;
 }
 
@@ -911,72 +912,72 @@ type During = "sign-up" | "sign-in" | "code" | "new-password" | "reset" | "confi
 /** Why the backend refused a new account's email, in words, by the code in brackets its message starts with. */
 function signUpRefusal(detail: string): string {
   const code = /\[(email_[a-z_]+)\]/.exec(detail)?.[1];
-  if (code === "email_syntax") return "Enter a valid email address.";
-  if (code === "email_no_domain") return "That email's domain doesn't exist. Check the address for a typo.";
-  if (code === "email_no_mail") return "That email's domain doesn't take email. Use an address you get email at.";
-  if (code === "email_unchecked") return "That email couldn't be checked just now. Try again in a minute.";
-  return "That email can't be used for an account. Check it and try again.";
+  if (code === "email_syntax") return msg("Enter a valid email address.");
+  if (code === "email_no_domain") return msg("That email's domain doesn't exist. Check the address for a typo.");
+  if (code === "email_no_mail") return msg("That email's domain doesn't take email. Use an address you get email at.");
+  if (code === "email_unchecked") return msg("That email couldn't be checked just now. Try again in a minute.");
+  return msg("That email can't be used for an account. Check it and try again.");
 }
 
 /** Why the backend refused a change of the email (POST /account/email), in words, by its code. */
 function emailRefusal(err: unknown): Error {
   if (err instanceof AuthProblem) return err;
-  if (!(err instanceof ApiError)) return new AuthProblem("Your email couldn't be changed. Try again.");
-  if (err.kind === "network" || err.kind === "timeout") return new AuthProblem("Your email couldn't be changed: OneProfile's server can't be reached. Check your internet connection and try again.");
+  if (!(err instanceof ApiError)) return new AuthProblem(msg("Your email couldn't be changed. Try again."));
+  if (err.kind === "network" || err.kind === "timeout") return new AuthProblem(msg("Your email couldn't be changed: OneProfile's server can't be reached. Check your internet connection and try again."));
   switch (err.code) {
     case "email_taken":
-      return new AuthProblem("Another OneProfile account has that email. Use another address.");
+      return new AuthProblem(msg("Another OneProfile account has that email. Use another address."));
     case "email_unchanged":
-      return new AuthProblem("That's your email already. Enter the new one.");
+      return new AuthProblem(msg("That's your email already. Enter the new one."));
     case "email_syntax":
-      return new AuthProblem("Enter a valid email address.");
+      return new AuthProblem(msg("Enter a valid email address."));
     case "email_no_domain":
-      return new AuthProblem("That email's domain doesn't exist. Check the address for a typo.");
+      return new AuthProblem(msg("That email's domain doesn't exist. Check the address for a typo."));
     case "email_no_mail":
-      return new AuthProblem("That email's domain doesn't take email. Use an address you get email at.");
+      return new AuthProblem(msg("That email's domain doesn't take email. Use an address you get email at."));
     case "email_unchecked":
-      return new AuthProblem("That email couldn't be checked just now. Try again in a minute.");
+      return new AuthProblem(msg("That email couldn't be checked just now. Try again in a minute."));
     case "code_mismatch":
-      return new AuthProblem("That code isn't right. Check the latest email we sent and try again.");
+      return new AuthProblem(msg("That code isn't right. Check the latest email we sent and try again."));
     case "code_expired":
-      return new AuthProblem("That code has expired. Send a new one.");
+      return new AuthProblem(msg("That code has expired. Send a new one."));
     case "too_many_attempts":
-      return new AuthProblem("Too many tries. Wait a few minutes, then try again.");
+      return new AuthProblem(msg("Too many tries. Wait a few minutes, then try again."));
     case "code_not_sent":
-      return new AuthProblem("The code couldn't be emailed. Try again in a few minutes.");
+      return new AuthProblem(msg("The code couldn't be emailed. Try again in a few minutes."));
     case "recent_sign_in_required":
-      return new AuthProblem("The password check took too long. Try again.");
+      return new AuthProblem(msg("The password check took too long. Try again."));
     case "signed_out":
     case "account_deleted":
     case "device_removed":
-      return new AuthProblem("Your email couldn't be changed: this computer is signed out of the account.");
+      return new AuthProblem(msg("Your email couldn't be changed: this computer is signed out of the account."));
     default:
-      return new AuthProblem("Your email couldn't be changed: the server had a problem. Try again in a minute.");
+      return new AuthProblem(msg("Your email couldn't be changed: the server had a problem. Try again in a minute."));
   }
 }
 
 /** `err` in words for the user, for the step it happened at: never Cognito's internals, a password or a code. */
 export function problem(err: unknown, during: During): Error {
   if (err instanceof AuthProblem) return err;
-  if ((err as { code?: unknown } | null)?.code === VAULT_UNAVAILABLE) return new AuthProblem("This computer can't keep a sign-in safely: its keychain isn't available to the app.");
-  if (!(err instanceof CognitoError)) return new AuthProblem("Something went wrong signing in. Try again.");
+  if ((err as { code?: unknown } | null)?.code === VAULT_UNAVAILABLE) return new AuthProblem(msg("This computer can't keep a sign-in safely: its keychain isn't available to the app."));
+  if (!(err instanceof CognitoError)) return new AuthProblem(msg("Something went wrong signing in. Try again."));
   const { code, detail } = err;
-  if (code === "network" || code === "timeout") return new AuthProblem("Can't reach the sign-in service. Check your internet connection and try again.");
-  if (code === "LimitExceededException" || code === "TooManyRequestsException" || code === "TooManyFailedAttemptsException" || /attempts exceeded/i.test(detail)) return new AuthProblem("Too many tries. Wait a few minutes, then try again.");
-  if (code === "CodeMismatchException") return new AuthProblem("That code isn't right. Check the latest email we sent and try again.");
-  if (code === "ExpiredCodeException") return new AuthProblem("That code has expired. Send a new one.");
-  if (code === "InvalidPasswordException") return new AuthProblem(/previously|history/i.test(detail) ? "Choose a password you haven't used before." : "Choose a password of at least 12 characters, with upper and lower case letters, a number and a symbol.");
-  if (code === "UsernameExistsException") return new AuthProblem("There's already an account with this email. Sign in, or reset its password.");
+  if (code === "network" || code === "timeout") return new AuthProblem(msg("Can't reach the sign-in service. Check your internet connection and try again."));
+  if (code === "LimitExceededException" || code === "TooManyRequestsException" || code === "TooManyFailedAttemptsException" || /attempts exceeded/i.test(detail)) return new AuthProblem(msg("Too many tries. Wait a few minutes, then try again."));
+  if (code === "CodeMismatchException") return new AuthProblem(msg("That code isn't right. Check the latest email we sent and try again."));
+  if (code === "ExpiredCodeException") return new AuthProblem(msg("That code has expired. Send a new one."));
+  if (code === "InvalidPasswordException") return new AuthProblem(/previously|history/i.test(detail) ? msg("Choose a password you haven't used before.") : "Choose a password of at least 12 characters, with upper and lower case letters, a number and a symbol.");
+  if (code === "UsernameExistsException") return new AuthProblem(msg("There's already an account with this email. Sign in, or reset its password."));
   // The pre sign-up trigger's refusal of the email (backend/src/lib/emailCheck.ts), by the code it names.
   if (code === "UserLambdaValidationException") return new AuthProblem(signUpRefusal(detail));
   // An account made before sign-ups were confirmed at once, whose emailed code was never entered.
-  if (code === "UserNotConfirmedException") return new AuthProblem("This account's sign-up was never finished. Contact support to finish it.");
-  if (code === "CodeDeliveryFailureException") return new AuthProblem("The code couldn't be emailed. Try again in a few minutes.");
-  if (code === "NotAuthorizedException" && /session is expired|invalid session/i.test(detail)) return new AuthProblem("That took too long. Start again.");
-  if (code === "NotAuthorizedException" && /disabled/i.test(detail)) return new AuthProblem("This account is turned off. Contact support.");
-  if ((code === "NotAuthorizedException" || code === "UserNotFoundException") && during === "sign-in") return new AuthProblem("That email and password don't match an account.");
-  if (code === "NotAuthorizedException" && during === "confirm") return new AuthProblem("That password isn't right.");
-  if (code === "InvalidParameterException" && /email/i.test(detail)) return new AuthProblem("Enter a valid email address.");
-  if (code === "InternalErrorException" || /^http-5/.test(code) || code === "invalid-response") return new AuthProblem("The sign-in service had a problem. Try again in a moment.");
-  return new AuthProblem(`That didn't work (${code}). Try again.`);
+  if (code === "UserNotConfirmedException") return new AuthProblem(msg("This account's sign-up was never finished. Contact support to finish it."));
+  if (code === "CodeDeliveryFailureException") return new AuthProblem(msg("The code couldn't be emailed. Try again in a few minutes."));
+  if (code === "NotAuthorizedException" && /session is expired|invalid session/i.test(detail)) return new AuthProblem(msg("That took too long. Start again."));
+  if (code === "NotAuthorizedException" && /disabled/i.test(detail)) return new AuthProblem(msg("This account is turned off. Contact support."));
+  if ((code === "NotAuthorizedException" || code === "UserNotFoundException") && during === "sign-in") return new AuthProblem(msg("That email and password don't match an account."));
+  if (code === "NotAuthorizedException" && during === "confirm") return new AuthProblem(msg("That password isn't right."));
+  if (code === "InvalidParameterException" && /email/i.test(detail)) return new AuthProblem(msg("Enter a valid email address."));
+  if (code === "InternalErrorException" || /^http-5/.test(code) || code === "invalid-response") return new AuthProblem(msg("The sign-in service had a problem. Try again in a moment."));
+  return new AuthProblem(msg("That didn't work ({code}). Try again.", { code }));
 }

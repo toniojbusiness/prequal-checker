@@ -6,7 +6,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -83,6 +83,9 @@ import { PhoneStore } from "./phone/store";
 import { qrCode, qrPath } from "./phone/qr";
 import { PACE, Spool, SPOOL_MAX_PARALLEL, type SpoolEntry, type SpoolJob } from "./spool";
 import { followTheme, isTheme, loadTheme, saveTheme, windowBackground } from "./theme";
+import { t, isLanguage, language, localize, mark, msg, msgn, setLanguage, tr } from "../shared/i18n";
+import { addDesktopCatalogs, DESKTOP_CATALOGS } from "../shared/locales";
+import { loadLanguage, saveLanguage } from "./language";
 import { Notices } from "./notice";
 import { historyNotes, recentNotes, usedBefore, WhatsNew } from "./whatsNew";
 import { type Updater, Updates, updateMode } from "./updates";
@@ -98,6 +101,21 @@ import { checkYoloStart, everythingOrder, isScope, planSections, startYolo } fro
 function option(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
   return index === -1 ? undefined : process.argv[index + 1];
+}
+
+/**
+ * The app's language (language.ts), for the main process's own words and the sidebar's: the saved
+ * one, or the computer's. A --snapshot's is `--language <code>`'s (English by default), saved nowhere.
+ */
+function startLanguage(): void {
+  addDesktopCatalogs();
+  if (!process.argv.includes("--snapshot")) {
+    loadLanguage();
+    return;
+  }
+  const chosen = option("--language") ?? "en";
+  if (!isLanguage(chosen)) throw new Error(`--language takes one of the app's languages, not "${chosen}"`);
+  setLanguage(chosen);
 }
 
 /**
@@ -349,7 +367,7 @@ const snapshotAnswers: {
       suggest: async () => "Thanks. We'll look at adding acme-outdoor.com.",
       reports: ADMIN_UNKNOWN,
       report: async () => "Thanks. Your report was sent: its reference is 3F2A9C1B. We'll look into it.",
-      reportDetail: async () => Promise.reject(new Error("That report is gone: reports are kept for 90 days.")),
+      reportDetail: async () => Promise.reject(new Error(msg("That report is gone: reports are kept for 90 days."))),
       account: "sam@example.com",
       quote: null,
     }
@@ -612,7 +630,7 @@ const vault: Vault = {
 };
 
 function requireEncryption(): void {
-  if (keychainHelper ? !keychainKey : !safeStorage.isEncryptionAvailable()) throw Object.assign(new Error("OS encryption is unavailable, refusing to store or read profiles"), { code: VAULT_UNAVAILABLE });
+  if (keychainHelper ? !keychainKey : !safeStorage.isEncryptionAvailable()) throw Object.assign(new Error(msg("OS encryption is unavailable, refusing to store or read profiles")), { code: VAULT_UNAVAILABLE });
 }
 
 /**
@@ -639,6 +657,7 @@ async function openKeychain(): Promise<boolean> {
     return false;
   }
   loadTheme();
+  startLanguage();
   const read = await keychainScreen({
     helper: keychainHelper,
     first: silent,
@@ -957,13 +976,13 @@ function setMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : [{ role: "fileMenu" as const }]),
     { role: "editMenu" },
-    { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
+    { label: t("View"), submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },
     {
       role: "help",
       submenu: [
-        { label: "What's New in OneProfile", click: () => toSidebar("whats-new:show") },
-        { label: "Version History", click: () => toSidebar("whats-new:show", true) },
+        { label: t("What's New in OneProfile"), click: () => toSidebar("whats-new:show") },
+        { label: t("Version History"), click: () => toSidebar("whats-new:show", true) },
       ],
     },
   ]));
@@ -980,12 +999,12 @@ const OUTCOME_STATE: Record<FillOutcome, RunState> = {
 
 /** A form outcome's message in the panel, for a run the user can see there. */
 const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
-  "final-step": "Form filled up to the final step. Review it in the panel, and submit it yourself if it looks right.",
-  "results-page": "Your results are showing in the panel. Nothing on that page was clicked.",
-  "unrecognized-page": "Stopped on a page with no questions I recognise. Take a look in the panel.",
-  submitted: "Sign-up sent. If the site asks for a verification code or shows an error, finish it in the panel.",
-  "existing-account": "Account already exists: this email has one here, so there is nothing to create. Sign in in the panel if you want to.",
-  "review-before-submit": "Form filled up to the final step but not submitted. Review it in the panel, and submit it yourself if it looks right.",
+  "final-step": mark("Form filled up to the final step. Review it in the panel, and submit it yourself if it looks right."),
+  "results-page": mark("Your results are showing in the panel. Nothing on that page was clicked."),
+  "unrecognized-page": mark("Stopped on a page with no questions I recognise. Take a look in the panel."),
+  submitted: mark("Sign-up sent. If the site asks for a verification code or shows an error, finish it in the panel."),
+  "existing-account": mark("Account already exists: this email has one here, so there is nothing to create. Sign in in the panel if you want to."),
+  "review-before-submit": mark("Form filled up to the final step but not submitted. Review it in the panel, and submit it yourself if it looks right."),
 };
 
 /**
@@ -994,13 +1013,13 @@ const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
  * (RunResult.prequal), so it isn't here (see yoloOutcome).
  */
 /** A quote asked for: its price shows in the panel; nothing was bought. */
-const QUOTE_ASKED = "Quote asked for. Its price shows in the panel; nothing was bought or applied for.";
+const QUOTE_ASKED = mark("Quote asked for. Its price shows in the panel; nothing was bought or applied for.");
 
 const YOLO_MESSAGE: Record<Exclude<FillOutcome, "final-step" | "review-before-submit">, string> = {
-  "results-page": "Your results were shown in the panel. Run it again to see them.",
-  "unrecognized-page": "Stopped on a page with no questions I recognise. Run it again to look at it in the panel.",
-  submitted: "Sign-up sent.",
-  "existing-account": "Account already exists: this email has one here, so there is nothing to create.",
+  "results-page": mark("Your results were shown in the panel. Run it again to see them."),
+  "unrecognized-page": mark("Stopped on a page with no questions I recognise. Run it again to look at it in the panel."),
+  submitted: mark("Sign-up sent."),
+  "existing-account": mark("Account already exists: this email has one here, so there is nothing to create."),
 };
 
 /**
@@ -1031,7 +1050,7 @@ async function claimFor(profile: Profile, { swap = false, draft = false }: { swa
   }
   if (!result) return { fingerprint: null, view: null };
   const view: ProfileClaimView = {
-    profile: profiles.profiles.find((entry) => entry.id === id)?.name ?? "This profile",
+    profile: profiles.profiles.find((entry) => entry.id === id)?.name ?? msg("This profile"),
     profileId: id,
     included: result.included,
     used: result.used,
@@ -1184,13 +1203,13 @@ function afterTrialRun(): void {
 
 async function profileForRun(): Promise<Profile> {
   const stored = await loadProfile();
-  if (!stored) throw new Error("Save your profile before running a site");
+  if (!stored) throw new Error(msg("Save your profile before running a site"));
   try {
     const profile = validateProfile(stored);
     return testEmail ? { ...profile, email: testEmail } : profile;
   } catch (err) {
     const problems = err instanceof Error ? err.message.replace(/^Profile not saved: /, "") : String(err);
-    throw new Error(`Your profile needs updating before this run (click Edit): ${problems}`);
+    throw new Error(msg("Your profile needs updating before this run (click Edit): {@problems}", { problems }));
   }
 }
 
@@ -1213,7 +1232,7 @@ let starting = false;
 
 /** Starts a run (`start`: startRun, startYolo, ...), the one starting: another asked meanwhile (a second click) is refused. */
 async function oneStart(start: () => Promise<void>): Promise<void> {
-  if (starting) throw new Error("A run is starting. Wait for it to begin.");
+  if (starting) throw new Error(msg("A run is starting. Wait for it to begin."));
   starting = true;
   try {
     await start();
@@ -1224,9 +1243,9 @@ async function oneStart(start: () => Promise<void>): Promise<void> {
 
 /** Throws why no run may start: an update is required, a site is running, or a health check is. */
 function canRun(): void {
-  if (backendApi?.updates.current()) throw new Error("This version of OneProfile is out of date. Update it to keep using OneProfile.");
-  if (activeRun || sideRuns.size || yoloGoing()) throw new Error("A site is already running");
-  if (health) throw new Error("A health check is running. Wait for it to end, or stop it.");
+  if (backendApi?.updates.current()) throw new Error(msg("This version of OneProfile is out of date. Update it to keep using OneProfile."));
+  if (activeRun || sideRuns.size || yoloGoing()) throw new Error(msg("A site is already running"));
+  if (health) throw new Error(msg("A health check is running. Wait for it to end, or stop it."));
 }
 
 /**
@@ -1271,8 +1290,8 @@ function followSession(view: SessionView): void {
   const was = sessionEnded;
   sessionEnded = elsewhere
     ? view.state === "taken-over"
-      ? `Stopped: ${computerOf(view)} took over your OneProfile session, so runs on this computer ended after their last step.`
-      : `Stopped: OneProfile is in use on ${computerOf(view)}, so runs on this computer ended after their last step.`
+      ? msg("Stopped: {computer} took over your OneProfile session, so runs on this computer ended after their last step.", { computer: computerOf(view) })
+      : msg("Stopped: OneProfile is in use on {computer}, so runs on this computer ended after their last step.", { computer: computerOf(view) })
     : null;
   if (!sessionEnded) {
     if (sessionBackstop) clearTimeout(sessionBackstop);
@@ -1307,7 +1326,7 @@ async function sessionForRun(): Promise<void> {
   const view = await session.take();
   if (view.state !== "elsewhere" && view.state !== "taken-over") return;
   session.show();
-  throw new Error(`OneProfile is in use on ${computerOf(view)}. To run sites here, choose Use it here instead.`);
+  throw new Error(msg("OneProfile is in use on {computer}. To run sites here, choose Use it here instead.", { computer: computerOf(view) }));
 }
 
 /**
@@ -1331,7 +1350,7 @@ async function startRun(siteId: string, test = false): Promise<void> {
   const quota = quotaFor(adapter, profile.email);
   // Its one site starts now: the backend told first, which a refunded run can't pass.
   await charge.begin();
-  void runSite(adapter, profile, "single", quota.open ? undefined : `${quota.reason.replace(/, so its sites wait until [^.]*\.$/, ".")} Its code may not come.`);
+  void runSite(adapter, profile, "single", quota.open ? undefined : msg("{@why}. Its code may not come.", { why: quota.cause ?? quota.reason.replace(/\.$/, "") }));
 }
 
 /**
@@ -1423,14 +1442,14 @@ function blockPageShowing(contents: WebContents): Promise<boolean> {
 
 /** What a pass over Needs you shows a prequalification's user before its next site: the form, or the results. */
 const PASS_REVIEW: Partial<Record<FillOutcome, string>> = {
-  "final-step": "Filled up to its final step. Review it in the panel and submit it yourself if it looks right; to go on to the next site, click Continue.",
-  "results-page": "Your results are showing in the panel. Nothing on that page was clicked. To go on to the next site, click Continue.",
+  "final-step": mark("Filled up to its final step. Review it in the panel and submit it yourself if it looks right; to go on to the next site, click Continue."),
+  "results-page": mark("Your results are showing in the panel. Nothing on that page was clicked. To go on to the next site, click Continue."),
 };
 
 /** The same once the pass has gone on, for its summary. */
 const PASS_REVIEWED: Partial<Record<FillOutcome, string>> = {
-  "final-step": "Filled up to its final step, for you to review and submit in the panel.",
-  "results-page": "Your results were shown to you in the panel.",
+  "final-step": mark("Filled up to its final step, for you to review and submit in the panel."),
+  "results-page": mark("Your results were shown to you in the panel."),
 };
 
 /**
@@ -1450,7 +1469,8 @@ function notifyNeedsYou(adapter: Adapter, reason: string): void {
   }
   if (!Notification.isSupported()) return;
   notice?.close();
-  notice = new Notification({ title: `${adapter.name} needs you`, body: reason.length > 160 ? `${reason.slice(0, 157)}...` : reason });
+  const body = localize(reason);
+  notice = new Notification({ title: t("{site} needs you", { site: adapter.name }), body: body.length > 160 ? `${body.slice(0, 157)}...` : body });
   notice.on("click", () => {
     sidebar.show();
     sidebar.focus();
@@ -1521,7 +1541,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   lane.open(adapter);
   if (lane.panel) setPanel({ siteId, open: true });
   const cdp = new Cdp(contents, signal, (url) => isAllowedUrl(adapter, url));
-  let result: RunResult = { state: "failed", message: "The run ended without a status" };
+  let result: RunResult = { state: "failed", message: msg("The run ended without a status") };
   /** The saved password last typed into a password box; null once the box keeps one the user typed. */
   let password: PasswordVariant | null = null;
   /** Whether the run clicked a sign-up's create button (AdapterContext.createClicked). */
@@ -1556,7 +1576,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     saveAnswer: async (question, answer) => {
       await rememberAnswer(question, answer);
       showProfile(await answerSiteQuestion(siteId, question, answer));
-      status("running", `Saved your answer to "${question}" to your profile`);
+      status("running", msg("Saved your answer to \"{question}\" to your profile", { question }));
     },
     siteQuestions,
     recordQuestions: async (asked) => {
@@ -1564,8 +1584,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       const names = (list: typeof asked) => list.map((q) => `"${q.question}"`).join(", ");
       const turnedDown = asked.filter((q) => q.rejected);
       const added = asked.filter((q) => !q.rejected);
-      if (added.length) status("running", `Listed ${names(added)} under Profile > Site questions, for you to answer`);
-      if (turnedDown.length) status("running", `${names(turnedDown)} ${turnedDown.length === 1 ? "is" : "are"} unanswered again under Profile > Site questions`);
+      if (added.length) status("running", msg("Listed {questions} under Profile > Site questions, for you to answer", { questions: names(added) }));
+      if (turnedDown.length) status("running", msgn(turnedDown.length, "{questions} is unanswered again under Profile > Site questions", "{questions} are unanswered again under Profile > Site questions", { questions: names(turnedDown) }));
     },
     captchaAtSubmit: !!adapter.captchaAtSubmit,
     passwordTyped: (variant) => {
@@ -1592,7 +1612,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     handOff: async (reason) => {
       // A run stopped meanwhile would never resume.
       signal.throwIfAborted();
-      if (needOf(reason) === "bot-check" && (!arrived || PAGE_WALL.test(reason))) wall = "showed a bot check";
+      if (needOf(reason) === "bot-check" && (!arrived || PAGE_WALL.test(reason))) wall = msg("showed a bot check");
       // The site's code step: the code was asked for, whoever enters it.
       if (needOf(reason) === "code") codeAsked("unknown");
       if (park) parkAt(reason);
@@ -1600,7 +1620,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       if (testRun) throw new Error(`Needs you: ${reason}`);
       if ((await waitForUser(reason)) === "skip") parkAt(reason);
       wall = undefined;
-      status("running", "Continuing");
+      status("running", msg("Continuing"));
     },
     // Written at once: a test run that stops right after recording quits before an async write
     // lands. Never in a customer's build: the forms of the sites a customer ran are their results.
@@ -1644,8 +1664,9 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
             const typed = await enterCode(ctx, [], "a verification code", answer.code, "phone").catch((err: unknown) => (err instanceof DOMException && err.name === "AbortError" ? "" : String(err)));
             if (typed === true) return resolve("continue");
             if (run.resume !== resolve) return;
-            status("needs-user", `${typed} ${reason}`.trim());
-            return listen(remote?.prompt({ site: adapter.name, kind: "code", reason: redactReason(profile, `${typed} ${reason}`.trim()), canSkip: true }) ?? null);
+            const again = typed ? msg("{@typed} {@reason}", { typed, reason }) : reason;
+            status("needs-user", again);
+            return listen(remote?.prompt({ site: adapter.name, kind: "code", reason: redactReason(profile, again), canSkip: true }) ?? null);
           }
           for (const { question, answer: given } of answer.answers) {
             const entry = siteQuestions.find((q) => q.question === question) ?? (await loadProfile())?.siteQuestions.find((q) => q.site === siteId && q.question === question);
@@ -1657,7 +1678,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
             if (kept) Object.assign(kept, { answer: given });
             else siteQuestions.push({ ...entry, answer: given });
           }
-          status("running", "Answered from your phone");
+          status("running", msg("Answered from your phone"));
           resolve("continue");
         };
         void handOffPrompt(adapter, reason, redacted).then(listen);
@@ -1688,7 +1709,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       arrived = true;
       outcome = "submitted";
     } else {
-      status("running", `Opening ${adapter.name}`);
+      status("running", msg("Opening {site}", { site: adapter.name }));
       await cdp.goto(adapter.startUrl);
       await handOffIfBlocked(ctx);
       arrived = true;
@@ -1708,9 +1729,9 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     const linked = outcome === "submitted" ? await followEmailedLink(withSitePassword(ctx, siteId), setPassword) : null;
     // A sign-up reaches its final step only in a test run, which stops on the create button.
     const message = adapter.kind === "signup" && outcome === "final-step"
-      ? "Sign-up form filled; this test run stopped on the create button. A real run creates the account."
+      ? msg("Sign-up form filled; this test run stopped on the create button. A real run creates the account.")
       : adapter.kind === "quote" && outcome === "final-step"
-      ? "Quote form filled; this test run stopped on the button that shows the quote. A real run asks for the quote, and never buys anything."
+      ? msg("Quote form filled; this test run stopped on the button that shows the quote. A real run asks for the quote, and never buys anything.")
       : adapter.kind === "quote" && outcome === "submitted" ? QUOTE_ASKED
       : prequal ? (prequal.sent ? submittedMessage(prequal.wording, prequal.outcome) : reviewMessage(prequal.decision))
       : review ? PASS_REVIEWED[outcome]! : linked ?? OUTCOME_MESSAGE[outcome];
@@ -1727,9 +1748,9 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     if (signal.reason instanceof Parked) status("parked", signal.reason.message);
     else if (signal.reason instanceof SessionEnded) status("cancelled", signal.reason.message);
     else if (limit?.passed()) status("failed", (signal.reason as Error).message);
-    else if (signal.aborted) status("cancelled", "Stopped");
+    else if (signal.aborted) status("cancelled", msg("Stopped"));
     else {
-      if (typeof code === "string" && NETWORK_BLOCKS.has(code)) wall = `blocked the connection (${code})`;
+      if (typeof code === "string" && NETWORK_BLOCKS.has(code)) wall = msg("blocked the connection ({code})", { code });
       status("failed", err instanceof Error ? err.message : String(err));
     }
   } finally {
@@ -1740,9 +1761,9 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     if (cliYoloIds || spoolDir) await reportPage(siteId, profile, contents);
     // Only a queue backs off from a wall (runYolo), and only a site it got stuck on.
     if (mode !== "single" && !wall && ["failed", "stopped", "parked"].includes(result.state) && (await blockPageShowing(contents))) {
-      wall = "showed an Access Denied page";
+      wall = msg("showed an Access Denied page");
       // The site's row says what it showed, as a health check's does, not the wait it timed out in.
-      if (result.state === "failed") status("failed", "The site showed an Access Denied page.");
+      if (result.state === "failed") status("failed", msg("The site showed an Access Denied page."));
     }
     // The hosts the page loaded from, kept with its page shapes, to name a host a security filter
     // on the machine blocked; a command-line run says which failed.
@@ -1828,7 +1849,7 @@ function recordCode(adapter: Adapter, profile: Profile, code: { at: number; resu
   const platform = sitePlatform(adapter);
   const learned = quotas.record(platform, profile.email, { at: code.at, site: adapter.id, result: code.result });
   if (!learned) return;
-  const message = `${platform.name} stopped sending codes after ${learned.codes} to this address, so runs now ask it for at most ${learned.codes} an hour per address.`;
+  const message = msg("{platform} stopped sending codes after {count} to this address, so runs now ask it for at most {count} an hour per address.", { platform: platform.name, count: learned.codes });
   sendStatus(adapter.id, "running", message);
   if (cliYoloIds || trial || spoolDir) cliLog(`QUOTA ${platform.id}: ${message}`);
 }
@@ -1936,7 +1957,7 @@ function recordOutcome(adapter: Adapter, profile: Profile, ran: RunResult, mode:
     const quota = quotas.state(platform, profile.email);
     if (!quota.open) {
       const clock = new Date(quota.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-      const waits = `${platform.name} didn't make the account, as it makes one address only so many new accounts, so it runs again once ${platform.name} makes this address new accounts again, about ${clock}.`;
+      const waits = msg("{platform} didn't make the account, as it makes one address only so many new accounts, so it runs again once {platform} makes this address new accounts again, about {time}.", { platform: platform.name, time: clock });
       return { state: "queued", reason: waits, deferred: { until: new Date(quota.until).toISOString(), reason: waits } };
     }
   }
@@ -2089,7 +2110,7 @@ function publishYolo(run: YoloRun): void {
       rmSync(plainOf(yoloFile(run)), { force: true });
     } catch (err) {
       console.error("Could not save the YOLO run's summary", err);
-      warnUser(`The YOLO run's summary couldn't be saved: ${whyNotSaved(err)}. Each site's outcome is still saved in the site list.`);
+      warnUser(msg("The YOLO run's summary couldn't be saved: {@why}. Each site's outcome is still saved in the site list.", { why: whyNotSaved(err) }));
     }
   }
   if (profileId() === activeProfileId()) toSidebar("yolo:status", run);
@@ -2176,7 +2197,7 @@ function savedYoloRuns(): Partial<Record<YoloScope, YoloRun>> {
     for (const entry of run.sites) {
       if (entry.state !== "running") continue;
       entry.state = "stopped";
-      entry.reason = "The app closed during this site's run.";
+      entry.reason = msg("The app closed during this site's run.");
     }
   }
   return latest;
@@ -2191,12 +2212,12 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
   switch (state) {
     case "submitted":
       if (prequal?.sent) return ["done", message];
-      if (emailed === "link unread") return ["needs-user", message.replace(/^Sign-up sent\. /, "Sign-up sent, but it may not be finished. ")];
+      if (emailed === "link unread") return ["needs-user", message.startsWith("Sign-up sent. ") ? msg("Sign-up sent, but it may not be finished. {@rest}", { rest: message.slice("Sign-up sent. ".length) }) : message];
       if (emailed === "code unread") {
-        return ["needs-user", "Sign-up sent, but this site emails a code to finish the account and Gmail isn't connected to read it, so it may not be finished. Check your email, and sign in on the site to finish it."];
+        return ["needs-user", msg("Sign-up sent, but this site emails a code to finish the account and Gmail isn't connected to read it, so it may not be finished. Check your email, and sign in on the site to finish it.")];
       }
-      if (adapter.kind === "quote") return ["done", "Quote asked for; nothing was bought or applied for."];
-      return ["done", emailed === "link opened" ? "Sign-up sent, and the link it emailed you was opened." : YOLO_MESSAGE.submitted];
+      if (adapter.kind === "quote") return ["done", msg("Quote asked for; nothing was bought or applied for.")];
+      return ["done", emailed === "link opened" ? msg("Sign-up sent, and the link it emailed you was opened.") : YOLO_MESSAGE.submitted];
     case "results":
       return ["done", YOLO_MESSAGE["results-page"]];
     case "ready-to-submit":
@@ -2205,9 +2226,9 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
       // A sign-up stops on its create button only in a test run; a prequalification always does.
       return adapter.kind === "signup" || adapter.kind === "quote" || attended
         ? ["done", message]
-        : ["needs-user", "Filled up to its final step, which you submit yourself. Run it again to review it in the panel."];
+        : ["needs-user", msg("Filled up to its final step, which you submit yourself. Run it again to review it in the panel.")];
     case "stopped":
-      return outcome === "existing-account" ? ["done", accountSaid ? `Account already exists: the site says "${accountSaid}"` : YOLO_MESSAGE["existing-account"]]
+      return outcome === "existing-account" ? ["done", accountSaid ? msg("Account already exists: the site says \"{said}\"", { said: accountSaid }) : YOLO_MESSAGE["existing-account"]]
         : outcome === "unrecognized-page" ? ["needs-user", YOLO_MESSAGE["unrecognized-page"]]
         : ["needs-user", message];
     case "parked":
@@ -2293,7 +2314,7 @@ async function chargedForEach(runs: ReadonlyArray<{ profile: string; fingerprint
   } catch (err) {
     for (const charge of charges) void charge.failed(err);
     const failed = runs[charges.length];
-    throw runs.length > 1 && failed ? new Error(`${nameOfProfile(failed.profile)}: ${err instanceof Error ? err.message : String(err)}`) : err;
+    throw runs.length > 1 && failed ? new Error(msg("{profile}: {@problem}", { profile: nameOfProfile(failed.profile), problem: err instanceof Error ? err.message : String(err) })) : err;
   }
   return charges;
 }
@@ -2327,15 +2348,15 @@ async function resumeYolo(scope: YoloScope, shares: readonly YoloShare[]): Promi
   canRun();
   trialAllows(trialKind(scope));
   const several = shares.length > 1;
-  const said = (profile: string, message: string) => new Error(several ? `${nameOfProfile(profile)}: ${message}` : message);
+  const said = (profile: string, message: string) => new Error(several ? msg("{profile}: {@problem}", { profile: nameOfProfile(profile), problem: message }) : message);
   const ready: Array<{ share: YoloShare; run: YoloRun; left: YoloSite[]; fingerprint: string | null }> = [];
   for (const share of shares) {
     ready.push(await withProfileId(share.profile, async () => {
       const run = lastYoloRun(scope);
       const left = run ? yoloLeft(run) : [];
-      if (!run || !left.length) throw said(share.profile, "That YOLO run has no sites left to run");
-      if (run.test !== trial) throw said(share.profile, run.test ? "That was a test YOLO run: continue it in test mode." : "That YOLO run wasn't a test: continue it outside test mode.");
-      if (left.length !== share.count) throw said(share.profile, "That YOLO run changed. Click Continue again.");
+      if (!run || !left.length) throw said(share.profile, msg("That YOLO run has no sites left to run"));
+      if (run.test !== trial) throw said(share.profile, run.test ? msg("That was a test YOLO run: continue it in test mode.") : msg("That YOLO run wasn't a test: continue it outside test mode."));
+      if (left.length !== share.count) throw said(share.profile, msg("That YOLO run changed. Click Continue again."));
       await sessionForRun();
       const { fingerprint } = await claimedForRun();
       return { share, run, left, fingerprint };
@@ -2367,7 +2388,7 @@ async function retryYolo(section: SiteSection, items: ReadonlyArray<{ profile: s
   for (const { profile, startedAt, ids, parallel } of items) {
     ready.push(await withProfileId(profile, async () => {
       const run = lastYoloRun(section);
-      if (!run || run.startedAt !== startedAt || run.test !== trial) throw new Error(`${items.length > 1 ? `${nameOfProfile(profile)}: ` : ""}Another YOLO run of its section has run since.`);
+      if (!run || run.startedAt !== startedAt || run.test !== trial) throw new Error(items.length > 1 ? msg("{profile}: {@problem}", { profile: nameOfProfile(profile), problem: msg("Another YOLO run of its section has run since.") }) : msg("Another YOLO run of its section has run since."));
       const again = run.sites.filter((s) => ids.includes(s.id) && s.state === "failed");
       if (!again.length) return null;
       await sessionForRun();
@@ -2434,8 +2455,8 @@ async function startPass(section: SiteSection, need: Need | null, count: number)
   await sessionForRun();
   const { profile, fingerprint } = await claimedForRun();
   const queue = passQueue(section, need, ledger.records(profile.email));
-  if (queue.length !== count) throw new Error("The Needs you list changed. Click Go through again.");
-  if (!queue.length) throw new Error("No sites need you");
+  if (queue.length !== count) throw new Error(msg("The Needs you list changed. Click Go through again."));
+  if (!queue.length) throw new Error(msg("No sites need you"));
   const charge = await chargedForRun(fingerprint);
   const run: YoloRun = {
     kind: section,
@@ -2683,11 +2704,11 @@ function changeSchedule(account: string, change: (record: ScheduleRecord) => voi
  * change would leave behind. Null while nothing holds it.
  */
 function scheduleBusy(switching: boolean): string | null {
-  if (starting || activeRun || sideRuns.size || yoloGoing()) return "a site was running";
-  if (health) return "a health check was running";
-  if (switching && gmailSigningIn()) return "Gmail was signing in";
-  if (switching && inboxCleanup.running()) return "an inbox cleanup was running";
-  if (switching && editing) return "the profile editor was open";
+  if (starting || activeRun || sideRuns.size || yoloGoing()) return msg("a site was running");
+  if (health) return msg("a health check was running");
+  if (switching && gmailSigningIn()) return msg("Gmail was signing in");
+  if (switching && inboxCleanup.running()) return msg("an inbox cleanup was running");
+  if (switching && editing) return msg("the profile editor was open");
   return null;
 }
 
@@ -2696,7 +2717,7 @@ async function whenFree(switching: boolean, signal: AbortSignal): Promise<void> 
   const until = Date.now() + GRACE_MS;
   for (let why = scheduleBusy(switching); why; why = scheduleBusy(switching)) {
     signal.throwIfAborted();
-    if (Date.now() > until) throw new Error(`Not run: ${why} for ${GRACE_MS / 60_000} minutes.`);
+    if (Date.now() > until) throw new Error(msg("Not run: {@why} for {minutes} minutes.", { why, minutes: GRACE_MS / 60_000 }));
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   signal.throwIfAborted();
@@ -2765,7 +2786,7 @@ async function startScheduled(account: string, schedule: Schedule, at: string): 
       hasAfter: (id) => withProfileId(id, () => inboxCleanup.withSchedule()),
       afterProfile: async (_id, signal) => {
         if (!inboxCleanup.withSchedule()) return;
-        const stop = () => inboxCleanup.stop("The scheduled run was stopped.");
+        const stop = () => inboxCleanup.stop(msg("The scheduled run was stopped."));
         try {
           const { done } = await inboxCleanup.start("schedule");
           signal.addEventListener("abort", stop, { once: true });
@@ -2776,7 +2797,7 @@ async function startScheduled(account: string, schedule: Schedule, at: string): 
           signal.removeEventListener("abort", stop);
         }
       },
-      stopped: () => yoloRefused() ?? sessionEnded ?? (backendApi?.updates.current() ? "OneProfile needs an update, so it stopped." : "You stopped it."),
+      stopped: () => yoloRefused() ?? sessionEnded ?? (backendApi?.updates.current() ? msg("OneProfile needs an update, so it stopped.") : msg("You stopped it.")),
       sleep: (until, signal) =>
         new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, Math.max(0, until - Date.now()));
@@ -2800,7 +2821,8 @@ async function startScheduled(account: string, schedule: Schedule, at: string): 
     // The phones that asked are told it finished, once one of its YOLO runs ran.
     if (run.passes.some((p) => p.done !== undefined)) {
       const sum = (key: "done" | "needsYou" | "failed") => run.passes.reduce((n, p) => n + (p[key] ?? 0), 0);
-      void remote?.notify("YOLO run finished", `Scheduled run: ${sum("done")} done${sum("needsYou") ? `, ${sum("needsYou")} ${sum("needsYou") === 1 ? "needs" : "need"} you` : ""}${sum("failed") ? `, ${sum("failed")} failed` : ""}.${run.note ? ` ${run.note}` : ""}`);
+      const parts = [msgn(sum("done"), "{n} done", "{n} done"), ...(sum("needsYou") ? [msgn(sum("needsYou"), "{n} needs you", "{n} need you")] : []), ...(sum("failed") ? [msgn(sum("failed"), "{n} failed", "{n} failed")] : [])];
+      void remote?.notify(msg("YOLO run finished"), `${msg("Scheduled run: {@summary}.", { summary: parts.join(", ") })}${run.note ? ` ${run.note}` : ""}`);
     }
   }
 }
@@ -2809,7 +2831,7 @@ async function startScheduled(account: string, schedule: Schedule, at: string): 
 function stopScheduled(): void {
   if (!scheduled || scheduled.run.stopping) return;
   scheduled.run.stopping = true;
-  scheduled.stop.abort(new Error("You stopped it."));
+  scheduled.stop.abort(new Error(msg("You stopped it.")));
   if (scheduled.current && yolos.some((part) => scheduled!.current!.includes(part.run))) stopYolo();
   changeSchedule(scheduled.account, (record) => (record.last = scheduled!.run));
 }
@@ -2833,7 +2855,7 @@ function scheduleTick(): void {
     scheduleWaits = null;
     changeSchedule(account, (r) => {
       r.handled = at;
-      r.last = { dueAt: at, endedAt: new Date().toISOString(), passes: [], ...(waited ? { note: `Not started: ${waited} for ${GRACE_MS / 60_000} minutes after its time.` } : { missed: true }) };
+      r.last = { dueAt: at, endedAt: new Date().toISOString(), passes: [], ...(waited ? { note: msg("Not started: {@why} for {minutes} minutes after its time.", { why: waited, minutes: GRACE_MS / 60_000 }) } : { missed: true }) };
     });
     return;
   }
@@ -2877,7 +2899,7 @@ function registerScheduleIpc(): void {
   ipcMain.handle("schedule:login", (event, open: unknown): ScheduleView => {
     fromApp(event);
     if (typeof open !== "boolean") throw new Error("Bad schedule request");
-    if (!loginItems()) throw new Error("This copy of OneProfile can't open itself at login.");
+    if (!loginItems()) throw new Error(msg("This copy of OneProfile can't open itself at login."));
     app.setLoginItemSettings({ openAtLogin: open });
     return scheduleView();
   });
@@ -2938,7 +2960,7 @@ async function phoneSnapshot(): Promise<HostSnapshot> {
   for (const part of yolos) {
     if (redacts.has(part.profile)) continue;
     const values = await withProfileId(part.profile, () => loadProfile()).catch(() => null);
-    redacts.set(part.profile, values ? (message: string) => redactReason(values, message) : () => "Running");
+    redacts.set(part.profile, values ? (message: string) => redactReason(values, message) : () => msg("Running"));
   }
   const statuses = new Map<string, RunStatus>();
   for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) {
@@ -2962,7 +2984,7 @@ async function phoneSnapshot(): Promise<HostSnapshot> {
     const ended = sum("done") + sum("needsYou") + sum("failed") + sum("skipped");
     running = {
       kind: "yolo",
-      title: "Scheduled run",
+      title: msg("Scheduled run"),
       startedAt: run.dueAt,
       total: ended,
       ended,
@@ -2971,7 +2993,7 @@ async function phoneSnapshot(): Promise<HostSnapshot> {
       failed: sum("failed"),
       now: [],
       stopping: !!run.stopping,
-      ...(run.retryAt ? { waiting: { until: run.retryAt, reason: `It runs its ${sum("failed")} failed ${sum("failed") === 1 ? "site" : "sites"} once more then.` } } : {}),
+      ...(run.retryAt ? { waiting: { until: run.retryAt, reason: msgn(sum("failed"), "It runs its {n} failed site once more then.", "It runs its {n} failed sites once more then.") } } : {}),
     };
   } else if (health) {
     const checked = health.check.sites.filter((s) => s.state === "checked").length;
@@ -3019,7 +3041,7 @@ function togetherRun(parts: readonly YoloPart[]): YoloRun {
 async function phonePlan(profileId: string, scope: YoloScope): Promise<YoloPlanView> {
   const { active, profiles } = profilesView();
   const entry = profiles.find((p) => p.id === profileId);
-  if (!entry) throw new Error("That profile isn't on this computer any more.");
+  if (!entry) throw new Error(msg("That profile isn't on this computer any more."));
   const plan = profileId === active ? await planYolo(scope) : await withProfile(entry.name, () => planYolo(scope));
   return {
     scope,
@@ -3048,7 +3070,7 @@ async function phoneStart(start: { profileId: string; scope: YoloScope; count: n
   }
   if (start.profileId !== profileId()) {
     const why = scheduleBusy(true);
-    if (why) throw new Error(`Not now: ${why}.`);
+    if (why) throw new Error(msg("Not now: {@why}.", { why }));
     canChangeProfile();
     switchProfile(start.profileId);
     profileChanged();
@@ -3062,11 +3084,11 @@ async function phoneStart(start: { profileId: string; scope: YoloScope; count: n
 async function phoneScheduleNow(): Promise<void> {
   const account = profilesAccount();
   const schedule = account ? scheduleRecord(account).schedule : null;
-  if (!account || !schedule) throw new Error("There's no scheduled run on your computer. Set one up in its Scheduled card.");
-  if (scheduled) throw new Error("The scheduled run is going on already.");
+  if (!account || !schedule) throw new Error(msg("There's no scheduled run on your computer. Set one up in its Scheduled card."));
+  if (scheduled) throw new Error(msg("The scheduled run is going on already."));
   canRun();
   const why = scheduleBusy(false);
-  if (why) throw new Error(`Not now: ${why}.`);
+  if (why) throw new Error(msg("Not now: {@why}.", { why }));
   void startScheduled(account, schedule, new Date().toISOString());
 }
 
@@ -3075,22 +3097,22 @@ function phoneStop(): void {
   if (scheduled) return stopScheduled();
   if (yoloGoing()) return stopYolo();
   if (activeRun) {
-    activeRun.controller.abort(new Error("Cancelled"));
+    activeRun.controller.abort(new Error(msg("Cancelled")));
     if (!site.webContents.isDestroyed()) site.webContents.stop();
     return;
   }
   if (health) return stopHealth();
-  throw new Error("Nothing is running on your computer.");
+  throw new Error(msg("Nothing is running on your computer."));
 }
 
 /** A site question of the profile in use answered from the phone, for the site's next run: one the profile lists, unanswered or not. */
 async function phoneQuestion(siteId: string, question: string, answer: string): Promise<void> {
   const stored = await loadProfile();
   const entry = stored?.siteQuestions.find((q) => q.site === siteId && q.question === question);
-  if (!entry) throw new Error("That question isn't listed for your profile any more.");
-  if (entry.control === "choice" && !entry.options.includes(answer)) throw new Error("That isn't one of the site's options.");
+  if (!entry) throw new Error(msg("That question isn't listed for your profile any more."));
+  if (entry.control === "choice" && !entry.options.includes(answer)) throw new Error(msg("That isn't one of the site's options."));
   const saved = await answerSiteQuestion(siteId, question, answer, entry.control);
-  if (!saved) throw new Error("The answer couldn't be saved.");
+  if (!saved) throw new Error(msg("The answer couldn't be saved."));
   showProfile(saved);
 }
 
@@ -3128,7 +3150,7 @@ function phoneReader(reader: EmailReader | undefined, adapter: Adapter): EmailRe
   reader.read = async (stop) => {
     if (!remote?.phoneWatching()) return read(stop);
     const ours = new AbortController();
-    const prompt = remote.prompt({ site: adapter.name, kind: "code", reason: `${adapter.name} emailed you a code. Type it here, and it goes in the site's code box.`, until: Date.now() + EMAIL_WAIT_MS, canSkip: false });
+    const prompt = remote.prompt({ site: adapter.name, kind: "code", reason: msg("{site} emailed you a code. Type it here, and it goes in the site's code box.", { site: adapter.name }), until: Date.now() + EMAIL_WAIT_MS, canSkip: false });
     const gmail = read(stop ? AbortSignal.any([stop, ours.signal]) : ours.signal);
     try {
       const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), EMAIL_WAIT_MS));
@@ -3157,12 +3179,12 @@ async function handOffPrompt(adapter: Adapter, reason: string, redacted: string)
   const need = needOf(reason);
   // The run's words, but the clause to click the sidebar's Continue: the phone has its own buttons.
   const said = beforeContinue(redacted);
-  if (need === "code") return remote.prompt({ site: adapter.name, kind: "code", reason: `${adapter.name} is waiting for the code it emailed you. Type it here, and it goes in the site's code box.`, canSkip: true });
+  if (need === "code") return remote.prompt({ site: adapter.name, kind: "code", reason: msg("{site} is waiting for the code it emailed you. Type it here, and it goes in the site's code box.", { site: adapter.name }), canSkip: true });
   if (need === "question") {
     const questions = (await loadProfile())?.siteQuestions.filter((q) => q.site === adapter.id && !q.answer && (q.control === "text" || q.options.length)) ?? [];
     if (questions.length) return remote.prompt({ site: adapter.name, kind: "question", reason: said, questions: questions.map(({ question, control, options }) => ({ question, control, options })), canSkip: true });
   }
-  return remote.prompt({ site: adapter.name, kind: "step", reason: `${said} That needs you at the computer: do it in the site panel there, or skip this site from here.`, canSkip: true });
+  return remote.prompt({ site: adapter.name, kind: "step", reason: msg("{@said} That needs you at the computer: do it in the site panel there, or skip this site from here.", { said }), canSkip: true });
 }
 
 /**
@@ -3191,7 +3213,7 @@ const HEALTH_CONCURRENCY = (() => {
 /** The least time between two of its sites starting. */
 const HEALTH_GAP_MS = 15_000;
 /** Why a check didn't start for an account that isn't the owner's or a tester's. */
-const HEALTH_REFUSED = "The health check is for the owner's and testers' accounts.";
+const HEALTH_REFUSED = msg("The health check is for the owner's and testers' accounts.");
 
 /** The sites a health check takes, in its order (checkOrder): every one, or a command-line check's. */
 function healthSites(): Adapter[] {
@@ -3237,7 +3259,7 @@ async function startHealth(count: number): Promise<void> {
   await sessionForRun();
   const { profile, withheld } = healthProfile(await profileForRun(), HEALTH_EMAIL);
   const sites = healthSites();
-  if (sites.length !== count) throw new Error("The list of sites changed. Click Run check again.");
+  if (sites.length !== count) throw new Error(msg("The list of sites changed. Click Run check again."));
   const saved = healthStore.load();
   const check: HealthCheck = {
     startedAt: new Date().toISOString(),
@@ -3297,10 +3319,10 @@ function stopHealth(): void {
 
 /** Throws why the profile in use can't change now: a site is running, or Gmail is signing in. */
 function canChangeProfile(): void {
-  if (activeRun || sideRuns.size || yoloGoing()) throw new Error("A site is running. Wait for it to end, or stop it, to change profiles.");
-  if (health) throw new Error("A health check is running. Wait for it to end, or stop it, to change profiles.");
-  if (gmailSigningIn()) throw new Error("Finish or cancel the Gmail sign-in first, to change profiles.");
-  if (inboxCleanup.running()) throw new Error("An inbox cleanup is running. Wait for it to end, or stop it, to change profiles.");
+  if (activeRun || sideRuns.size || yoloGoing()) throw new Error(msg("A site is running. Wait for it to end, or stop it, to change profiles."));
+  if (health) throw new Error(msg("A health check is running. Wait for it to end, or stop it, to change profiles."));
+  if (gmailSigningIn()) throw new Error(msg("Finish or cancel the Gmail sign-in first, to change profiles."));
+  if (inboxCleanup.running()) throw new Error(msg("An inbox cleanup is running. Wait for it to end, or stop it, to change profiles."));
 }
 
 /**
@@ -3323,7 +3345,7 @@ function profileChanged(): void {
 async function removeProfile(id: string): Promise<ProfilesView & { notice?: string }> {
   const using = id === profileId();
   if (using) canChangeProfile();
-  if (profilesView().profiles.length === 1) throw new Error("This is your only profile, so it can't be deleted");
+  if (profilesView().profiles.length === 1) throw new Error(msg("This is your only profile, so it can't be deleted"));
   const { dir, partition } = profileStore(id);
   // What its person was, and its code: its drafts are given back once it is gone (releaseRemoved).
   const values = await loadProfile(path.join(dir, "profile.bin")).catch(() => null);
@@ -3338,7 +3360,7 @@ async function removeProfile(id: string): Promise<ProfilesView & { notice?: stri
   const storage = session.fromPartition(partition);
   await storage.clearStorageData();
   await storage.clearCache();
-  const notice = failed && `Google couldn't be reached to revoke the deleted profile's Gmail access (${failed}). Remove the app's access at myaccount.google.com/connections.`;
+  const notice = failed && msg("Google couldn't be reached to revoke the deleted profile's Gmail access ({problem}). Remove the app's access at myaccount.google.com/connections.", { problem: failed });
   return { ...profilesView(), ...(notice ? { notice } : {}) };
 }
 
@@ -3363,7 +3385,7 @@ async function deletedAccountProfiles(owner: string, remove: boolean): Promise<s
     }
     if (!remove) {
       forgetAccountProfiles(owner, false);
-      return "Its profiles stay on this computer, encrypted: the next OneProfile account signed in here gets them.";
+      return msg("Its profiles stay on this computer, encrypted: the next OneProfile account signed in here gets them.");
     }
     const failed = (await Promise.all(stores.map((store) => revokeGmailOf(store.dir)))).filter(Boolean);
     forgetAccountProfiles(owner, true);
@@ -3372,10 +3394,11 @@ async function deletedAccountProfiles(owner: string, remove: boolean): Promise<s
       await storage.clearStorageData();
       await storage.clearCache();
     }
-    const deleted = stores.length === 1 ? "Its profile on this computer is deleted too." : `Its ${stores.length} profiles on this computer are deleted too.`;
-    return failed.length ? `${deleted} Google couldn't be reached to revoke their Gmail access: remove the app's access at myaccount.google.com/connections.` : deleted;
+    const deleted = msgn(stores.length, "Its profile on this computer is deleted too.", "Its {n} profiles on this computer are deleted too.");
+    return failed.length ? msg("{@deleted} Google couldn't be reached to revoke their Gmail access: remove the app's access at myaccount.google.com/connections.", { deleted }) : deleted;
   } catch (err) {
-    return `Its profiles on this computer couldn't be ${remove ? "deleted" : "kept for the next account"} (${err instanceof Error ? err.message : String(err)}).`;
+    const problem = err instanceof Error ? err.message : String(err);
+    return remove ? msg("Its profiles on this computer couldn't be deleted ({problem}).", { problem }) : msg("Its profiles on this computer couldn't be kept for the next account ({problem}).", { problem });
   }
 }
 
@@ -3412,11 +3435,11 @@ function registerProfileIpc(): void {
     fromApp(event);
     if (typeof id !== "string") throw new Error("Bad profile request");
     canChangeProfile();
-    if (id !== profileId()) throw new Error("Choose that profile first: Replace this person is for the profile in use.");
+    if (id !== profileId()) throw new Error(msg("Choose that profile first: Replace this person is for the profile in use."));
     const profile = await profileForRun();
     await sessionForRun();
     const { view } = await claimFor(profile, { swap: true });
-    if (!view) throw new Error("Sign in to OneProfile to replace a person.");
+    if (!view) throw new Error(msg("Sign in to OneProfile to replace a person."));
     if (!view.included) throw new Error(claimRefusal(view));
     return view;
   });
@@ -3513,18 +3536,18 @@ function registerIpc(): void {
     accountChanged,
     // Signing out shuts the app: not while a run fills a page.
     () => {
-      if (activeRun || sideRuns.size || yoloGoing() || health) throw new Error("A site is running. Wait for it to end, or stop it, to sign out.");
+      if (activeRun || sideRuns.size || yoloGoing() || health) throw new Error(msg("A site is running. Wait for it to end, or stop it, to sign out."));
     },
   );
   registerDataIpc(fromSidebar, {
     data: () => backend().data,
     save: async (name) => {
-      const answer = await dialog.showSaveDialog(sidebar, { title: "Download your OneProfile data", defaultPath: path.join(app.getPath("downloads"), name), buttonLabel: "Save", filters: [{ name: "JSON", extensions: ["json"] }] });
+      const answer = await dialog.showSaveDialog(sidebar, { title: t("Download your OneProfile data"), defaultPath: path.join(app.getPath("downloads"), name), buttonLabel: t("Save"), filters: [{ name: "JSON", extensions: ["json"] }] });
       return answer.canceled || !answer.filePath ? null : answer.filePath;
     },
     // Deleting signs out, which shuts the app: not while a run fills a page.
     canDelete: () => {
-      if (activeRun || sideRuns.size || yoloGoing() || health) throw new Error("A site is running. Wait for it to end, or stop it, to delete your account.");
+      if (activeRun || sideRuns.size || yoloGoing() || health) throw new Error(msg("A site is running. Wait for it to end, or stop it, to delete your account."));
     },
     userId: () => backend().auth.userId(),
     profilesAfter: deletedAccountProfiles,
@@ -3536,7 +3559,7 @@ function registerIpc(): void {
     () => snapshotAdmin ?? backend().admin,
     () => snapshotSuggest ?? backend().siteRequests,
     async (name, text) => {
-      const { canceled, filePath } = await dialog.showSaveDialog(sidebar, { title: "Save the report", defaultPath: path.join(app.getPath("downloads"), name), filters: [{ name: "Report", extensions: ["json"] }] });
+      const { canceled, filePath } = await dialog.showSaveDialog(sidebar, { title: t("Save the report"), defaultPath: path.join(app.getPath("downloads"), name), filters: [{ name: "Report", extensions: ["json"] }] });
       if (canceled || !filePath) return null;
       await writeFile(filePath, text, { mode: 0o600 });
       return filePath;
@@ -3655,9 +3678,9 @@ function registerIpc(): void {
     if (!appEvent(event)) return;
     // Stopping a YOLO run's site stops the queue too, and the sites it runs beside it.
     stopYolo();
-    for (const run of sideRuns) run.controller.abort(new Error("Cancelled"));
+    for (const run of sideRuns) run.controller.abort(new Error(msg("Cancelled")));
     if (!activeRun) return;
-    activeRun.controller.abort(new Error("Cancelled"));
+    activeRun.controller.abort(new Error(msg("Cancelled")));
     site.webContents.stop();
   });
   ipcMain.handle("yolo:max-parallel", (event) => {
@@ -3723,12 +3746,12 @@ function registerIpc(): void {
   });
   ipcMain.handle("phone:pair", async (event): Promise<PhoneView> => {
     fromApp(event);
-    if (!remote) throw new Error("This copy of OneProfile can't pair a phone.");
+    if (!remote) throw new Error(msg("This copy of OneProfile can't pair a phone."));
     return remote.pair();
   });
   ipcMain.handle("phone:cancel", async (event): Promise<PhoneView> => {
     fromApp(event);
-    if (!remote) throw new Error("This copy of OneProfile can't pair a phone.");
+    if (!remote) throw new Error(msg("This copy of OneProfile can't pair a phone."));
     return remote.cancelPairing();
   });
   ipcMain.handle("phone:unpair", async (event, pairId: unknown): Promise<PhoneView> => {
@@ -3885,6 +3908,19 @@ function registerIpc(): void {
     if (!isTheme(theme)) throw new Error(`Unknown theme "${theme}"`);
     await saveTheme(theme);
   });
+  // The sidebar's preload asks it as the page loads, before anything is drawn.
+  ipcMain.on("language:get", (event) => {
+    fromSidebar(event);
+    event.returnValue = language();
+  });
+  ipcMain.handle("language:set", (event, chosen: unknown) => {
+    fromSidebar(event);
+    if (!isLanguage(chosen)) throw new Error(`Unknown language "${chosen}"`);
+    // A snapshot's language is its own, saved nowhere.
+    if (process.argv.includes("--snapshot")) setLanguage(chosen);
+    else saveLanguage(chosen);
+    setMenu();
+  });
 }
 
 /**
@@ -3920,7 +3956,7 @@ async function dumpSite(siteId: string): Promise<void> {
 async function markDone(profile: string, ids: readonly string[], done: boolean): Promise<string[]> {
   return withProfileId(profile, async () => {
     const stored = await loadProfile();
-    if (!stored) throw new Error("Save your profile first.");
+    if (!stored) throw new Error(msg("Save your profile first."));
     const changed = ledger.markDone(testEmail ?? stored.email, ids, done ? new Date().toISOString() : null);
     for (const [id, record] of Object.entries(changed)) sidebarLedger(id, record);
     console.log(`NEEDS ${done ? "marked done" : "taken back"}: ${Object.keys(changed).length} of ${ids.length}`);
@@ -4086,7 +4122,7 @@ async function unsubscribe(domain: string, since: string): Promise<boolean> {
 async function skipSite(id: string, reason: string | null): Promise<void> {
   const adapter = findAdapter(id);
   const stored = await loadProfile();
-  if (!stored) throw new Error("No profile is saved yet");
+  if (!stored) throw new Error(msg("No profile is saved yet"));
   if (reason !== null && !reason.trim()) throw new Error("--skip-site needs --reason, in the user's words");
   ledger.skip(stored.email, adapter.id, reason === null ? null : reason.trim());
   console.log(`SKIP ${adapter.id} ${reason === null ? "taken back: runs take it again" : "left out for this profile"}`);
@@ -4098,6 +4134,7 @@ async function skipSite(id: string, reason: string | null): Promise<void> {
  * then failing with the step itself, so a snapshot that fails says where.
  */
 async function inSnapshotPage<T = unknown>(code: string): Promise<T> {
+  code = inSnapshotLanguage(code);
   for (let waited = 0; ; waited += 100) {
     try {
       return (await sidebar.webContents.executeJavaScript(code)) as T;
@@ -4109,9 +4146,47 @@ async function inSnapshotPage<T = unknown>(code: string): Promise<T> {
 }
 
 /**
+ * A snapshot step in another language (`--language`): the English words it finds a button or link
+ * by (its text equal to them, or starting with or holding them), said as the page says them. The
+ * owner's Admin panels stay in English, as the app shows them.
+ */
+function inSnapshotLanguage(code: string): string {
+  if (language() === "en" || /customers-card|tester|business|promotion|admin|health/i.test(code)) return code;
+  return code.replace(/(textContent(?:\.trim\(\))? === |\.(?:includes|startsWith)\()"((?:[^"\\]|\\.)*)"/g, (_whole, lead: string, text: string) => {
+    const english = JSON.parse(`"${text}"`) as string;
+    const key = lead.startsWith("textContent") ? english : SNAPSHOT_KEYS().find((k) => k === english) ?? SNAPSHOT_KEYS().find((k) => k.startsWith(english));
+    const said = key === undefined ? english : key === english ? tr(key) : tr(key).split("{")[0]!;
+    return `${lead}${JSON.stringify(said)}`;
+  });
+}
+let snapshotKeys: string[] | null = null;
+const SNAPSHOT_KEYS = () => (snapshotKeys ??= DESKTOP_CATALOGS.flatMap((catalog) => Object.keys(catalog)).filter((k) => !k.includes("|")));
+
+/**
  * `--snapshot <dir>`: screenshots the sidebar in its main states, for UI review.
  * Captures only the app's own page; the site panel is a separate view.
  */
+/**
+ * Page-side, for a --snapshot in another language: each element shown whose text is cut where it
+ * isn't meant to be (wider than its box, which doesn't end it with an ellipsis), or that runs past
+ * the window's right edge, as "<tag.class> <its words>".
+ */
+const OVERFLOWING = `(() => {
+  const found = [];
+  const right = document.documentElement.clientWidth;
+  for (const el of document.querySelectorAll("body *")) {
+    if (!el.getClientRects().length || el.closest("[hidden], [translate=no]")) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility === "hidden" || el.matches("svg *, option, select, input, textarea, .sites-scroll, .chips, .quick-chips")) continue;
+    const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue.trim()).join(" ").trim();
+    const box = el.getBoundingClientRect();
+    const cut = text && el.scrollWidth > el.clientWidth + 1 && style.overflowX !== "visible" && style.textOverflow !== "ellipsis";
+    const past = text && box.width > 0 && box.right > right + 1 && !el.closest(".sites-scroll, .quick-chips, .chips, [role=tablist]");
+    if (cut || past) found.push((el.tagName.toLowerCase() + (el.classList.length ? "." + [...el.classList].join(".") : "")) + " " + text.slice(0, 80));
+  }
+  return [...new Set(found)];
+})()`;
+
 async function snapshotUi(dir: string): Promise<void> {
   const ui = sidebar.webContents;
   await new Promise<void>((resolve) => ui.once("did-finish-load", () => resolve()));
@@ -4119,6 +4194,11 @@ async function snapshotUi(dir: string): Promise<void> {
   const shot = async (name: string) => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     await writeFile(path.join(dir, `${name}.png`), (await ui.capturePage()).toPNG());
+    // In another language, what its longer words cut or push out of their place (overflow.txt).
+    if (language() !== "en") {
+      const cut = await inSnapshotPage<string[]>(OVERFLOWING);
+      if (cut.length) await appendFile(path.join(dir, "overflow.txt"), cut.map((line) => `${name}: ${line}\n`).join(""));
+    }
   };
   await shot("1-initial");
   await inSnapshotPage(`document.getElementById("profile-edit").click()`);
@@ -5311,7 +5391,7 @@ async function snapshotAdminPanels(both: (name: string) => Promise<void>, given:
   await js(`(() => { const i = document.getElementById("site-filter"); i.value = "acme outdoor"; i.dispatchEvent(new Event("input")); })()`);
   await settle();
   await both("sites-no-match-suggest");
-  await js(`(() => { [...document.querySelectorAll("#sites-empty .link")].find((b) => b.textContent.startsWith("Suggest")).click(); })()`);
+  await js(`(() => { [...document.querySelectorAll("#sites-empty .link")].find((b) => b.textContent === "Suggest it as a site to add").click(); })()`);
   await both("sites-no-match-suggest-form");
   await js(`(() => { document.querySelector(".suggest-form .secondary").click(); const i = document.getElementById("site-filter"); i.value = ""; i.dispatchEvent(new Event("input")); })()`);
   await js(`document.getElementById("admin-open").click()`);
@@ -5320,7 +5400,6 @@ async function snapshotAdminPanels(both: (name: string) => Promise<void>, given:
 
 async function snapshotSession(both: (name: string) => Promise<void>): Promise<void> {
   const ui = sidebar.webContents;
-  const js = (code: string) => inSnapshotPage(code);
   const minute = 60_000;
   const heldBy = { label: "SAMS-WORK-PC", platform: "win32", since: new Date(Date.now() - 95 * minute).toISOString(), lastSeenAt: new Date(Date.now() - minute).toISOString() };
   const session = (view: Partial<SessionView>) => ui.send("session:status", { state: "elsewhere", heldBy, screen: true, problem: null, notice: null, ...view } satisfies SessionView);
@@ -6464,7 +6543,7 @@ const NO_SITES: SiteRegistry = { siteFiles: [], siteFamilies: {} };
 function sitesView(): SitesView {
   if (!catalogBuild) return { source: "bundled", state: "ready", message: null };
   const { state } = backend().sites.current();
-  return { source: "catalog", state: state.state, message: state.state === "unavailable" ? state.message : state.state === "loading" ? "Loading the sites..." : null };
+  return { source: "catalog", state: state.state, message: state.state === "unavailable" ? state.message : state.state === "loading" ? msg("Loading the sites...") : null };
 }
 
 /**
@@ -6611,7 +6690,7 @@ function shutApp(): void {
   stopYolo();
   stopHealth();
   inboxCleanup.stop("Stopped: signed out of OneProfile.");
-  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error("Stopped: signed out of OneProfile"));
+  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error(msg("Stopped: signed out of OneProfile")));
   if (site?.webContents && !site.webContents.isDestroyed()) site.webContents.stop();
   useAccount(null);
   ledger.forget();
@@ -6825,7 +6904,7 @@ function openSavedProfiles(): boolean {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`${PRODUCT_NAME} couldn't open the saved profiles: ${message}`);
-    if (!commandLine && !background) dialog.showErrorBox(`${PRODUCT_NAME} couldn't open your profiles`, message);
+    if (!commandLine && !background) dialog.showErrorBox(t("{app} couldn't open your profiles", { app: PRODUCT_NAME }), localize(message));
     app.exit(1);
     return false;
   }
@@ -6880,6 +6959,7 @@ app.whenReady().then(async () => {
   }
   registerIpc();
   loadTheme();
+  startLanguage();
   setMenu();
   createWindow();
   closeKeychainScreen?.();
@@ -7081,7 +7161,7 @@ function startNotices(): void {
 function caughtLate(kind: string, err: unknown): void {
   console.error(`${PRODUCT_NAME}: ${kind}`, err);
   logError(`${kind.toUpperCase()} ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
-  warnUser(`Something went wrong in the app: ${err instanceof Error ? err.message : String(err)}. It goes on; the details are in logs/errors.log.`);
+  warnUser(msg("Something went wrong in the app: {problem}. It goes on; the details are in logs/errors.log.", { problem: err instanceof Error ? err.message : String(err) }));
 }
 
 app.on("window-all-closed", () => app.quit());
@@ -7108,7 +7188,7 @@ app.on("before-quit", (event) => {
   quitWhenSettled = true;
   console.log("Quitting: stopping the run going on first");
   stopYolo();
-  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error("Stopped: the app is quitting"));
+  for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error(msg("Stopped: the app is quitting")));
   if (site.webContents && !site.webContents.isDestroyed()) site.webContents.stop();
   const settled = (yoloDone ?? Promise.resolve()).catch(() => undefined);
   // A second on, so a command-line run, which polls, prints its summary first.

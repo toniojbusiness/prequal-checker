@@ -1,3 +1,4 @@
+import { msg } from "../../shared/i18n";
 import type { ReportBody } from "../report";
 import { ApiError, type ApiClient } from "./apiClient";
 import type { ReportSent } from "./contract";
@@ -22,7 +23,7 @@ export class ReportService {
 
   /** Sends `body`: what to tell the user. A refusal throws, in words. */
   async send(body: ReportBody): Promise<string> {
-    if (!this.api || !this.open) throw new Error("This build of OneProfile has no server to send a report to.");
+    if (!this.api || !this.open) throw new Error(msg("This build of OneProfile has no server to send a report to."));
     try {
       if (this.options.signedIn()) {
         try {
@@ -42,16 +43,16 @@ export class ReportService {
 /** What the user is told of a report sent: thanks, and its reference, which the owner's Reports panel shows. */
 function thanks(answer: ReportSent | undefined): string {
   const id = typeof answer?.report?.reportId === "string" ? answer.report.reportId.slice(0, 8).toUpperCase() : null;
-  return `Thanks. Your report was sent${id ? `: its reference is ${id}` : ""}. We'll look into it.`;
+  return id ? msg("Thanks. Your report was sent: its reference is {id}. We'll look into it.", { id }) : msg("Thanks. Your report was sent. We'll look into it.");
 }
 
 /** A report that couldn't be sent, in words. */
 function problemOf(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.kind === "network" || err.kind === "timeout") return "Can't reach OneProfile's server. Check your internet connection and try again.";
-    if (err.code === "reports_limit") return "That's the most problem reports for today from this computer. Try again tomorrow.";
-    if (err.code === "report_too_large") return "The report is too big to send. Try again with a shorter note.";
-    if (err.status === 429) return "Too many reports are being sent right now. Try again in a minute.";
+    if (err.kind === "network" || err.kind === "timeout") return msg("Can't reach OneProfile's server. Check your internet connection and try again.");
+    if (err.code === "reports_limit") return msg("That's the most problem reports for today from this computer. Try again tomorrow.");
+    if (err.code === "report_too_large") return msg("The report is too big to send. Try again with a shorter note.");
+    if (err.status === 429) return msg("Too many reports are being sent right now. Try again in a minute.");
   }
-  return "The report couldn't be sent. Try again in a moment.";
+  return msg("The report couldn't be sent. Try again in a moment.");
 }

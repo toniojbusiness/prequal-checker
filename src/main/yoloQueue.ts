@@ -1,3 +1,4 @@
+import { mark, msg, msgn } from "../shared/i18n";
 import { availableParallelism, totalmem } from "node:os";
 import type { Need, YoloRun, YoloSite, YoloState } from "../shared/types";
 import type { Adapter } from "./adapters/types";
@@ -143,7 +144,7 @@ export function retryTime(runs: readonly YoloRun[], now: number, afterMs: number
 /** Why a run waits before running its failed sites again, until `until`. */
 export function retryWaitReason(count: number, until: number): string {
   const clock = new Date(until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `${count === 1 ? "The site that failed runs" : `The ${count} sites that failed run`} once more at ${clock}, so no site is loaded too often.`;
+  return msgn(count, "The site that failed runs once more at {time}, so no site is loaded too often.", "The {n} sites that failed run once more at {time}, so no site is loaded too often.", { time: clock });
 }
 
 /**
@@ -154,7 +155,7 @@ export function retryWaitReason(count: number, until: number): string {
 export const WALL_WAIT_MS = 6000;
 
 /** Why a site that showed a bot wall is skipped for the rest of the run. */
-export const WALL_SKIP_REASON = "bot check";
+export const WALL_SKIP_REASON = mark("bot check");
 
 /**
  * Where a run that met a bot wall leaves its site: skipped for the rest of the run (it isn't run
@@ -168,7 +169,7 @@ export function skipWall<S extends Settled>(settled: S): S {
 
 /** Why the queue waits after `site` met a bot wall (`wall`, what it did), for `ms`. */
 export function wallWaitReason(site: string, wall: string, ms: number): string {
-  return `${site} ${wall}, so it is skipped for this run, and the next site starts in ${Math.ceil(ms / 1000)} s.`;
+  return msg("{site} {@wall}, so it is skipped for this run, and the next site starts in {seconds} s.", { site, wall, seconds: Math.ceil(ms / 1000) });
 }
 
 /** The senders a site's emailed code or link comes from, lower-cased: none for a site that emails none. */
@@ -240,7 +241,7 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
     const alone = await deps.quota(adapter, 0);
     if (!alone.open) {
       const clock = new Date(alone.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-      entry.deferred = { until: new Date(alone.until).toISOString(), reason: `Waits for ${platform.name} to ${alone.accounts ? "make this address new accounts" : "send this address codes"} again, about ${clock}.` };
+      entry.deferred = { until: new Date(alone.until).toISOString(), reason: alone.accounts ? msg("Waits for {platform} to make this address new accounts again, about {time}.", { platform: platform.name, time: clock }) : msg("Waits for {platform} to send this address codes again, about {time}.", { platform: platform.name, time: clock }) };
       if (!soonest || alone.until < soonest.until) soonest = alone;
       continue;
     }
@@ -593,7 +594,7 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
     const left = run.sites.filter((s) => s.state === "queued").length;
     run.waiting = {
       until: new Date(step.until).toISOString(),
-      reason: `${left === 1 ? "The site left waits for its platform" : `The ${left} sites left wait for their platform`}: ${step.reason}`,
+      reason: msgn(left, "The site left waits for its platform: {@reason}", "The {n} sites left wait for their platform: {@reason}", { reason: step.reason }),
       limit: true,
     };
     const ms = Math.max(1000, step.until - Date.now());

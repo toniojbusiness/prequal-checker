@@ -1,3 +1,4 @@
+import { t, formatDate, formatTime } from "../shared/i18n";
 import type { Api, SessionView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -6,24 +7,24 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
 export const platformName = (platform: string) => (platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : "");
 
 /** A computer's name, for the screen: its own, or its platform's. */
-export const computerName = (view: SessionView) => view.heldBy?.label || (view.heldBy?.platform === "darwin" ? "A Mac" : view.heldBy?.platform === "win32" ? "A Windows computer" : "Another computer");
+export const computerName = (view: SessionView) => view.heldBy?.label || (view.heldBy?.platform === "darwin" ? t("A Mac") : view.heldBy?.platform === "win32" ? t("A Windows computer") : t("Another computer"));
 
 /** A time, as "9:41 AM" today, or "Oct 12, 9:41 AM" before. */
 function clock(iso: string | null): string | null {
   if (!iso || Number.isNaN(Date.parse(iso))) return null;
   const at = new Date(iso);
-  const time = at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`;
+  const time = formatTime(at);
+  return at.toDateString() === new Date().toDateString() ? time : t("{day}, {time}", { day: formatDate(at, { month: "short", day: "numeric" }), time });
 }
 
 /** How long ago `iso` was, in words: "just now", "4 min ago", "2 h ago". */
 function ago(iso: string | null): string | null {
   if (!iso || Number.isNaN(Date.parse(iso))) return null;
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return t("just now");
+  if (minutes < 60) return t("{minutes} min ago", { minutes });
   const hours = Math.round(minutes / 60);
-  return hours < 48 ? `${hours} h ago` : `on ${clock(iso)}`;
+  return hours < 48 ? t("{hours} h ago", { hours }) : t("on {when}", { when: clock(iso) ?? "" });
 }
 
 /**
@@ -49,8 +50,8 @@ export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (er
   function holder(current: SessionView): HTMLElement {
     const platform = platformName(current.heldBy?.platform ?? "");
     const when = current.state === "taken-over"
-      ? (clock(current.heldBy?.since ?? null) ? `took over at ${clock(current.heldBy?.since ?? null)}` : "took over just now")
-      : (ago(current.heldBy?.lastSeenAt ?? null) ? `last seen ${ago(current.heldBy?.lastSeenAt ?? null)}` : "in use now");
+      ? (clock(current.heldBy?.since ?? null) ? t("took over at {time}", { time: clock(current.heldBy?.since ?? null)! }) : t("took over just now"))
+      : (ago(current.heldBy?.lastSeenAt ?? null) ? t("last seen {when}", { when: ago(current.heldBy?.lastSeenAt ?? null)! }) : t("in use now"));
     const detail = [platform, when].filter(Boolean).join(" · ");
     const name = computerName(current);
     return h("div", { className: "device session-holder" }, h("span", { className: "device-text" }, h("span", { className: "device-name", textContent: name, title: name }), h("span", { className: "device-detail", textContent: detail })));
@@ -62,18 +63,18 @@ export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (er
 
   function told(current: SessionView): HTMLElement[] {
     const problem = problemBox(null);
-    const go = h("button", { className: "primary", type: "button", textContent: "Use it here instead" });
-    const back = button("secondary", "Cancel", cancel);
+    const go = h("button", { className: "primary", type: "button", textContent: t("Use it here instead") });
+    const back = button("secondary", t("Cancel"), cancel);
     go.addEventListener("click", () => {
       go.disabled = true;
       back.disabled = true;
-      go.textContent = "Moving it here…";
+      go.textContent = t("Moving it here…");
       api.takeOverSession().then(
         (next) => show(next),
         (err) => {
           go.disabled = false;
           back.disabled = false;
-          go.textContent = "Use it here instead";
+          go.textContent = t("Use it here instead");
           problem.hidden = false;
           problem.textContent = cleanError(err);
         },
@@ -81,14 +82,14 @@ export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (er
     });
     const words = current.state === "taken-over"
       ? [
-          note("It took over your session, so runs on this computer stopped after the step they were on."),
-          note("If that wasn't you, change your password and remove that computer from your account."),
+          note(t("It took over your session, so runs on this computer stopped after the step they were on.")),
+          note(t("If that wasn't you, change your password and remove that computer from your account.")),
         ]
       : [
-          note("Your account uses OneProfile on one computer at a time."),
-          note("Use it here instead, and the other computer stops after the step it's on."),
+          note(t("Your account uses OneProfile on one computer at a time.")),
+          note(t("Use it here instead, and the other computer stops after the step it's on.")),
         ];
-    const help = button("link session-report", "Report a problem", () => report(help));
+    const help = button("link session-report", t("Report a problem"), () => report(help));
     return [holder(current), ...words, problem, h("div", { className: "account-actions" }, back, go), help];
   }
 
@@ -106,11 +107,11 @@ export function initSession(api: Api, h: H, screen: HTMLElement, cleanError: (er
     // The same view again (a push that changes nothing) is left as it is, a click under way too.
     if (key === renderedFor) return;
     renderedFor = key;
-    const title = current.state === "taken-over" ? "OneProfile moved to another computer" : "In use on another computer";
+    const title = current.state === "taken-over" ? t("OneProfile moved to another computer") : t("In use on another computer");
     const dialog = h(
       "div",
       { className: "session-dialog", role: "dialog", ariaModal: "true", ariaLabel: title },
-      h("p", { className: "session-kicker", textContent: "OneProfile" }),
+      h("p", { className: "session-kicker", textContent: t("OneProfile") }),
       h("h2", { className: "session-title", textContent: title }),
       ...told(current),
     );

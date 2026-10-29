@@ -1,10 +1,11 @@
+import { msg, msgn } from "../../shared/i18n";
 import type { PlanView, SwitchQuoteView, UpgradeAction, UpgradeView } from "../../shared/types";
 import { ApiError, type ApiClient } from "./apiClient";
 import type { BillingLink, Plan, SwitchQuote } from "./contract";
 import type { SubscriptionService } from "./subscriptionService";
 
 /** In a build with no backend (none deployed for its environment), the buttons say this in their place. */
-export const SUBSCRIPTIONS_SOON: UpgradeView = { open: false, message: "Subscriptions open soon" };
+export const SUBSCRIPTIONS_SOON: UpgradeView = { open: false, message: msg("Subscriptions open soon") };
 
 /** How long a billing request may take: the backend makes a few of Stripe's calls in a row. */
 const BILLING_TIMEOUT_MS = 30_000;
@@ -67,12 +68,12 @@ export class UpgradeService {
   async start(action: UpgradeAction, plan?: Plan, interval?: "month" | "year"): Promise<UpgradeView> {
     const { api } = this.options;
     if (!api) return SUBSCRIPTIONS_SOON;
-    if (!this.options.signedIn()) return { open: true, message: "Sign in to your OneProfile account first." };
+    if (!this.options.signedIn()) return { open: true, message: msg("Sign in to your OneProfile account first.") };
     if (action === "confirm-payment") {
       const url = this.options.runConfirmation?.() ?? null;
-      if (!url) return { open: true, message: "There's no payment to confirm now. Start the run again." };
+      if (!url) return { open: true, message: msg("There's no payment to confirm now. Start the run again.") };
       await this.options.openUrl(url);
-      return { open: true, message: "Stripe's page opened in your browser. Once you've confirmed the payment there, start the run again." };
+      return { open: true, message: msg("Stripe's page opened in your browser. Once you've confirmed the payment there, start the run again.") };
     }
     const checkout = action === "subscribe" || action === "switch";
     let link: BillingLink;
@@ -92,14 +93,14 @@ export class UpgradeService {
     return {
       open: true,
       message: action === "update-card"
-        ? "Stripe's billing page opened in your browser. Once your card is updated there, start the run again."
+        ? msg("Stripe's billing page opened in your browser. Once your card is updated there, start the run again.")
         : portal && action === "switch" && interval
-        ? `Stripe's billing page opened in your browser. Confirm the move to ${interval === "year" ? "yearly" : "monthly"} billing there, and it shows here within a minute.`
+        ? interval === "year" ? msg("Stripe's billing page opened in your browser. Confirm the move to yearly billing there, and it shows here within a minute.") : msg("Stripe's billing page opened in your browser. Confirm the move to monthly billing there, and it shows here within a minute.")
         : portal
-        ? "Stripe's billing page opened in your browser. What you change there shows here within a minute."
+        ? msg("Stripe's billing page opened in your browser. What you change there shows here within a minute.")
         : plan === "run"
-          ? "Stripe Checkout opened in your browser. Your plan shows here once your card is saved."
-          : "Stripe Checkout opened in your browser. Your plan shows here once your payment goes through.",
+          ? msg("Stripe Checkout opened in your browser. Your plan shows here once your card is saved.")
+          : msg("Stripe Checkout opened in your browser. Your plan shows here once your payment goes through."),
     };
   }
 
@@ -153,24 +154,25 @@ function differs(a: PlanView, b: PlanView): boolean {
 
 /** Why a billing request didn't open Stripe's page, in words. */
 function problemOf(err: unknown): string {
-  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "Can't reach OneProfile's server. Check your internet connection and try again.";
-  if (err instanceof ApiError && err.code === "terms_required") return "Accept the Terms of Service and Privacy Policy first.";
-  if (err instanceof ApiError && err.code === "account_disabled") return "This account is turned off, so it can't subscribe.";
-  if (err instanceof ApiError && err.code === "no_billing_account") return "There's no subscription to manage yet: subscribe first.";
-  if (err instanceof ApiError && err.code === "billing_exempt") return "This account isn't billed: there's nothing to pay.";
-  if (err instanceof ApiError && err.code === "business_not_invited") return "OneProfile Business is by invitation only.";
-  if (err instanceof ApiError && err.code === "business_invited") return "This account is invited to OneProfile Business: subscribe to Business instead.";
-  if (err instanceof ApiError && err.code === "device_removed") return "This computer was removed from your account.";
+  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return msg("Can't reach OneProfile's server. Check your internet connection and try again.");
+  if (err instanceof ApiError && err.code === "terms_required") return msg("Accept the Terms of Service and Privacy Policy first.");
+  if (err instanceof ApiError && err.code === "account_disabled") return msg("This account is turned off, so it can't subscribe.");
+  if (err instanceof ApiError && err.code === "no_billing_account") return msg("There's no subscription to manage yet: subscribe first.");
+  if (err instanceof ApiError && err.code === "billing_exempt") return msg("This account isn't billed: there's nothing to pay.");
+  if (err instanceof ApiError && err.code === "business_not_invited") return msg("OneProfile Business is by invitation only.");
+  if (err instanceof ApiError && err.code === "business_invited") return msg("This account is invited to OneProfile Business: subscribe to Business instead.");
+  if (err instanceof ApiError && err.code === "device_removed") return msg("This computer was removed from your account.");
   if (err instanceof ApiError && err.code === "plan_too_small") {
     const { plan, maxDevices, maxProfiles, devices, profiles } = err.details;
     const name = plan === "pro" ? "OneProfile Pro" : plan === "business" ? "OneProfile Business" : "OneProfile Run";
     // People can't be removed: an account with more than the plan's stays on Run, which takes any number.
     if (typeof maxProfiles === "number" && typeof profiles === "number" && profiles > maxProfiles) {
-      return `${name} allows ${maxProfiles} people's profiles, and this account has ${profiles}, so it stays on OneProfile Run, which allows any number.`;
+      return msg("{plan} allows {max} people's profiles, and this account has {count}, so it stays on OneProfile Run, which allows any number.", { plan: name, max: maxProfiles, count: profiles });
     }
-    const computers = typeof maxDevices === "number" ? `${maxDevices} computer${maxDevices === 1 ? "" : "s"}` : "fewer computers";
-    const over = typeof devices === "number" ? `, and this account has ${devices}` : "";
-    return `${name} allows ${computers}${over}. Remove a computer from your account first, then switch.`;
+    const computers = typeof maxDevices === "number" ? msgn(maxDevices, "{n} computer", "{n} computers") : msg("fewer computers");
+    return typeof devices === "number"
+      ? msg("{plan} allows {@computers}, and this account has {count}. Remove a computer from your account first, then switch.", { plan: name, computers, count: devices })
+      : msg("{plan} allows {@computers}. Remove a computer from your account first, then switch.", { plan: name, computers });
   }
-  return "Stripe's page couldn't be opened. Try again in a moment.";
+  return msg("Stripe's page couldn't be opened. Try again in a moment.");
 }

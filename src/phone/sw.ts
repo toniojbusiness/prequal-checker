@@ -17,7 +17,23 @@ interface Scope {
   addEventListener(type: "fetch", listener: (event: { request: Request; respondWith(r: Promise<Response>): void }) => void): void;
 }
 
+import { addCatalog, isLanguage, languageFor, localize, setLanguage, t } from "../shared/i18n";
+import { MESSAGES } from "../shared/locales/messages";
+import { PHONE } from "../shared/locales/phone";
+
 const sw = globalThis as unknown as Scope;
+
+/** Where the app keeps the language chosen on this phone for the worker (app.ts), which has no localStorage. */
+const SETTINGS_CACHE = "oneprofile-settings";
+
+addCatalog(MESSAGES);
+addCatalog(PHONE);
+
+/** The app's language, as the app last chose it, else the phone's own: a notification is said in it. */
+async function useLanguage(): Promise<void> {
+  const kept = await (await caches.open(SETTINGS_CACHE)).match("language").then((r) => r?.text()).catch(() => undefined);
+  setLanguage(isLanguage(kept) ? kept : languageFor(navigator.languages ?? [navigator.language]));
+}
 /** The app's files and their version, put in by scripts/phone-app.mjs. */
 declare const __PHONE_FILES__: string[];
 declare const __PHONE_VERSION__: string;
@@ -48,9 +64,12 @@ sw.addEventListener("push", (event) => {
   } catch {
     // Not one the computer sent: shown as a plain one, as a push must show something.
   }
-  const title = typeof message.title === "string" ? message.title.slice(0, 80) : "OneProfile";
-  const body = typeof message.body === "string" ? message.body.slice(0, 300) : "Open OneProfile to see your computer's runs.";
-  event.waitUntil(sw.registration.showNotification(title, { body, tag: typeof message.tag === "string" ? message.tag : "oneprofile", icon: "icon-192.png", badge: "icon-192.png" }));
+  event.waitUntil(useLanguage().then(() => {
+    // The computer's words are English: said here in the app's language.
+    const title = typeof message.title === "string" ? localize(message.title).slice(0, 80) : "OneProfile";
+    const body = typeof message.body === "string" ? localize(message.body).slice(0, 300) : t("Open OneProfile to see your computer's runs.");
+    return sw.registration.showNotification(title, { body, tag: typeof message.tag === "string" ? message.tag : "oneprofile", icon: "icon-192.png", badge: "icon-192.png" });
+  }));
 });
 
 sw.addEventListener("notificationclick", (event) => {

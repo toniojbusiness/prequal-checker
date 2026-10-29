@@ -1,3 +1,4 @@
+import { msg } from "../../shared/i18n";
 import { createHash } from "node:crypto";
 import { ApiError, type ApiClient } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
@@ -13,7 +14,7 @@ import type { BackupDeleted, BackupLatest, BackupLinked, BackupUpload, BackupVer
 /** Another computer's upload came first: S3 refused this one (412), which replaced a version that isn't the newest any more. */
 export class UploadConflict extends Error {
   constructor() {
-    super("Another computer backed up first");
+    super(msg("Another computer backed up first"));
   }
 }
 
@@ -59,7 +60,7 @@ export class BackupService {
     }
     if (!answer.ok) throw new ApiError("http", `The backup couldn't be downloaded (${answer.status})`, answer.status, await s3Code(answer));
     const bytes = Buffer.from(await answer.arrayBuffer());
-    if (bytes.length > MAX_DOWNLOAD_BYTES || bytes.length !== version.size) throw new ApiError("invalid-response", "The backup downloaded isn't the size the backend said");
+    if (bytes.length > MAX_DOWNLOAD_BYTES || bytes.length !== version.size) throw new ApiError("invalid-response", msg("The backup downloaded isn't the size the backend said"));
     return bytes;
   }
 
@@ -80,7 +81,7 @@ export class BackupService {
     if (answer.status === 412 || answer.status === 409) throw new UploadConflict();
     if (!answer.ok) throw new ApiError("http", `The backup couldn't be uploaded (${answer.status})`, answer.status, await s3Code(answer));
     const etag = answer.headers.get("etag");
-    if (!etag) throw new ApiError("invalid-response", "The backup's upload answered no ETag");
+    if (!etag) throw new ApiError("invalid-response", msg("The backup's upload answered no ETag"));
     return { etag, versionId: answer.headers.get("x-amz-version-id") };
   }
 

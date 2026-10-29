@@ -1,3 +1,5 @@
+import { mark } from "./i18n";
+
 /**
  * What kind of business a site is, for the site list's groups and filter and the overview's
  * table: retail by what it sells, then dining, travel, health care and the rest, and finance for
@@ -10,32 +12,32 @@ export type Category =
   | "dining" | "travel" | "entertainment" | "health" | "dental" | "vision" | "pharmacy" | "fitness" | "pets"
   | "education" | "services" | "finance";
 
-/** Each category's name, and the group the list's filter puts it under ("Retail"), in the order every list shows them. */
+/** Each category's name, and the group the list's filter puts it under ("Retail"), in the order every list shows them: in English, shown with tr(). */
 export const CATEGORIES: Record<Category, { name: string; group: string }> = {
-  "retail-apparel": { name: "Clothing and shoes", group: "Retail" },
-  "retail-beauty": { name: "Beauty", group: "Retail" },
-  "retail-jewelry": { name: "Jewelry and watches", group: "Retail" },
-  "retail-home": { name: "Home and garden", group: "Retail" },
-  "retail-electronics": { name: "Electronics", group: "Retail" },
-  "retail-sports": { name: "Sports and outdoors", group: "Retail" },
-  "retail-food": { name: "Food and grocery", group: "Retail" },
-  "retail-kids": { name: "Baby and kids", group: "Retail" },
-  "retail-hobbies": { name: "Hobbies, music and books", group: "Retail" },
-  "retail-tools": { name: "Tools, auto and farm", group: "Retail" },
-  "retail-print": { name: "Office, print and photo", group: "Retail" },
-  "retail-general": { name: "Stores and marketplaces", group: "Retail" },
-  dining: { name: "Dining", group: "Dining" },
-  travel: { name: "Travel", group: "Travel" },
-  entertainment: { name: "Entertainment and media", group: "Entertainment" },
-  health: { name: "Health care", group: "Health" },
-  dental: { name: "Dental", group: "Health" },
-  vision: { name: "Vision", group: "Health" },
-  pharmacy: { name: "Pharmacy", group: "Health" },
-  fitness: { name: "Fitness", group: "Fitness" },
-  pets: { name: "Pets", group: "Pets" },
-  education: { name: "Education", group: "Education" },
-  services: { name: "Services", group: "Services" },
-  finance: { name: "Finance", group: "Finance" },
+  "retail-apparel": { name: mark("Clothing and shoes"), group: mark("Retail") },
+  "retail-beauty": { name: mark("Beauty"), group: mark("Retail") },
+  "retail-jewelry": { name: mark("Jewelry and watches"), group: mark("Retail") },
+  "retail-home": { name: mark("Home and garden"), group: mark("Retail") },
+  "retail-electronics": { name: mark("Electronics"), group: mark("Retail") },
+  "retail-sports": { name: mark("Sports and outdoors"), group: mark("Retail") },
+  "retail-food": { name: mark("Food and grocery"), group: mark("Retail") },
+  "retail-kids": { name: mark("Baby and kids"), group: mark("Retail") },
+  "retail-hobbies": { name: mark("Hobbies, music and books"), group: mark("Retail") },
+  "retail-tools": { name: mark("Tools, auto and farm"), group: mark("Retail") },
+  "retail-print": { name: mark("Office, print and photo"), group: mark("Retail") },
+  "retail-general": { name: mark("Stores and marketplaces"), group: mark("Retail") },
+  dining: { name: mark("Dining"), group: mark("Dining") },
+  travel: { name: mark("Travel"), group: mark("Travel") },
+  entertainment: { name: mark("Entertainment and media"), group: mark("Entertainment") },
+  health: { name: mark("Health care"), group: mark("Health") },
+  dental: { name: mark("Dental"), group: mark("Health") },
+  vision: { name: mark("Vision"), group: mark("Health") },
+  pharmacy: { name: mark("Pharmacy"), group: mark("Health") },
+  fitness: { name: mark("Fitness"), group: mark("Fitness") },
+  pets: { name: mark("Pets"), group: mark("Pets") },
+  education: { name: mark("Education"), group: mark("Education") },
+  services: { name: mark("Services"), group: mark("Services") },
+  finance: { name: mark("Finance"), group: mark("Finance") },
 };
 
 export const CATEGORY_ORDER = Object.keys(CATEGORIES) as Category[];

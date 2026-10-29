@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import type { WebContents } from "electron";
 import { NETWORK_ENABLE } from "./cdp";
 import { hostOf } from "./requestFilter";
@@ -199,8 +200,8 @@ export function pageAddress(url: string): string {
  * (an emailed link, a redirect off the site). A file's address is never logged at all.
  */
 export function blockedNavigation(url: string): string {
-  if (/^file:/i.test(url)) return "Blocked navigation to a file on this computer";
-  return `Blocked navigation to ${pageAddress(url) || "an address that isn't one"}`;
+  if (/^file:/i.test(url)) return msg("Blocked navigation to a file on this computer");
+  return pageAddress(url) ? msg("Blocked navigation to {address}", { address: pageAddress(url) }) : msg("Blocked navigation to an address that isn't one");
 }
 
 interface Pending {

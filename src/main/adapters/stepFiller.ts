@@ -1,3 +1,4 @@
+import { msg, msgn } from "../../shared/i18n";
 import type { PasswordVariant, PrequalOutcome, SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
 import { EMAIL_HAS_ACCOUNT } from "./accountExists";
@@ -893,7 +894,7 @@ async function closeCover(ctx: AdapterContext, form?: string, keep: readonly Reg
   const closer = await ctx.cdp.evaluate<string | null>(COVER_CLOSE(within.join(", "), keep));
   if (!closer) return false;
   await ctx.cdp.click(sel(closer));
-  ctx.log("Closed a pop-up covering the form");
+  ctx.log(msg("Closed a pop-up covering the form"));
   await ctx.cdp.sleep(1000);
   return true;
 }
@@ -1002,9 +1003,9 @@ export async function clickPastCovers(cdp: Cdp, selector: string, timeoutMs?: nu
 /** clickPastCovers, saying how it got past a cover. */
 async function clickPastCover(ctx: AdapterContext, selector: string): Promise<void> {
   const past = await clickPastCovers(ctx.cdp, selector);
-  if (past === "closed") ctx.log("Closed a banner covering the form's button");
-  else if (past === "hidden") ctx.log("Hid an ad or banner covering the form's button that had no way to close it");
-  else if (past === "script") ctx.log("Clicked the form's button by script, as something kept covering it");
+  if (past === "closed") ctx.log(msg("Closed a banner covering the form's button"));
+  else if (past === "hidden") ctx.log(msg("Hid an ad or banner covering the form's button that had no way to close it"));
+  else if (past === "script") ctx.log(msg("Clicked the form's button by script, as something kept covering it"));
 }
 /** Page-side expression for the first element matching `selector`, inside shadow roots too. */
 const query = (selector: string) => `(() => { ${DEEP} return deepOne(${JSON.stringify(selector)}); })()`;
@@ -1228,12 +1229,12 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
       const attrs = await cdp.evaluate<string>(`(el => ["type", "inputmode", "maxlength", "pattern", "placeholder"].map(a => el.getAttribute(a) && a + "=" + el.getAttribute(a)).filter(Boolean).join(" "))(${query(sel(field.pqId))})`);
       // Nothing at all about a password: even its shape gives away its length and symbols.
       if (field.inputType === "password" || password) {
-        ctx.log(`${field.label}: the field didn't take what was typed (${attrs || "no input hints"})`);
+        ctx.log(msg("{field}: the field didn't take what was typed ({@hints})", { field: field.label, hints: attrs || msg("no input hints") }));
         return false;
       }
       // Describe the mismatch by shape only (digits as 9, letters as a), never the values.
       const shape = (v: string) => v.replace(/\d/g, "9").replace(/[a-z]/gi, "a");
-      ctx.log(`${field.label}: typed "${shape(answer.text)}" but the field shows "${shape(shown)}" (${attrs || "no input hints"})`);
+      ctx.log(msg("{field}: typed \"{typed}\" but the field shows \"{shown}\" ({@hints})", { field: field.label, typed: shape(answer.text), shown: shape(shown), hints: attrs || msg("no input hints") }));
       return false;
     }
     case "choice": {
@@ -1253,7 +1254,7 @@ async function applyAnswer(ctx: AdapterContext, field: PageField, all: PageField
         const option = best((await selectOptions(cdp, field)).filter((o) => o.value !== ""), (o) => [o.text, o.value]);
         if (!option) {
           // Counts only: which option was wanted could say something about the person.
-          ctx.log(`${field.label}: no option fits your profile (${field.options.length} options, ${field.options.filter((o) => o.value !== "").length} with values)`);
+          ctx.log(msg("{field}: no option fits your profile ({count} options, {valued} with values)", { field: field.label, count: field.options.length, valued: field.options.filter((o) => o.value !== "").length }));
           return false;
         }
         return field.value === option.value || chooseNative(ctx, field, option);
@@ -1316,7 +1317,7 @@ async function typeDateParts(ctx: AdapterContext, field: PageField, text: string
     await cdp.click(sel(segment.pqId));
     const focused = await cdp.evaluate<boolean>(`(() => { ${DEEP} const el = deepOne(${JSON.stringify(sel(segment.pqId))}); const a = deepActive(); return !!el && !!a && (deepContains(el, a) || deepContains(a, el)); })()`);
     if (!focused) {
-      ctx.log(`${field.label}: its ${segment.part} part didn't take the keyboard focus`);
+      ctx.log(msg("{field}: its {part} part didn't take the keyboard focus", { field: field.label, part: segment.part }));
       return false;
     }
     await cdp.typeKeys(String(value).padStart(segment.part === "year" ? 4 : 2, "0"), 50);
@@ -1325,7 +1326,7 @@ async function typeDateParts(ctx: AdapterContext, field: PageField, text: string
   await cdp.evaluate(`(() => { ${DEEP} deepActive()?.blur?.(); })()`);
   await cdp.sleep(200);
   if (await typed()) return true;
-  ctx.log(`${field.label}: its parts didn't take the date typed (${segments.map((s) => s.part).join(", ")})`);
+  ctx.log(msg("{field}: its parts didn't take the date typed ({parts})", { field: field.label, parts: segments.map((s) => s.part).join(", ") }));
   return false;
 }
 
@@ -1348,7 +1349,7 @@ async function slideTo(ctx: AdapterContext, field: PageField, text: string): Pro
       : { native, min: num(el.getAttribute("aria-valuemin"), 0), max: num(el.getAttribute("aria-valuemax"), 100), step: 0, now: num(el.getAttribute("aria-valuenow"), NaN) };
   })(${box})`);
   if (want < range.min || want > range.max) {
-    ctx.log(`${field.label}: the slider runs from ${range.min} to ${range.max}, which leaves your answer out`);
+    ctx.log(msg("{field}: the slider runs from {min} to {max}, which leaves your answer out", { field: field.label, min: String(range.min), max: String(range.max) }));
     return false;
   }
   const close = (now: number, step: number) => Math.abs(now - want) <= Math.max(step / 2, 1e-9);
@@ -1543,11 +1544,11 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
       await leave();
       // A box that takes only its own suggestions says so if it still flags the pick: not taken.
       if (!flaggedBefore && (await siteFlagsInvalid(cdp, field.pqId))) {
-        ctx.log(`${field.label}: the site still flags it after suggestion ${position} of ${suggestions.length} was picked`);
+        ctx.log(msg("{field}: the site still flags it after suggestion {position} of {count} was picked", { field: field.label, position, count: suggestions.length }));
         failure = "ignored";
         break;
       }
-      ctx.log(`${field.label}: picked suggestion ${position} of ${suggestions.length}`);
+      ctx.log(msg("{field}: picked suggestion {position} of {count}", { field: field.label, position, count: suggestions.length }));
       return true;
     }
     failure = vanished ? "changed" : "ignored";
@@ -1562,19 +1563,19 @@ async function pickSuggestion(ctx: AdapterContext, field: PageField, text: strin
     // won't take it without a pick. So does an answer with nothing to pick (a ZIP, where
     // Talbots' box lists whole addresses).
     const kept = squash(await readValue(cdp, field.pqId)) === typed && !(await siteFlagsInvalid(cdp, field.pqId));
-    const why = listedAny ? "there is nothing to pick among its suggestions" : "no suggestions came up";
-    ctx.log(`${field.label}: ${why}, ${kept ? "keeping it as typed" : "and the site won't take it as typed"}`);
+    const why = listedAny ? msg("there is nothing to pick among its suggestions") : msg("no suggestions came up");
+    ctx.log(kept ? msg("{field}: {@why}, keeping it as typed", { field: field.label, why }) : msg("{field}: {@why}, and the site won't take it as typed", { field: field.label, why }));
     return kept;
   }
-  if (failure === "changed") ctx.log(`${field.label}: the suggestion list kept changing, so it couldn't be picked`);
-  else if (failure === "ignored") ctx.log(`${field.label}: the site didn't take the matching suggestion when it was picked`);
+  if (failure === "changed") ctx.log(msg("{field}: the suggestion list kept changing, so it couldn't be picked", { field: field.label }));
+  else if (failure === "ignored") ctx.log(msg("{field}: the site didn't take the matching suggestion when it was picked", { field: field.label }));
   else {
     // Why, where the test can say so without the profile's values: "1 names your street in another town".
     const explain = (pick[0] as LookupMatcher | undefined)?.explain;
     const counts = new Map<string, number>();
     for (const s of explain ? suggestions : []) counts.set(explain!(s.text), (counts.get(explain!(s.text)) ?? 0) + 1);
-    const why = [...counts].map(([what, n]) => `${n} ${n === 1 ? "names" : "name"} ${what}`).join(", ");
-    ctx.log(`${field.label}: none of ${suggestions.length} suggestions matched your profile${why ? ` (${why})` : ""}`);
+    const why = [...counts].map(([what, n]) => msgn(n, "{n} names {@what}", "{n} name {@what}", { what })).join(", ");
+    ctx.log(why ? msg("{field}: none of {count} suggestions matched your profile ({@why})", { field: field.label, count: suggestions.length, why }) : msg("{field}: none of {count} suggestions matched your profile", { field: field.label, count: suggestions.length }));
   }
   return false;
 }
@@ -1641,7 +1642,7 @@ async function pickCustomOption(ctx: AdapterContext, field: PageField, matches: 
   };
   const option = ranks.map((m) => options.find((o) => m(o.text))).find(Boolean);
   if (!option) {
-    if (!quiet) ctx.log(`${field.label}: no option fits your profile (options: ${options.map((o) => `"${o.text}"`).join(", ") || "none appeared"})`);
+    if (!quiet) ctx.log(options.length ? msg("{field}: no option fits your profile (options: {options})", { field: field.label, options: options.map((o) => `"${o.text}"`).join(", ") }) : msg("{field}: no option fits your profile (options: none appeared)", { field: field.label }));
     await close();
     return false;
   }
@@ -1700,11 +1701,18 @@ async function pickByKeyboard(cdp: Cdp, input: string, re: Matcher): Promise<boo
 }
 
 function fieldName(field: PageField): string {
-  const name = (field.control === "radio" ? field.question : field.label) || field.name || "an unlabeled field";
+  const name = (field.control === "radio" ? field.question : field.label) || field.name || msg("an unlabeled field");
   // Consent checkboxes are labelled by a whole paragraph (Citi's runs to 500 characters).
   const short = name.length <= 100 ? name : `${name.slice(0, 100).replace(/\s+\S*$/, "")} (...)`;
   // Without a closing period or required-field asterisk: names are listed inside sentences.
   return short.replace(/[\s.*]+$/, "");
+}
+
+/** What the page said as it stayed, for a hand-off: ' It says: "..."', or what its replies answered, or "". */
+function itSaid(alert: string, answered: string): string {
+  if (alert) return ` ${msg("It says: \"{text}\"", { text: alert })}`;
+  if (!answered) return "";
+  return ` ${/[.!?]$/.test(answered) ? msg("It answered: \"{text}\"", { text: answered }) : msg("It answered: \"{text}\".", { text: answered })}`;
 }
 
 /** Question names as a sentence's end: "A, B." but "Do you have a car?" keeps its own mark. */
@@ -1716,7 +1724,7 @@ function listed(names: string[]): string {
 /** A hand-off for fields only the user can fill, as one sentence: "It needs A, B and C filled in." */
 export function needsFilling(names: string[]): string {
   const text = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
-  return `It needs ${text} filled in.`;
+  return msg("It needs {fields} filled in.", { fields: text });
 }
 
 export { PERSONAL_FIELDS, redactor } from "./redact";
@@ -1775,7 +1783,7 @@ export async function clickButton(cdp: Cdp, text: RegExp, timeoutMs = 15_000): P
     }
     await cdp.sleep(300);
   }
-  throw new Error(`Couldn't find the "${text.source}" button`);
+  throw new Error(msg("Couldn't find the \"{button}\" button", { button: text.source }));
 }
 
 /**
@@ -1861,7 +1869,7 @@ async function askedQuestion(ctx: AdapterContext, field: PageField, all: PageFie
       await pickCustomOption(ctx, field, (t) => { options.push(t.trim()); return false; }, true);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") throw err;
-      ctx.log(`${question}: couldn't read its options (${err instanceof Error ? err.message : String(err)})`);
+      ctx.log(msg("{question}: couldn't read its options ({problem})", { question, problem: err instanceof Error ? err.message : String(err) }));
     }
   }
   options = [...new Set(options.filter(Boolean).map(redact))].slice(0, 300);
@@ -1875,10 +1883,13 @@ async function askedQuestion(ctx: AdapterContext, field: PageField, all: PageFie
 function withSiteQuestions(reason: string, open: AskedQuestion[], all: boolean): string {
   const one = open.length === 1;
   const names = open.map((q) => `"${q.question}"`);
-  const which = all ? (one ? "it" : "them") : one ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-  const pointer = `Answer ${which} once under Profile > Site questions and later runs fill ${one ? "it" : "them"} in.`;
+  const pointer = all
+    ? one ? msg("Answer it once under Profile > Site questions and later runs fill it in.") : msg("Answer them once under Profile > Site questions and later runs fill them in.")
+    : one ? msg("Answer {questions} once under Profile > Site questions and later runs fill it in.", { questions: names[0]! }) : msg("Answer {questions} once under Profile > Site questions and later runs fill them in.", { questions: `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` });
+  const then = " Then click Continue in the sidebar.";
+  if (reason.endsWith(then)) return msg("{@needs} {@pointer} Then click Continue in the sidebar.", { needs: reason.slice(0, -then.length), pointer });
   const at = reason.lastIndexOf(" Then click Continue");
-  return at === -1 ? `${reason} ${pointer}` : `${reason.slice(0, at)} ${pointer}${reason.slice(at)}`;
+  return at === -1 ? msg("{@reason} {@pointer}", { reason, pointer }) : `${reason.slice(0, at)} ${pointer}${reason.slice(at)}`;
 }
 
 /**
@@ -1916,9 +1927,9 @@ function nothingFilled(scan: PageScan, button: PageScan["buttons"][number], fill
   const empty = boxes.filter((f) => !isAnswered(f, scan.fields));
   const signIn = empty.filter((f) => f.signIn);
   if (signIn.length) {
-    return `${quoted(signIn, redact)} ${signIn.length === 1 ? "is" : "are"} in a form that reads as a sign-in form (it has a box for an existing account's password), which a sign-up never fills`;
+    return msgn(signIn.length, "{fields} is in a form that reads as a sign-in form (it has a box for an existing account's password), which a sign-up never fills", "{fields} are in a form that reads as a sign-in form (it has a box for an existing account's password), which a sign-up never fills", { fields: quoted(signIn, redact) });
   }
-  if (final && filledInRun === 0 && empty.length && empty.length === boxes.length) return `none of its boxes (${quoted(empty, redact)}) is one your profile answers`;
+  if (final && filledInRun === 0 && empty.length && empty.length === boxes.length) return msg("none of its boxes ({fields}) is one your profile answers", { fields: quoted(empty, redact) });
   return "";
 }
 
@@ -1997,7 +2008,7 @@ async function takeSuggestedUsername(ctx: AdapterContext, field: PageField, reda
     // A suggestion that only shows the name is typed in, as the site offers it.
     if ((await readValue(ctx.cdp, field.pqId)) !== suggested.text) await ctx.cdp.fill(sel(field.pqId), suggested.text, { keyByKey: true });
     if ((await readValue(ctx.cdp, field.pqId)) !== suggested.text) return null;
-    ctx.log(`${redact(fieldName(field))}: the site turned your username down, so it takes the first one the site suggests`);
+    ctx.log(msg("{field}: the site turned your username down, so it takes the first one the site suggests", { field: redact(fieldName(field)) }));
     return suggested.text;
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
@@ -2018,7 +2029,7 @@ function drawnInto(before: PageScan, after: PageScan, redact: (s: string) => str
     if (!old || field.group || old.label === field.label) continue;
     const grown = old.label && field.label.includes(old.label) ? field.label.replace(old.label, "").trim() : "";
     if (!grown || grown.length > 120) continue;
-    said.push(` For "${redact(fieldName(old))}" it says: ${redact(grown)}${/[.!?]$/.test(grown) ? "" : "."}`);
+    said.push(` ${msg("For \"{field}\" it says: {said}", { field: redact(fieldName(old)), said: `${redact(grown)}${/[.!?]$/.test(grown) ? "" : "."}` })}`);
   }
   return [...new Set(said)].slice(0, 4);
 }
@@ -2068,7 +2079,7 @@ async function newAlerts(ctx: AdapterContext, before: readonly string[], redact:
 export async function whyItStayed(ctx: AdapterContext, at: number, alertsBefore: readonly string[], what: string): Promise<{ said: string; blocked: string }> {
   const redact = redactor(ctx.profile);
   const answer = await repliesSince(ctx, at, redact);
-  if (answer.line) ctx.log(`The site answered "${what}" with ${answer.line}`);
+  if (answer.line) ctx.log(msg("The site answered \"{button}\" with {@line}", { button: what, line: answer.line }));
   const alert = await newAlerts(ctx, alertsBefore, redact);
   return { said: alert || answer.said, blocked: answer.blocked };
 }
@@ -2120,8 +2131,8 @@ async function repliesSince(ctx: AdapterContext, at: number, redact: (s: string)
  */
 async function worthAnotherTry(ctx: AdapterContext, field: PageField, redact: (s: string) => string): Promise<boolean> {
   const state = await ctx.cdp.evaluate<"gone" | "empty" | "kept">(`(el => !el ? "gone" : el.matches("input, textarea") && el.type !== "checkbox" && el.type !== "radio" && el.value === "" ? "empty" : "kept")(${query(sel(field.pqId))})`);
-  if (state === "gone") ctx.log(`${redact(fieldName(field))}: the site replaced the box, answering it again`);
-  else if (state === "empty" && field.control === "text" && !field.custom) ctx.log(`${redact(fieldName(field))}: the box kept nothing typed into it, trying again`);
+  if (state === "gone") ctx.log(msg("{field}: the site replaced the box, answering it again", { field: redact(fieldName(field)) }));
+  else if (state === "empty" && field.control === "text" && !field.custom) ctx.log(msg("{field}: the box kept nothing typed into it, trying again", { field: redact(fieldName(field)) }));
   else return false;
   return true;
 }
@@ -2136,10 +2147,10 @@ async function emptyOptional(ctx: AdapterContext, field: PageField, redact: (s: 
     const shown = await readValue(ctx.cdp, field.pqId);
     if (shown === "" || shown === field.value) return;
     await ctx.cdp.fill(sel(field.pqId), "");
-    ctx.log(`${redact(fieldName(field))}: the site doesn't require it, so it is left empty`);
+    ctx.log(msg("{field}: the site doesn't require it, so it is left empty", { field: redact(fieldName(field)) }));
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    ctx.log(`${redact(fieldName(field))}: couldn't empty it (${err instanceof Error ? err.message : String(err)})`);
+    ctx.log(msg("{field}: couldn't empty it ({problem})", { field: redact(fieldName(field)), problem: err instanceof Error ? err.message : String(err) }));
   }
 }
 
@@ -2154,10 +2165,10 @@ async function emptyRefusedPassword(ctx: AdapterContext, field: PageField, redac
     const shown = await readValue(ctx.cdp, field.pqId);
     if (shown === "" || shown === ctx.profile.accountPassword) return;
     await ctx.cdp.fill(sel(field.pqId), "");
-    ctx.log(`${redact(fieldName(field))}: emptied what the box made of your saved password, for you to fill`);
+    ctx.log(msg("{field}: emptied what the box made of your saved password, for you to fill", { field: redact(fieldName(field)) }));
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    ctx.log(`${redact(fieldName(field))}: couldn't empty it (${err instanceof Error ? err.message : String(err)})`);
+    ctx.log(msg("{field}: couldn't empty it ({problem})", { field: redact(fieldName(field)), problem: err instanceof Error ? err.message : String(err) }));
   }
 }
 
@@ -2251,7 +2262,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       // A box that wouldn't take the profile's answer and that the user has filled since, during
       // the hand-off (a username of their own where the saved one was taken): theirs stays.
       if (refusedBefore.has(key) && field.control === "text" && field.value !== "") {
-        ctx.log(`${redact(fieldName(field))}: keeping what you filled in`);
+        ctx.log(msg("{field}: keeping what you filled in", { field: redact(fieldName(field)) }));
         // The account's password is then the user's own, none of the saved ones.
         if (question === "accountPassword") ctx.passwordTyped?.(null);
         continue;
@@ -2288,7 +2299,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       }
       if (!ok && field.tile) {
         // A row of tiles is read as a question only by its looks: one whose choices don't fit stays as it is.
-        ctx.log(`${redact(fieldName(field))}: none of its choices fits your profile, so it is left`);
+        ctx.log(msg("{field}: none of its choices fits your profile, so it is left", { field: redact(fieldName(field)) }));
         recognised--;
         continue;
       }
@@ -2296,11 +2307,11 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
         filled++;
         filledKeys.add(key);
         if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) ctx.passwordTyped?.(ctx.passwordVariant ?? "main");
-        if (fromSite) ctx.log(`${redact(fieldName(field))}: filled from your answer under Profile > Site questions`);
-        if (bundled) ctx.log(`${redact(fieldName(field))}: a box the site requires that agrees to its terms and also signs up for marketing, so it is ticked`);
+        if (fromSite) ctx.log(msg("{field}: filled from your answer under Profile > Site questions", { field: redact(fieldName(field)) }));
+        if (bundled) ctx.log(msg("{field}: a box the site requires that agrees to its terms and also signs up for marketing, so it is ticked", { field: redact(fieldName(field)) }));
         if (ticked) {
           unticked.set(key, field);
-          ctx.log(`${redact(fieldName(field))}: an optional marketing box the site had ticked, so it is unticked`);
+          ctx.log(msg("{field}: an optional marketing box the site had ticked, so it is unticked", { field: redact(fieldName(field)) }));
         }
       } else if (!retried.has(key) && (await worthAnotherTry(ctx, field, redact))) {
         retried.add(key);
@@ -2309,9 +2320,9 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       } else if (fromSite) {
         // The site turned the saved answer down: it is unanswered again, with what the site said.
         const said = await siteMessage(ctx, field, redact);
-        const why = said || (fromSite.control === "choice" ? `none of its options is "${redact(fromSite.answer)}"` : `it didn't take "${redact(fromSite.answer)}"`);
+        const why = said || (fromSite.control === "choice" ? msg("none of its options is \"{answer}\"", { answer: redact(fromSite.answer) }) : msg("it didn't take \"{answer}\"", { answer: redact(fromSite.answer) }));
         siteRefused.set(key, { why, said: !!said });
-        ctx.log(`Couldn't fill "${redact(fieldName(field))}" with your answer under Profile > Site questions (${said ? `the site says: ${said}` : why})`);
+        ctx.log(said ? msg("Couldn't fill \"{field}\" with your answer under Profile > Site questions (the site says: {said})", { field: redact(fieldName(field)), said }) : msg("Couldn't fill \"{field}\" with your answer under Profile > Site questions ({@why})", { field: redact(fieldName(field)), why }));
         failed.add(key);
       } else {
         // A username can be taken, or not of the site's length or characters: what the site says
@@ -2325,7 +2336,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
           continue;
         }
         if (said) refused.set(key, said);
-        ctx.log(`Couldn't answer "${redact(fieldName(field))}" from your profile${said ? ` (the site says: ${said})` : ""}`);
+        ctx.log(said ? msg("Couldn't answer \"{field}\" from your profile (the site says: {said})", { field: redact(fieldName(field)), said }) : msg("Couldn't answer \"{field}\" from your profile", { field: redact(fieldName(field)) }));
         failed.add(key);
         if (answer.kind === "text" && isSavedPassword(ctx, answer.text)) {
           // What the site says can name its rule, for another saved password to fit (fillSteps).
@@ -2346,7 +2357,7 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
     for (const field of scan.fields) {
       const key = fieldKey(field, scan.fields);
       if (field.control === "select" && !field.custom && filledKeys.has(key) && !retried.has(key) && !isAnswered(field, scan.fields)) {
-        ctx.log(`${redact(fieldName(field))}: the site emptied it again, so it is answered again`);
+        ctx.log(msg("{field}: the site emptied it again, so it is answered again", { field: redact(fieldName(field)) }));
         retried.add(key);
         seen.delete(key);
         filledKeys.delete(key);
@@ -2383,7 +2394,11 @@ async function fillPage(ctx: AdapterContext, redact: (s: string) => string, rule
       // A list of states without the profile's (Truist's, of the states it serves): the site isn't
       // open to the user's state, which no answer under Profile > Site questions changes.
       const notServed = failed.has(key) && question === "state" && (field.control === "select" || field.control === "radio");
-      unknown.push(`${redact(fieldName(field))}${notServed ? " (the site doesn't list your state, so it may not be open to where you live)" : said ? ` (the site says: ${said})` : site ? ` (${site.said ? "the site says: " : "your saved answer: "}${site.why})` : ""}`);
+      const named = redact(fieldName(field));
+      unknown.push(notServed ? msg("{field} (the site doesn't list your state, so it may not be open to where you live)", { field: named })
+        : said ? msg("{field} (the site says: {said})", { field: named, said })
+        : site ? (site.said ? msg("{field} (the site says: {said})", { field: named, said: site.why }) : msg("{field} (your saved answer: {@why})", { field: named, why: site.why }))
+        : named);
       // A site question: one no question here answers, one the site's own rules leave to the user,
       // one whose options don't fit the profile's answer, or one whose saved answer was turned down.
       const own = answer === null && !!rules.questions?.some((q) => q.id === question);
@@ -2474,12 +2489,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const next = nextPassword(saved, typedPasswords, said);
     const turnedDown = nameOf(ctx.passwordVariant ?? "main");
     if (!next) {
-      if (saved.length > 1 && ruleFromMessage(said)) ctx.log(`The site turned down ${turnedDown} (it says: ${said}), and none of your other saved passwords fits that`);
+      if (saved.length > 1 && ruleFromMessage(said)) ctx.log(msg("The site turned down {@password} (it says: {said}), and none of your other saved passwords fits that", { password: turnedDown, said }));
       return false;
     }
     passwordRetried = true;
     typedPasswords.add(next.variant);
-    ctx.log(`The site turned down ${turnedDown} (it says: ${said}), so trying ${nameOf(next.variant)}`);
+    ctx.log(msg("The site turned down {@password} (it says: {said}), so trying {@next}", { password: turnedDown, said, next: nameOf(next.variant) }));
     ctx = withPassword(ctx, saved, next);
     return true;
   };
@@ -2506,20 +2521,20 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const formStep = scan.buttons.some((b) => isNext(b, scan) || isSubmit(b, scan));
     if (!formStep && resultsPage.test(scan.text)) {
       ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
-      ctx.log(`Page ${page}: results are showing, stopping here`);
+      ctx.log(msg("Page {page}: results are showing, stopping here", { page }));
       return "results-page";
     }
     if (rules.signUp && rules.signedInAt?.test(scan.url)) {
       ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
       const made = movedOn || !!ctx.email?.typedAt;
-      ctx.log(made ? `Page ${page}: the site shows the new account, signed in` : `Page ${page}: the site shows its account, already signed in, so there is nothing to create`);
+      ctx.log(made ? msg("Page {page}: the site shows the new account, signed in", { page }) : msg("Page {page}: the site shows its account, already signed in, so there is nothing to create", { page }));
       return made ? "submitted" : "existing-account";
     }
     // Before filling: a sign-in page would otherwise get the saved password typed into it.
     const signInShowing = rules.signUp && !!rules.existingAccountAt && (await isShown(ctx.cdp, rules.existingAccountAt));
     if (rules.signUp && (signInShowing || (!formStep && saysAccountExists(scan.text, EXISTING_ACCOUNT)))) {
       ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
-      ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
+      ctx.log(msg("Page {page}: the site already has an account for this email, so there is nothing to create", { page }));
       return "existing-account";
     }
     const loaded = await loadedAt(ctx.cdp);
@@ -2532,7 +2547,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // A page the site loads again while it is being filled (Michael Kors' create page, a few
     // seconds in) has lost what was typed, and what beforePage did to it: it is filled again.
     if ((await loadedAt(ctx.cdp)) !== loaded) {
-      ctx.log(`Page ${page}: the site loaded the page again while it was being filled, filling it again`);
+      ctx.log(msg("Page {page}: the site loaded the page again while it was being filled, filling it again", { page }));
       continue;
     }
     // Its password boxes take the next saved password as the page is filled again.
@@ -2550,13 +2565,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     };
     // Password boxes left empty as none of the saved passwords fits the site's rule (withPasswordRule)
     // say so, with the rule (Unity by Hard Rock's), not as boxes the profile has nothing for.
-    const unfit = ctx.passwordRule && !ctx.profile.accountPassword && savedPasswords(ctx).length ? ` ${ctx.passwordRule}, and none of your saved passwords is one, so choose one for this site.` : "";
-    const missing = pending.length ? ` Your profile has no answer for: ${listed(pending)}${unfit}` : "";
+    const rule = ctx.passwordRule && !ctx.profile.accountPassword && savedPasswords(ctx).length ? ctx.passwordRule : null;
+    const unfit = rule ? ` ${msg("{rule}, and none of your saved passwords is one, so choose one for this site.", { rule })}` : "";
+    const missing = pending.length ? ` ${rule ? msg("Your profile has no answer for: {questions} {rule}, and none of your saved passwords is one, so choose one for this site.", { questions: listed(pending), rule }) : msg("Your profile has no answer for: {questions}", { questions: listed(pending) })}` : "";
     /** The hand-off for fields only the user can fill: one the profile has no SSN or date of birth for named as such, first. */
     const needs = (names: string[]) => {
       const lacked = lacking.filter((m) => names.includes(m.name));
       const others = names.filter((name) => !lacked.some((m) => m.name === name));
-      if (!lacked.length) return `${needsFilling(names)}${unfit} Then click Continue in the sidebar.`;
+      if (!lacked.length) return msg("{@needs}{@unfit} Then click Continue in the sidebar.", { needs: needsFilling(names), unfit });
       return missingHandOff(lacked.map((m) => m.field), others.length ? needsFilling(others) : "");
     };
     // A button that stays greyed out, or goes away, once marketing boxes are unticked may need
@@ -2566,7 +2582,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       const again = [...unticked].filter(([key]) => !keepTicked.has(key));
       for (const [key, field] of again) {
         keepTicked.add(key);
-        ctx.log(`${redact(fieldName(field))}: ${why} with it unticked, so it is ticked again`);
+        ctx.log(msg("{field}: {@why} with it unticked, so it is ticked again", { field: redact(fieldName(field)), why }));
       }
       return again.length > 0;
     };
@@ -2580,7 +2596,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         && !keepTicked.has(fieldKey(f, now.fields)) && planFor(f, ctx, rules).answer?.kind !== "uncheck");
       for (const field of boxes) {
         keepTicked.add(fieldKey(field, now.fields));
-        ctx.log(`${redact(fieldName(field))}: ${why} with this terms box unticked, so it is ticked`);
+        ctx.log(msg("{field}: {@why} with this terms box unticked, so it is ticked", { field: redact(fieldName(field)), why }));
       }
       return boxes.length > 0;
     };
@@ -2597,22 +2613,22 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.recordPage?.({ page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) });
       const proceed = rules.account && ctx.profile.accountPassword && !unknown.length ? scan.buttons.find((b) => rules.account!.test(b.text)) : undefined;
       if (proceed && (!proceed.disabled || (await waitForEnabled(ctx.cdp, proceed.pqId)))) {
-        ctx.log(`Page ${page}: account step, continuing with the email and password from your profile`);
+        ctx.log(msg("Page {page}: account step, continuing with the email and password from your profile", { page }));
         await ctx.cdp.click(sel(proceed.pqId));
         if (await waitForSettledPage(ctx.cdp, scan.signature, undefined, form)) page++;
         else {
-          await handOff(`The site didn't move on from its account step.${missing} Fix anything it highlighted, then click Continue in the sidebar.`);
+          await handOff(msg("The site didn't move on from its account step.{@missing} Fix anything it highlighted, then click Continue in the sidebar.", { missing }));
           handedOff = scan.signature;
         }
         continue;
       }
-      await handOff("The site wants you to sign in or create an account. Do that in the panel, then click Continue in the sidebar.");
+      await handOff(msg("The site wants you to sign in or create an account. Do that in the panel, then click Continue in the sidebar."));
       handedOff = scan.signature;
       continue;
     }
     const final = !next && submitShowing;
     ctx.recordPage?.(shape);
-    ctx.log(`Page ${page}: filled ${filled} of ${recognised} recognised question${recognised === 1 ? "" : "s"}`);
+    ctx.log(msgn(recognised, "Page {page}: filled {filled} of {n} recognised question", "Page {page}: filled {filled} of {n} recognised questions", { page, filled }));
     // A site can tick a marketing box again as it redraws its form (O'Reilly's, as later boxes
     // are filled): the page is filled again before anything is clicked, a few times at most.
     if (rules.signUp && (next || final)) {
@@ -2620,7 +2636,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       const scoped = inActionForm(withoutSignIn(scan), [rules.next, rules.submit]);
       const ticked = scoped.fields.filter((f) => f.checked && planFor(f, ctx, rules, keepTicked.has(fieldKey(f, scoped.fields))).answer?.kind === "uncheck");
       for (const field of ticked) {
-        ctx.log(`${redact(fieldName(field))}: the site ticked it again, ${refills.count < 3 ? "so the page is filled again" : "after it was unticked three times, so it is left ticked"}`);
+        ctx.log(refills.count < 3 ? msg("{field}: the site ticked it again, so the page is filled again", { field: redact(fieldName(field)) }) : msg("{field}: the site ticked it again, after it was unticked three times, so it is left ticked", { field: redact(fieldName(field)) }));
       }
       if (ticked.length && refills.count++ < 3) continue;
     }
@@ -2630,7 +2646,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // (PetSmart's "An account already exists with this email address." under its box), where
       // the create button still shows. Read once the page is filled, before anything is handed off.
       if (saysAccountExists(scan.text, EXISTING_ACCOUNT_REPLY)) {
-        ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
+        ctx.log(msg("Page {page}: the site already has an account for this email, so there is nothing to create", { page }));
         return "existing-account";
       }
       // Only what the site requires goes to the user. A code box can show only now (Harris
@@ -2646,7 +2662,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // A create step the run typed nothing into isn't one to stop on as ready, nor to click.
       const empty = handedOff !== scan.signature ? nothingFilled(scan, create, filled, filledInRun, true, redact) : "";
       if (empty) {
-        await handOff(`Nothing on this page was filled: ${empty}. Fill it in the panel, then click Continue in the sidebar.`);
+        await handOff(msg("Nothing on this page was filled: {@why}. Fill it in the panel, then click Continue in the sidebar.", { why: empty }));
         handedOff = scan.signature;
         continue;
       }
@@ -2654,24 +2670,24 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // button can wait for it: a test run stops here, where the user would take over.
       const captcha = ctx.captchaAtSubmit && handedOff !== scan.signature ? await blockerShowing(ctx.cdp, blockers) : "";
       if (isCaptcha(captcha)) {
-        ctx.log(`Page ${page}: ${theBlocker(captcha)} is left for you to tick before "${create.text}"`);
+        ctx.log(msg("Page {page}: {@blocker} is left for you to tick before \"{button}\"", { page, blocker: theBlocker(captcha), button: create.text }));
         if (!ctx.allowSubmit) return "final-step";
-        await handOff(`Please tick ${theBlocker(captcha)}, then click Continue in the sidebar, and I'll click "${create.text}".`);
+        await handOff(msg("Please tick {@blocker}, then click Continue in the sidebar, and I'll click \"{button}\".", { blocker: theBlocker(captcha), button: create.text }));
         handedOff = scan.signature;
       }
       // Before a test run stops too: "ready" there means the create button would take a click.
       if (create.disabled && !(await waitForEnabled(ctx.cdp, create.pqId))) {
         // A code box or bot check can be what the button waits for (MSC's emailed code).
         if (await handOffIfBlocked(ctx, blockers)) continue;
-        if (tickAgain(`"${create.text}" stays greyed out`)) continue;
-        if (await termsWaitedFor(`"${create.text}" stays greyed out`)) continue;
-        await handOff(`"${create.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
+        if (tickAgain(msg("\"{button}\" stays greyed out", { button: create.text }))) continue;
+        if (await termsWaitedFor(msg("\"{button}\" stays greyed out", { button: create.text }))) continue;
+        await handOff(msg("\"{button}\" is still greyed out, so the site wants something else on this page.{@missing} Fill it in the panel, then click Continue in the sidebar.", { button: create.text, missing }));
         handedOff = scan.signature;
         continue;
       }
       if (!ctx.allowSubmit) return "final-step";
       if (createStayed >= CREATE_TRIES) {
-        throw new Error(`The site kept showing its create page after ${CREATE_TRIES} clicks on "${create.text}", so the account wasn't made`);
+        throw new Error(msg("The site kept showing its create page after {count} clicks on \"{button}\", so the account wasn't made", { count: CREATE_TRIES, button: create.text }));
       }
       // CleanTalk refuses a form sent too soon after its page loaded, and every form of a profile
       // whose address it listed as a spam sender (antiSpam.ts).
@@ -2684,11 +2700,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         }
         const since = await ctx.cdp.evaluate<number>("performance.now()").catch(() => CLEANTALK_MIN_MS);
         if (since < CLEANTALK_MIN_MS) {
-          ctx.log(`Page ${page}: waiting ${Math.ceil((CLEANTALK_MIN_MS - since) / 1000)} s, as CleanTalk refuses a form sent too soon after its page loaded`);
+          ctx.log(msg("Page {page}: waiting {seconds} s, as CleanTalk refuses a form sent too soon after its page loaded", { page, seconds: Math.ceil((CLEANTALK_MIN_MS - since) / 1000) }));
           await ctx.cdp.sleep(CLEANTALK_MIN_MS - since);
         }
       }
-      ctx.log(`Page ${page}: everything is filled, clicking "${create.text}"`);
+      ctx.log(msg("Page {page}: everything is filled, clicking \"{button}\"", { page, button: create.text }));
       const sentAt = Date.now();
       const alertsBefore = await alertsNow(ctx);
       ctx.createClicked?.();
@@ -2704,7 +2720,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // A bot manager can answer the click with its block page (Dillard's "Access Denied"): the
       // account isn't made.
       if (await ctx.cdp.evaluate<boolean>(`/^(access denied|403 forbidden|forbidden)\\b/i.test(document.title.trim())`)) {
-        await handOff(`The site answered "${create.text}" with an Access Denied page, so the account wasn't created. Try again later in the panel, then click Continue in the sidebar.`);
+        await handOff(msg("The site answered \"{button}\" with an Access Denied page, so the account wasn't created. Try again later in the panel, then click Continue in the sidebar.", { button: create.text }));
         handedOff = after.signature;
         continue;
       }
@@ -2720,7 +2736,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         // What the site's own requests got back: the reply to the form says why it stayed (an
         // invalid field, a failed CAPTCHA), or that nothing failed at all.
         const answer = await repliesSince(ctx, sentAt, redact);
-        if (answer.line) ctx.log(`Page ${page}: the site answered "${create.text}" with ${answer.line}`);
+        if (answer.line) ctx.log(msg("Page {page}: the site answered \"{button}\" with {@line}", { page, button: create.text, line: answer.line }));
         // A site can look the email up only once the form is sent (Best Buy's "An account with this
         // email already exists." over its form), and say so on the page, in a message beside the
         // form (Furniture Row's) or in its reply.
@@ -2732,12 +2748,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           alert = await newAlerts(ctx, alertsBefore, redact);
         }
         if ([after.text, alert, answer.said].some((text) => saysAccountExists(text, EXISTING_ACCOUNT_REPLY))) {
-          ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
+          ctx.log(msg("Page {page}: the site already has an account for this email, so there is nothing to create", { page }));
           return "existing-account";
         }
         // A form turned down as a bot's is a bot check, which the user can't fix in the form.
         if (answer.blocked) {
-          await handOff(`The site turned "${create.text}" down as a bot check (it answered: "${answer.blocked}"), so the account wasn't created. Try again later in the panel, then click Continue in the sidebar.`);
+          await handOff(msg("The site turned \"{button}\" down as a bot check (it answered: \"{said}\"), so the account wasn't created. Try again later in the panel, then click Continue in the sidebar.", { button: create.text, said: answer.blocked }));
           handedOff = after.signature;
           continue;
         }
@@ -2746,7 +2762,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         // registering"): its reply returns the new account, or its message says it was made.
         const madeSays = rules.madeText?.exec(after.text)?.[0];
         if (answer.made || SAYS_MADE.test(alert) || madeSays) {
-          ctx.log(`Page ${page}: the site made the account (${answer.made ? `its reply to "${create.text}", ${answer.made}, returns it` : `it says: "${madeSays ?? alert}"`}), though its form still shows`);
+          ctx.log(answer.made ? msg("Page {page}: the site made the account (its reply to \"{button}\", {reply}, returns it), though its form still shows", { page, button: create.text, reply: answer.made })
+            : msg("Page {page}: the site made the account (it says: \"{said}\"), though its form still shows", { page, said: madeSays ?? alert }));
           return "submitted";
         }
         // A form the site drew anew with something the profile answers still empty (a box it shows
@@ -2759,11 +2776,11 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           return answer && (answer.kind === "text" || answer.kind === "choice" ? !isAnswered(f, after.fields) : answer.kind === "check" && !f.checked);
         }) && !after.fields.some((f) => f.required && !isAnswered(f, after.fields) && !answers(f))) {
           refilledAt = after.signature;
-          ctx.log(`Page ${page}: the site turned "${create.text}" down and drew its form anew, so it is filled again`);
+          ctx.log(msg("Page {page}: the site turned \"{button}\" down and drew its form anew, so it is filled again", { page, button: create.text }));
           continue;
         }
         // A terms box it waited for, saying so only now ("Please agree to all terms and conditions").
-        if (AGREE_FIRST.test(`${alert} ${answer.said}`) && (await termsWaitedFor(`"${create.text}" was turned down`))) continue;
+        if (AGREE_FIRST.test(`${alert} ${answer.said}`) && (await termsWaitedFor(msg("\"{button}\" was turned down", { button: create.text })))) continue;
         // A username the site refuses only once it is sent (taken): what the site says about it.
         // And what it drew into the form's labels ("Required"), box by box.
         const refusals: string[] = drawnInto(scan, after, redact);
@@ -2772,22 +2789,22 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           const said = await siteMessage(ctx, field, redact);
           // One the site suggests in its place, once (edX's): taken, and the account sent again.
           suggested ||= said && !usernameSuggested ? await takeSuggestedUsername(ctx, field, redact) : null;
-          if (said) refusals.push(` For "${redact(fieldName(field))}" it says: ${said}${/[.!?]$/.test(said) ? "" : "."}`);
+          if (said) refusals.push(` ${msg("For \"{field}\" it says: {said}", { field: redact(fieldName(field)), said: `${said}${/[.!?]$/.test(said) ? "" : "."}` })}`);
         }
         if (suggested) {
           usernameSuggested = true;
           ctx = withUsername(ctx, suggested);
           continue;
         }
-        const said = alert ? ` It says: "${alert}"` : answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
-        await handOff(`The site hasn't created the account yet.${said}${refusals.join("")} Fix anything it highlighted and click "${create.text}" in the panel yourself, then click Continue in the sidebar.`);
+        const said = itSaid(alert, answer.said);
+        await handOff(msg("The site hasn't created the account yet.{@said}{@refusals} Fix anything it highlighted and click \"{button}\" in the panel yourself, then click Continue in the sidebar.", { said, refusals: refusals.join(""), button: create.text }));
       }
       // The code step the click led to, still showing once its code was typed (and sent, by
       // enterEmailedCode or the user): the account isn't made until the site takes the code, unless
       // the page says it is made (madeText, SAYS_MADE). Musely's stayed on its step, the code typed.
       if (await codeStepStays(ctx, rules)) {
-        await handOff("The site still shows its code step, so the account isn't made until its code is sent. Send it with the site's button in the panel, then click Continue in the sidebar.");
-        if (await codeStepStays(ctx, rules)) throw new Error("The site still shows its code step, so the account wasn't made");
+        await handOff(msg("The site still shows its code step, so the account isn't made until its code is sent. Send it with the site's button in the panel, then click Continue in the sidebar."));
+        if (await codeStepStays(ctx, rules)) throw new Error(msg("The site still shows its code step, so the account wasn't made"));
       }
       return "submitted";
     }
@@ -2810,16 +2827,16 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // The whole page, not only the form: the wording often sits beside it or above the button.
       const decision = submitDecision((await scanPage(ctx.cdp)).text, ctx.prequalSubmit.phrases);
       if (!decision.submit) {
-        ctx.log(`Page ${page}: not clicking "${submit.text}", as ${decision.why}`);
+        ctx.log(msg("Page {page}: not clicking \"{button}\", as {@why}", { page, button: submit.text, why: decision.why }));
         ctx.prequalSubmit.report({ sent: false, decision: { ...decision, wording: redact(decision.wording) } });
         return "review-before-submit";
       }
       if (submit.disabled && !(await waitForEnabled(ctx.cdp, submit.pqId))) {
-        await handOff(`"${submit.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
+        await handOff(msg("\"{button}\" is still greyed out, so the site wants something else on this page.{@missing} Fill it in the panel, then click Continue in the sidebar.", { button: submit.text, missing }));
         handedOff = scan.signature;
         continue;
       }
-      ctx.log(`Page ${page}: the page says "${redact(decision.wording)}", so clicking "${submit.text}"`);
+      ctx.log(msg("Page {page}: the page says \"{said}\", so clicking \"{button}\"", { page, said: redact(decision.wording), button: submit.text }));
       const outcome = await submitPrequal(ctx, rules, submit, scan.signature, redact, (b, at) => isNext(b, at) || isSubmit(b, at));
       ctx.prequalSubmit.report({ sent: true, wording: redact(decision.wording), outcome });
       return "submitted";
@@ -2831,7 +2848,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // stops there before anything on it goes to the user (State Farm's consumer report consent).
     const stopAt = ctx.testRun && advance ? await testRunStopsAt(ctx, rules, scan, advance) : "";
     if (stopAt) {
-      ctx.log(`Page ${page}: test mode: stopped at the final step, as ${redact(stopAt)}, so "${advance!.text}" isn't clicked`);
+      ctx.log(msg("Page {page}: test mode: stopped at the final step, as {@why}, so \"{button}\" isn't clicked", { page, why: redact(stopAt), button: advance!.text }));
       return "final-step";
     }
     if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
@@ -2848,7 +2865,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // may draw its form yet.
       if ((!scan.fields.length || ctx.cdp.loading()) && waitedOnEmpty !== page) {
         waitedOnEmpty = page;
-        ctx.log(`Page ${page}: nothing to fill yet, waiting for it to load`);
+        ctx.log(msg("Page {page}: nothing to fill yet, waiting for it to load", { page }));
         await waitForSettledPage(ctx.cdp, scan.signature, 10_000, form);
         continue;
       }
@@ -2858,7 +2875,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         continue;
       }
       // No way forward and nothing we know here: not a form step to act on.
-      ctx.log(`Page ${page}: nothing recognised, stopping here`);
+      ctx.log(msg("Page {page}: nothing recognised, stopping here", { page }));
       return "unrecognized-page";
     }
     if (!advance) {
@@ -2869,7 +2886,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       // A dialog of the site's own, outside the form, can say the account exists and cover the
       // form's button (Michaels' "We found an existing account", opened as its phone is typed).
       if (rules.signUp && saysAccountExists((await scanPage(ctx.cdp)).text, EXISTING_ACCOUNT_REPLY)) {
-        ctx.log(`Page ${page}: the site already has an account for these details, so there is nothing to create`);
+        ctx.log(msg("Page {page}: the site already has an account for these details, so there is nothing to create", { page }));
         return "existing-account";
       }
       if (rules.signUp && tickAgain("the page shows no button to go on")) continue;
@@ -2882,14 +2899,14 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // Nor is a sign-up's step whose boxes sit in a form read as a sign-in form one to go on from.
     const empty = rules.signUp && advance === next && handedOff !== scan.signature ? nothingFilled(scan, advance, filled, filledInRun, false, redact) : "";
     if (empty) {
-      await handOff(`Nothing on this page was filled: ${empty}. Fill it in the panel, then click Continue in the sidebar.`);
+      await handOff(msg("Nothing on this page was filled: {@why}. Fill it in the panel, then click Continue in the sidebar.", { why: empty }));
       handedOff = scan.signature;
       continue;
     }
     if (advance.disabled && !(await waitForEnabled(ctx.cdp, advance.pqId))) {
-      if (rules.signUp && tickAgain(`"${advance.text}" stays greyed out`)) continue;
-      if (await termsWaitedFor(`"${advance.text}" stays greyed out`)) continue;
-      await handOff(`"${advance.text}" is still greyed out, so the site wants something else on this page.${missing} Fill it in the panel, then click Continue in the sidebar.`);
+      if (rules.signUp && tickAgain(msg("\"{button}\" stays greyed out", { button: advance.text }))) continue;
+      if (await termsWaitedFor(msg("\"{button}\" stays greyed out", { button: advance.text }))) continue;
+      await handOff(msg("\"{button}\" is still greyed out, so the site wants something else on this page.{@missing} Fill it in the panel, then click Continue in the sidebar.", { button: advance.text, missing }));
       handedOff = scan.signature;
       continue;
     }
@@ -2902,25 +2919,25 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       page++;
     } else {
       const answer = await repliesSince(ctx, sentAt, redact);
-      if (answer.line) ctx.log(`Page ${page}: the site answered "${advance.text}" with ${answer.line}`);
+      if (answer.line) ctx.log(msg("Page {page}: the site answered \"{button}\" with {@line}", { page, button: advance.text, line: answer.line }));
       // A sign-up form can answer its own Next with "Looks like you already have an account!"
       // and stay put (Urban Outfitters'): the form's buttons still show, so only now does it count.
       if (rules.signUp && (saysAccountExists((await scanPage(ctx.cdp)).text, EXISTING_ACCOUNT_REPLY) || saysAccountExists(answer.said, EXISTING_ACCOUNT_REPLY))) {
-        ctx.log(`Page ${page}: the site already has an account for this email, so there is nothing to create`);
+        ctx.log(msg("Page {page}: the site already has an account for this email, so there is nothing to create", { page }));
         return "existing-account";
       }
       if (answer.blocked) {
-        await handOff(`The site turned "${advance.text}" down as a bot check (it answered: "${answer.blocked}"). Try again later in the panel, then click Continue in the sidebar.`);
+        await handOff(msg("The site turned \"{button}\" down as a bot check (it answered: \"{said}\"). Try again later in the panel, then click Continue in the sidebar.", { button: advance.text, said: answer.blocked }));
         handedOff = scan.signature;
         continue;
       }
       const alert = await newAlerts(ctx, alertsBefore, redact);
-      const said = alert ? ` It says: "${alert}"` : answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
-      await handOff(`The site didn't move on.${said}${missing} Fix anything it highlighted, then click Continue in the sidebar.`);
+      const said = itSaid(alert, answer.said);
+      await handOff(msg("The site didn't move on.{@said}{@missing} Fix anything it highlighted, then click Continue in the sidebar.", { said, missing }));
       handedOff = scan.signature;
     }
   }
-  throw new Error("Form had more pages than expected; stopping");
+  throw new Error(msg("Form had more pages than expected; stopping"));
 }
 
 /**
@@ -2938,7 +2955,7 @@ async function testRunStopsAt(ctx: AdapterContext, rules: StepRules, scan: PageS
   }
   if (rules.signUp) {
     for (const f of scan.fields) {
-      if (f.control === "checkbox" && TERMS_BOX.test(f.haystack) && !NOT_TERMS.test(f.haystack) && (await onScreen(f))) return `it holds the terms box "${fieldName(f)}"`;
+      if (f.control === "checkbox" && TERMS_BOX.test(f.haystack) && !NOT_TERMS.test(f.haystack) && (await onScreen(f))) return msg("it holds the terms box \"{field}\"", { field: fieldName(f) });
     }
     if (!rules.quote) return "";
   }
@@ -2976,10 +2993,10 @@ async function submitPrequal(
   await handOffIfBlocked(ctx, rules.blockers);
   if (!moved && (await scanPage(ctx.cdp, rules.form)).buttons.some((b) => rules.submit.test(b.text))) {
     const answer = await repliesSince(ctx, sentAt, redact);
-    if (answer.line) ctx.log(`The site answered "${submit.text}" with ${answer.line}`);
+    if (answer.line) ctx.log(msg("The site answered \"{button}\" with {@line}", { button: submit.text, line: answer.line }));
     const alert = await newAlerts(ctx, alertsBefore, redact);
-    const said = alert ? ` It says: "${alert}"` : answer.said ? ` It answered: "${answer.said}"${/[.!?]$/.test(answer.said) ? "" : "."}` : "";
-    await ctx.handOff(`The site didn't move on from "${submit.text}".${said} Fix anything it highlighted and click "${submit.text}" in the panel yourself, then click Continue in the sidebar.`);
+    const said = itSaid(alert, answer.said);
+    await ctx.handOff(msg("The site didn't move on from \"{button}\".{@said} Fix anything it highlighted and click \"{button}\" in the panel yourself, then click Continue in the sidebar.", { button: submit.text, said }));
   }
   const deadline = Date.now() + 30_000;
   for (;;) {

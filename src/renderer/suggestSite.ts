@@ -1,3 +1,4 @@
+import { t, localize } from "../shared/i18n";
 import type { Api, PlanView } from "../shared/types";
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -26,19 +27,19 @@ export function initSuggestSite(api: Api, h: H, root: HTMLElement, button: HTMLB
 
   function form(name: string): HTMLElement {
     const title = h("input", { name: "suggest-name", type: "text", value: name, autocomplete: "off", maxLength: 80, required: true, placeholder: "Acme Outdoor" });
-    const address = h("input", { name: "suggest-url", type: "text", inputMode: "url", autocomplete: "off", spellcheck: false, maxLength: 300, required: true, placeholder: "acme.com/signup" });
-    const note = h("input", { name: "suggest-note", type: "text", autocomplete: "off", maxLength: 300, placeholder: "What it offers, or anything else" });
+    const address = h("input", { name: "suggest-url", type: "text", inputMode: "url", autocomplete: "off", spellcheck: false, maxLength: 300, required: true, placeholder: t("acme.com/signup") });
+    const note = h("input", { name: "suggest-note", type: "text", autocomplete: "off", maxLength: 300, placeholder: t("What it offers, or anything else") });
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
-    const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
-    const send = h("button", { className: "primary", type: "submit", textContent: "Send" });
+    const cancel = h("button", { className: "secondary", type: "button", textContent: t("Cancel") });
+    const send = h("button", { className: "primary", type: "submit", textContent: t("Send") });
     const el = h(
       "form",
-      { className: "suggest-form", noValidate: true, ariaLabel: "Suggest a site" },
-      h("p", { className: "suggest-title", textContent: "Suggest a site" }),
-      h("label", { className: "field" }, h("span", { textContent: "Site name" }), title),
-      h("label", { className: "field" }, h("span", { textContent: "Address" }), address),
-      h("label", { className: "field" }, h("span", { textContent: "Note (optional)" }), note),
-      h("p", { className: "field-hint", textContent: "OneProfile's team sees the site, your note and your account's email. Nothing of your profile is sent." }),
+      { className: "suggest-form", noValidate: true, ariaLabel: t("Suggest a site") },
+      h("p", { className: "suggest-title", textContent: t("Suggest a site") }),
+      h("label", { className: "field" }, h("span", { textContent: t("Site name") }), title),
+      h("label", { className: "field" }, h("span", { textContent: t("Address") }), address),
+      h("label", { className: "field" }, h("span", { textContent: t("Note (optional)") }), note),
+      h("p", { className: "field-hint", textContent: t("OneProfile's team sees the site, your note and your account's email. Nothing of your profile is sent.") }),
       problem,
       h("div", { className: "banner-actions" }, cancel, send),
     );
@@ -60,22 +61,22 @@ export function initSuggestSite(api: Api, h: H, root: HTMLElement, button: HTMLB
     el.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!title.value.trim()) {
-        say("Enter the site's name.");
+        say(t("Enter the site's name."));
         title.focus();
         return;
       }
       if (!address.value.trim()) {
-        say("Enter the site's address, such as acme.com.");
+        say(t("Enter the site's address, such as acme.com."));
         address.focus();
         return;
       }
       say(null);
       send.disabled = true;
       cancel.disabled = true;
-      send.textContent = "Sending…";
+      send.textContent = t("Sending…");
       api.suggestSite(title.value, address.value, note.value).then(
         (text) => {
-          notice = text;
+          notice = localize(text);
           clearTimeout(noticeTimer);
           noticeTimer = setTimeout(() => {
             notice = null;
@@ -87,7 +88,7 @@ export function initSuggestSite(api: Api, h: H, root: HTMLElement, button: HTMLB
         (err) => {
           send.disabled = false;
           cancel.disabled = false;
-          send.textContent = "Send";
+          send.textContent = t("Send");
           say(cleanError(err));
         },
       );

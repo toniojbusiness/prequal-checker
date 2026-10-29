@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from "electron";
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { language, msg } from "../shared/i18n";
 import type { KeychainView } from "../shared/types";
 import { PRODUCT_NAME, STORAGE_NAME } from "./identity";
 import type { KeychainAnswer } from "./keychain";
@@ -19,9 +20,9 @@ const ITEM = `${STORAGE_NAME} Safe Storage`;
 
 /** What a problem other than a Deny says, by what the helper answered. */
 function problemText(answer: Exclude<KeychainAnswer, { key: Buffer }>): string {
-  if (answer.problem === "refused") return `This copy of ${PRODUCT_NAME} isn't signed as ${PRODUCT_NAME}'s own downloads are, so OneProfile Keychain won't give it the key. Download ${PRODUCT_NAME} again and open the new copy.`;
-  if (/-25307\b/.test(answer.detail)) return "macOS has no keychain set up for this account to keep the key in. Open Keychain Access to see the keychains this Mac has, then try again.";
-  return `macOS couldn't read the key (${answer.detail || "no reason given"}). Try again; if it keeps happening, restart the Mac and open ${PRODUCT_NAME} again.`;
+  if (answer.problem === "refused") return msg("This copy of {app} isn't signed as {app}'s own downloads are, so OneProfile Keychain won't give it the key. Download {app} again and open the new copy.", { app: PRODUCT_NAME });
+  if (/-25307\b/.test(answer.detail)) return msg("macOS has no keychain set up for this account to keep the key in. Open Keychain Access to see the keychains this Mac has, then try again.");
+  return msg("macOS couldn't read the key ({@detail}). Try again; if it keeps happening, restart the Mac and open {app} again.", { detail: answer.detail || msg("no reason given"), app: PRODUCT_NAME });
 }
 
 function viewOf(answer: Exclude<KeychainAnswer, { key: Buffer }>, helper: string): KeychainView {
@@ -125,6 +126,7 @@ export function keychainScreen(options: KeychainScreenOptions): Promise<{ key: B
       if (shown === window) shown = null;
       finish(null);
     });
-    void window.loadFile(options.page);
+    // In the app's language, which the page reads from its address.
+    void window.loadFile(options.page, { query: { language: language() } });
   });
 }

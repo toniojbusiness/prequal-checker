@@ -1,3 +1,4 @@
+import { msg, msgn } from "../shared/i18n";
 import { coversNote } from "../shared/plan";
 import type { MoveImportChoice, MoveImportPreview, MovePreviewProfile, ProfileLimit, ProfileRef } from "../shared/types";
 import { isDone, isLedger, ledgerRecords } from "./ledger";
@@ -60,9 +61,8 @@ export class MoveFileError extends Error {
   }
 }
 
-const NOTHING = "Nothing was imported.";
-const notMoveFile = () => new MoveFileError("not-a-move-file", `This isn't a OneProfile move file. Choose the .${MOVE_FILE_EXTENSION} file you exported on your other computer. ${NOTHING}`);
-const damaged = () => new MoveFileError("damaged", `This move file is damaged, so it can't be opened. Export it again on your other computer. ${NOTHING}`);
+const notMoveFile = () => new MoveFileError("not-a-move-file", msg("This isn't a OneProfile move file. Choose the .{extension} file you exported on your other computer. Nothing was imported.", { extension: MOVE_FILE_EXTENSION }));
+const damaged = () => new MoveFileError("damaged", msg("This move file is damaged, so it can't be opened. Export it again on your other computer. Nothing was imported."));
 
 /** `payload` locked with `passphrase`: the file's bytes. `cost` is scrypt's, SCRYPT_COST but in tests. */
 export async function sealMoveFile(payload: MovePayload, passphrase: string, cost: ScryptCost = SCRYPT_COST): Promise<Buffer> {
@@ -79,7 +79,7 @@ export function readMoveHeader(bytes: Buffer): { header: Header; head: Buffer; b
   if (sealed?.header.format !== FORMAT) throw notMoveFile();
   const { version } = sealed.header;
   if (!Number.isInteger(version) || version < 1) throw damaged();
-  if (version > MOVE_FILE_VERSION) throw new MoveFileError("newer-version", `This move file was made by a newer version of OneProfile. Update OneProfile on this computer, then import it again. ${NOTHING}`);
+  if (version > MOVE_FILE_VERSION) throw new MoveFileError("newer-version", msg("This move file was made by a newer version of OneProfile. Update OneProfile on this computer, then import it again. Nothing was imported."));
   if (!fairlySealed(sealed)) throw damaged();
   return sealed;
 }
@@ -88,7 +88,7 @@ export function readMoveHeader(bytes: Buffer): { header: Header; head: Buffer; b
 export async function openMoveFile(bytes: Buffer, passphrase: string): Promise<MovePayload> {
   const sealed = readMoveHeader(bytes);
   const opened = openWith(sealed, await deriveKey(passphrase, sealed.header.kdf));
-  if (!opened) throw new MoveFileError("wrong-passphrase", `That passphrase doesn't open this file: it is mistyped, or the file was changed after it was exported. ${NOTHING}`);
+  if (!opened) throw new MoveFileError("wrong-passphrase", msg("That passphrase doesn't open this file: it is mistyped, or the file was changed after it was exported. Nothing was imported."));
   return checkedPayload(opened.toString("utf8"));
 }
 
@@ -217,8 +217,8 @@ export function planImport(payload: MovePayload, here: readonly ProfileHere[], c
   payload.profiles.forEach((moved, i) => {
     if (choices[i] !== "replace") return;
     const target = matching.match(moved, kept);
-    if (!target) throw new Error(`No profile here is named "${moved.name}" to replace. Choose to add it instead.`);
-    if (replaced.has(target.id)) throw new Error(`Only one profile of the file can replace "${target.name}".`);
+    if (!target) throw new Error(msg("No profile here is named \"{profile}\" to replace. Choose to add it instead.", { profile: moved.name }));
+    if (replaced.has(target.id)) throw new Error(msg("Only one profile of the file can replace \"{profile}\".", { profile: target.name }));
     replaced.add(target.id);
     plan.replace.push({ id: target.id, from: moved });
   });
@@ -228,14 +228,17 @@ export function planImport(payload: MovePayload, here: readonly ProfileHere[], c
     taken.push(name);
     plan.add.push({ name, from: moved });
   });
-  if (!plan.add.length && !plan.replace.length) throw new Error("Choose at least one profile to import.");
+  if (!plan.add.length && !plan.replace.length) throw new Error(msg("Choose at least one profile to import."));
   // Only profiles with details count toward the plan's people: a blank one here or in the file doesn't.
   const { max } = limit;
   const saved = kept.filter((p) => p.saved);
   const total = saved.filter((p) => !plan.replace.some((r) => r.id === p.id)).length + [...plan.add, ...plan.replace].filter(({ from }) => from.profile !== null).length;
   if (max !== null && total > max) {
     const room = Math.max(0, max - saved.length);
-    throw new Error(`${coversNote(limit)} This computer has ${saved.length} saved profile${saved.length === 1 ? "" : "s"}, so ${room ? `only ${room} more can be added` : "no more can be added"}: leave some out, or replace a profile of the same name.`);
+    const has = room
+      ? msgn(saved.length, "This computer has {n} saved profile, so only {room} more can be added: leave some out, or replace a profile of the same name.", "This computer has {n} saved profiles, so only {room} more can be added: leave some out, or replace a profile of the same name.", { room })
+      : msgn(saved.length, "This computer has {n} saved profile, so no more can be added: leave some out, or replace a profile of the same name.", "This computer has {n} saved profiles, so no more can be added: leave some out, or replace a profile of the same name.");
+    throw new Error(msg("{@covers} {@has}", { covers: coversNote(limit), has }));
   }
   plan.remove = gone.map((p) => p.id);
   return plan;

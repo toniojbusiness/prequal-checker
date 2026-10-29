@@ -1,8 +1,9 @@
+import { msg } from "../../shared/i18n";
 import { ApiError, type ApiClient } from "./apiClient";
 import type { AuthService } from "./authService";
 
 /** What the card says once this computer deleted the account. */
-export const DELETED_NOTICE = "Your OneProfile account is deleted. Stripe keeps its record of your payments, as the law requires.";
+export const DELETED_NOTICE = msg("Your OneProfile account is deleted. Stripe keeps its record of your payments, as the law requires.");
 
 /**
  * The account's data, as its owner asks for it (docs/api-contract.md, GET /account/data and DELETE
@@ -23,7 +24,7 @@ export class AccountDataService {
     try {
       return await api.get<Record<string, unknown>>("/account/data", { timeoutMs: 20_000, retries: 1 });
     } catch (err) {
-      throw new Error(refusal(err, "Your data couldn't be downloaded"), { cause: err });
+      throw new Error(refusal(err, msg("Your data couldn't be downloaded")), { cause: err });
     }
   }
 
@@ -40,25 +41,25 @@ export class AccountDataService {
       await api.delete("/account", { token: proof.accessToken, timeoutMs: 30_000 });
     } catch (err) {
       await this.auth.dropProof(proof);
-      throw new Error(refusal(err, "Your account couldn't be deleted"), { cause: err });
+      throw new Error(refusal(err, msg("Your account couldn't be deleted")), { cause: err });
     }
     this.auth.accountDeleted(DELETED_NOTICE);
     return "deleted";
   }
 
   private ready(): ApiClient {
-    if (!this.api) throw new Error("This build of the app has no backend.");
-    if (!this.auth.signedIn()) throw new Error("Sign in first.");
+    if (!this.api) throw new Error(msg("This build of the app has no backend."));
+    if (!this.auth.signedIn()) throw new Error(msg("Sign in first."));
     return this.api;
   }
 }
 
 /** Why the request failed, in words, after `what`. */
 function refusal(err: unknown, what: string): string {
-  if (!(err instanceof ApiError)) return `${what}. Try again.`;
-  if (err.kind === "network" || err.kind === "timeout") return `${what}: OneProfile's server can't be reached. Check your internet connection and try again.`;
-  if (err.code === "owner_cannot_delete") return "The owner's account can't be deleted from the app.";
-  if (err.code === "recent_sign_in_required") return `${what}: the password check took too long. Try again.`;
-  if (err.code === "signed_out" || err.code === "account_deleted" || err.code === "device_removed") return `${what}: this computer is signed out of it.`;
-  return `${what}: the server had a problem. Try again in a minute: a deletion that started finishes then.`;
+  if (!(err instanceof ApiError)) return msg("{@what}. Try again.", { what });
+  if (err.kind === "network" || err.kind === "timeout") return msg("{@what}: OneProfile's server can't be reached. Check your internet connection and try again.", { what });
+  if (err.code === "owner_cannot_delete") return msg("The owner's account can't be deleted from the app.");
+  if (err.code === "recent_sign_in_required") return msg("{@what}: the password check took too long. Try again.", { what });
+  if (err.code === "signed_out" || err.code === "account_deleted" || err.code === "device_removed") return msg("{@what}: this computer is signed out of it.", { what });
+  return msg("{@what}: the server had a problem. Try again in a minute: a deletion that started finishes then.", { what });
 }

@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { renameSync } from "node:fs";
 import path from "node:path";
 import { SITE_SECTIONS, type ProfileRef, type Schedule, type ScheduledPass, type ScheduledRun, type SiteSection, type YoloRun, type YoloSite } from "../shared/types";
@@ -50,18 +51,18 @@ export function parallelHere(parallel: number): number {
 export function checkSchedule(input: unknown, profiles: readonly ProfileRef[]): Omit<Schedule, "savedAt"> {
   const s = input as Partial<Schedule> | null;
   if (!s || typeof s !== "object") throw new Error("Bad schedule request");
-  if (typeof s.time !== "string" || !TIME.test(s.time)) throw new Error("Pick a time for the scheduled run");
+  if (typeof s.time !== "string" || !TIME.test(s.time)) throw new Error(msg("Pick a time for the scheduled run"));
   if (s.repeat !== "once" && s.repeat !== "daily") throw new Error("Bad schedule request");
   if (!Number.isInteger(s.parallel) || s.parallel! < 1) throw new Error("Bad schedule request");
   if (!Array.isArray(s.sections) || !s.sections.every((x) => SITE_SECTIONS.includes(x))) throw new Error("Bad schedule request");
   if (!Array.isArray(s.profiles) || !s.profiles.every((x) => typeof x === "string")) throw new Error("Bad schedule request");
   const sections = SITE_SECTIONS.filter((x) => s.sections!.includes(x));
   const chosen = profiles.filter((p) => s.profiles!.includes(p.id)).map((p) => p.id);
-  if (!sections.length) throw new Error("Pick at least one section of sites to run");
-  if (!chosen.length) throw new Error("Pick at least one profile to run");
+  if (!sections.length) throw new Error(msg("Pick at least one section of sites to run"));
+  if (!chosen.length) throw new Error(msg("Pick at least one profile to run"));
   if (s.together !== undefined && typeof s.together !== "boolean") throw new Error("Bad schedule request");
   const together = !!s.together && chosen.length > 1;
-  if (together && chosen.length > MAX_PARALLEL) throw new Error(`This computer runs at most ${MAX_PARALLEL} sites at once, so at most ${MAX_PARALLEL} profiles at the same time.`);
+  if (together && chosen.length > MAX_PARALLEL) throw new Error(msg("This computer runs at most {count} sites at once, so at most {count} profiles at the same time.", { count: MAX_PARALLEL }));
   return { sections, profiles: chosen, time: s.time, repeat: s.repeat, parallel: parallelHere(together ? Math.max(s.parallel!, chosen.length) : s.parallel!), ...(together ? { together } : {}) };
 }
 
@@ -215,7 +216,7 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
       for (const [i, pass] of step.entries()) {
         const yolo = yolos[i];
         if (!yolo) {
-          end(pass, "Every site is done.");
+          end(pass, msg("Every site is done."));
           continue;
         }
         Object.assign(pass, tallyOf(yolo));
@@ -237,7 +238,7 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
         await deps.use(profile.id, true).then(() => afterProfile(profile.id), () => undefined);
       }
     } else await afterProfile();
-    for (const pass of run.passes) if (pass.state === "queued") end(pass, "Not run: the scheduled run was stopped.");
+    for (const pass of run.passes) if (pass.state === "queued") end(pass, msg("Not run: the scheduled run was stopped."));
     const failed = ran.map((step) => step.filter(({ yolo }) => toRetry(yolo).length)).filter((step) => step.length);
     if (run.note || signal.aborted || !failed.length) return;
     run.retryAt = new Date(retryTime(failed.flat().map(({ yolo }) => yolo), deps.now())).toISOString();
@@ -264,7 +265,7 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
           break;
         }
       } catch (err) {
-        for (const { pass } of step) end(pass, `Its failed sites weren't run again. ${noteOf(err)}`);
+        for (const { pass } of step) end(pass, msg("Its failed sites weren't run again. {@why}", { why: noteOf(err) }));
       }
     }
   } finally {
@@ -303,7 +304,7 @@ export class ScheduleStore {
       const aside = `${file}.unreadable-${Date.now()}`;
       try {
         renameSync(file, aside);
-        this.warn(`The scheduled run couldn't be read, so none is set now (the old record is kept as ${path.basename(aside)}). Schedule it again.`);
+        this.warn(msg("The scheduled run couldn't be read, so none is set now (the old record is kept as {file}). Schedule it again.", { file: path.basename(aside) }));
       } catch (renameErr) {
         console.error("Could not set the unreadable scheduled runs aside", renameErr);
       }
@@ -333,7 +334,7 @@ export class ScheduleStore {
     } catch (err) {
       if (vaultUnavailable(err)) throw err;
       console.error("Could not save the scheduled run", err);
-      this.warn(`The scheduled run couldn't be saved: ${whyNotSaved(err)}.`);
+      this.warn(msg("The scheduled run couldn't be saved: {@why}.", { why: whyNotSaved(err) }));
     }
   }
 }

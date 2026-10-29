@@ -1,3 +1,4 @@
+import { t, localize } from "../shared/i18n";
 import type { Api, UpdateView } from "../shared/types";
 
 /**
@@ -20,17 +21,17 @@ export function initUpdates(api: Api, banner: HTMLElement, options: { cleanError
     const shown = (view.state === "ready" || view.state === "available") && view.version !== dismissed;
     banner.hidden = !shown;
     reason.hidden = !(view.state === "available" && view.reason);
-    reason.textContent = view.state === "available" ? (view.reason ?? "") : "";
+    reason.textContent = view.state === "available" ? localize(view.reason ?? "") : "";
     if (view.state === "ready") {
-      text.textContent = view.busy ? `OneProfile ${view.version} is ready. It can restart to install it once the run going on ends.` : `OneProfile ${view.version} is ready to install.`;
-      act.textContent = "Restart to update";
+      text.textContent = view.busy ? t("OneProfile {version} is ready. It can restart to install it once the run going on ends.", { version: view.version }) : t("OneProfile {version} is ready to install.", { version: view.version });
+      act.textContent = t("Restart to update");
       act.disabled = view.busy;
-      act.title = view.busy ? "Waits for the run going on to end" : "Closes OneProfile, installs the update and opens it again";
+      act.title = view.busy ? t("Waits for the run going on to end") : t("Closes OneProfile, installs the update and opens it again");
     } else if (view.state === "available") {
-      text.textContent = `A new version is available: OneProfile ${view.version}.`;
-      act.textContent = "Download";
+      text.textContent = t("A new version is available: OneProfile {version}.", { version: view.version });
+      act.textContent = t("Download");
       act.disabled = false;
-      act.title = "Opens the download in your browser";
+      act.title = t("Opens the download in your browser");
     }
   };
 
@@ -43,7 +44,7 @@ export function initUpdates(api: Api, banner: HTMLElement, options: { cleanError
           if (!restarting) render();
         },
         (err) => {
-          options.log(`The update couldn't be installed: ${options.cleanError(err)}`, true);
+          options.log(t("The update couldn't be installed: {problem}", { problem: options.cleanError(err) }), true);
           render();
         },
       );

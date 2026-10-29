@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { randomBytes } from "node:crypto";
 import { existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -98,7 +99,7 @@ export class SiteLedger {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const data = readResult(file, profileVault(), ledgerKind(email), {
-          setAside: (name) => this.warn(`An older copy of the site list's saved outcomes couldn't be read. It is kept as ${name} in the profile's folder.`),
+          setAside: (name) => this.warn(msg("An older copy of the site list's saved outcomes couldn't be read. It is kept as {file} in the profile's folder.", { file: name })),
         });
         if (data) return data;
         break;
@@ -109,7 +110,7 @@ export class SiteLedger {
         const aside = `${file}.unreadable-${Date.now()}`;
         try {
           renameSync(file, aside);
-          this.warn(`The site list's saved outcomes couldn't be read, so a new record was started. The old one is kept as ${path.basename(aside)} in the profile's folder.`);
+          this.warn(msg("The site list's saved outcomes couldn't be read, so a new record was started. The old one is kept as {file} in the profile's folder.", { file: path.basename(aside) }));
         } catch (renameErr) {
           console.error("Could not set the unreadable site ledger aside", renameErr);
           break;
@@ -215,7 +216,7 @@ export class SiteLedger {
       if (!this.test) written();
     } catch (err) {
       console.error("Could not save the site ledger", err);
-      this.warn(`A site's outcome couldn't be saved: ${whyNotSaved(err)}. It shows until the app closes, and is saved with the next outcome that can be.`);
+      this.warn(msg("A site's outcome couldn't be saved: {@why}. It shows until the app closes, and is saved with the next outcome that can be.", { why: whyNotSaved(err) }));
     }
   }
 }

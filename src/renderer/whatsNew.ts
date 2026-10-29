@@ -1,3 +1,4 @@
+import { t, formatDate, tr } from "../shared/i18n";
 import type { Api, VersionNotes, WhatsNewView } from "../shared/types";
 
 /** How many of Version history's newest versions show open, as many as What's new shows (whatsNew.ts, RECENT). */
@@ -6,7 +7,7 @@ const RECENT = 3;
 /** YYYY-MM-DD as "October 21, 2026", the day itself wherever the computer is. */
 export function dateOf(date: string): string {
   const [year, month, day] = date.split("-").map(Number) as [number, number, number];
-  return new Date(year, month - 1, day).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+  return formatDate(new Date(year, month - 1, day), { month: "long", day: "numeric", year: "numeric" });
 }
 
 type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLElementTagNameMap[K]> & { className?: string }, ...children: Array<Node | string>) => HTMLElementTagNameMap[K];
@@ -26,7 +27,7 @@ export function initWhatsNew(api: Api, h: H, screen: HTMLDialogElement, footer: 
   const kicker = h("p", { className: "session-kicker" });
   const title = h("h2", { className: "session-title", id: "whats-new-title" });
   const body = h("div", { className: "whats-new-body" });
-  const all = h("button", { className: "link", type: "button", textContent: "See all updates" });
+  const all = h("button", { className: "link", type: "button", textContent: t("See all updates") });
   const done = h("button", { className: "primary", type: "button" });
   screen.replaceChildren(h("div", { className: "session-dialog whats-new-dialog" }, kicker, title, body, h("div", { className: "account-actions" }, all, done)));
   screen.setAttribute("aria-labelledby", "whats-new-title");
@@ -34,7 +35,7 @@ export function initWhatsNew(api: Api, h: H, screen: HTMLDialogElement, footer: 
   const link = footer.querySelector<HTMLButtonElement>(".whats-new-open")!;
   const historyLink = footer.querySelector<HTMLButtonElement>(".version-history-open")!;
 
-  const list = (notes: readonly string[]) => h("ul", { className: "whats-new-list" }, ...notes.map((note) => h("li", { textContent: note })));
+  const list = (notes: readonly string[]) => h("ul", { className: "whats-new-list" }, ...notes.map((note) => h("li", { textContent: tr(note) })));
 
   /** One version in Version history: its number and date over its notes, folded unless `open`. */
   const entry = (notes: VersionNotes, open: boolean) =>
@@ -50,8 +51,8 @@ export function initWhatsNew(api: Api, h: H, screen: HTMLDialogElement, footer: 
     const shown = (history ? view?.history : view?.recent) ?? [];
     if (!shown.length) return;
     kicker.textContent = `OneProfile ${view!.version}`;
-    title.textContent = history ? "Version history" : "What's new";
-    done.textContent = history ? "Close" : "Got it";
+    title.textContent = history ? t("Version history") : t("What's new");
+    done.textContent = history ? t("Close") : t("Got it");
     all.hidden = history || view!.history.length <= view!.recent.length;
     body.classList.toggle("version-history", history);
     body.replaceChildren(

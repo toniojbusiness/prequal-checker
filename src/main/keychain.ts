@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { type ChildProcess, execFile } from "node:child_process";
 import { createCipheriv, createDecipheriv, pbkdf2Sync } from "node:crypto";
 import path from "node:path";
@@ -78,14 +79,14 @@ export function askKeychain(helper: string, prompt: boolean): Promise<KeychainAn
       asking.delete(child);
       const said = stderr.toString("utf8").trim();
       if (!err) {
-        resolve(stdout.length ? { key: stdout } : { problem: "failed", detail: "OneProfile Keychain gave no key" });
+        resolve(stdout.length ? { key: stdout } : { problem: "failed", detail: msg("OneProfile Keychain gave no key") });
         return;
       }
       const code = typeof err.code === "number" ? err.code : null;
       const problem = code === null ? undefined : PROBLEMS[code];
       if (problem) resolve({ problem, detail: said });
       else if (err.killed) resolve({ problem: "failed", detail: "macOS didn't answer OneProfile Keychain" });
-      else resolve({ problem: "failed", detail: said || (code === null ? err.message : `OneProfile Keychain ended with ${code}`) });
+      else resolve({ problem: "failed", detail: said || (code === null ? err.message : msg("OneProfile Keychain ended with {code}", { code: String(code) })) });
     });
     asking.add(child);
   });

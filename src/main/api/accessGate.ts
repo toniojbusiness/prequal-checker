@@ -1,3 +1,4 @@
+import { msg } from "../../shared/i18n";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { NO_PROFILE_LIMIT, profileLimitOf } from "../../shared/plan";
 import type { GateView, PlanView, ProfileLimit } from "../../shared/types";
@@ -38,12 +39,12 @@ const ASK_EVERY_MS = 30 * 60_000;
 const CLOCK_SLACK_MS = 5 * 60_000;
 
 /** What the gate says while the backend can't be reached and the last answer is over a day old. */
-export const UNREACHABLE = "OneProfile's server can't be reached to check your account, and it was last checked over a day ago. Connect to the internet and try again.";
+export const UNREACHABLE = msg("OneProfile's server can't be reached to check your account, and it was last checked over a day ago. Connect to the internet and try again.");
 /** What it says while the backend can't be reached and has never let the account in on this computer. */
-export const UNREACHABLE_UNCHECKED = "OneProfile's server can't be reached to check your account. Connect to the internet and try again.";
+export const UNREACHABLE_UNCHECKED = msg("OneProfile's server can't be reached to check your account. Connect to the internet and try again.");
 
 /** Why a request for an account's data is refused while the gate is shut. */
-export const LOCKED = "Sign in to your OneProfile account first.";
+export const LOCKED = msg("Sign in to your OneProfile account first.");
 
 export interface AccessGateOptions {
   auth: Pick<AuthService, "signedIn" | "userId" | "onChange" | "signedUpHere">;

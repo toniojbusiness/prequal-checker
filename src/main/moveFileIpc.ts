@@ -1,3 +1,4 @@
+import { t, msg } from "../shared/i18n";
 import { app, dialog, ipcMain, session, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -31,11 +32,11 @@ let chosen: { account: string; file: string; bytes: Buffer; opened?: { payload: 
 /** Where the dialogs are answered from: the system's, or a --snapshot's own file. */
 let choose = {
   save: async (win: BrowserWindow, defaultPath: string) => {
-    const answer = await dialog.showSaveDialog(win, { title: "Export your profiles", defaultPath, buttonLabel: "Export", filters: [{ name: "OneProfile move file", extensions: [MOVE_FILE_EXTENSION] }] });
+    const answer = await dialog.showSaveDialog(win, { title: t("Export your profiles"), defaultPath, buttonLabel: t("Export"), filters: [{ name: "OneProfile move file", extensions: [MOVE_FILE_EXTENSION] }] });
     return answer.canceled || !answer.filePath ? null : answer.filePath;
   },
   open: async (win: BrowserWindow) => {
-    const answer = await dialog.showOpenDialog(win, { title: "Import profiles", buttonLabel: "Choose", properties: ["openFile"], filters: [{ name: "OneProfile move file", extensions: [MOVE_FILE_EXTENSION] }] });
+    const answer = await dialog.showOpenDialog(win, { title: t("Import profiles"), buttonLabel: t("Choose"), properties: ["openFile"], filters: [{ name: "OneProfile move file", extensions: [MOVE_FILE_EXTENSION] }] });
     return answer.canceled ? null : (answer.filePaths[0] ?? null);
   },
 };
@@ -53,7 +54,7 @@ export function forgetMoveFile(): void {
 /** The file chosen, if it is still the signed-in account's: another account's is forgotten. */
 function chosenNow(): NonNullable<typeof chosen> {
   if (chosen && chosen.account !== profilesAccount()) chosen = null;
-  if (!chosen) throw new Error("Choose the move file to import first.");
+  if (!chosen) throw new Error(msg("Choose the move file to import first."));
   return chosen;
 }
 
@@ -70,7 +71,7 @@ async function exportProfiles(deps: MoveFileDeps, passphrase: string, again: str
   try {
     writeAtomic(file, bytes);
   } catch (err) {
-    throw new Error(`The move file couldn't be saved in ${path.dirname(file)} (${(err as NodeJS.ErrnoException).code ?? String(err)}). Choose another folder.`, { cause: err });
+    throw new Error(msg("The move file couldn't be saved in {folder} ({problem}). Choose another folder.", { folder: path.dirname(file), problem: (err as NodeJS.ErrnoException).code ?? String(err) }), { cause: err });
   }
   return { file: path.basename(file), count: profiles.length };
 }
@@ -78,17 +79,17 @@ async function exportProfiles(deps: MoveFileDeps, passphrase: string, again: str
 /** Picks a move file and checks it is one this app can open; nothing of what it holds is read yet. */
 async function chooseFile(deps: MoveFileDeps): Promise<MoveFileChosen | null> {
   const account = profilesAccount();
-  if (!account) throw new Error("Sign in to import profiles.");
+  if (!account) throw new Error(msg("Sign in to import profiles."));
   chosen = null;
   const file = await choose.open(deps.window());
   if (!file) return null;
   let bytes: Buffer;
   try {
-    if (statSync(file).size > MOVE_FILE_MAX_BYTES) throw new MoveFileError("not-a-move-file", "That file is far too big to be a OneProfile move file. Nothing was imported.");
+    if (statSync(file).size > MOVE_FILE_MAX_BYTES) throw new MoveFileError("not-a-move-file", msg("That file is far too big to be a OneProfile move file. Nothing was imported."));
     bytes = readFileSync(file);
   } catch (err) {
     if (err instanceof MoveFileError) throw err;
-    throw new Error(`That file couldn't be read (${(err as NodeJS.ErrnoException).code ?? String(err)}). Nothing was imported.`, { cause: err });
+    throw new Error(msg("That file couldn't be read ({problem}). Nothing was imported.", { problem: (err as NodeJS.ErrnoException).code ?? String(err) }), { cause: err });
   }
   readMoveHeader(bytes);
   chosen = { account, file: path.basename(file), bytes };
@@ -98,11 +99,11 @@ async function chooseFile(deps: MoveFileDeps): Promise<MoveFileChosen | null> {
 /** Opens the chosen file with `passphrase`, and says what importing it would add. */
 async function unlock(deps: MoveFileDeps, passphrase: string): Promise<MoveImportPreview> {
   const now = chosenNow();
-  if (!passphrase) throw new Error("Type the passphrase the file was exported with.");
+  if (!passphrase) throw new Error(msg("Type the passphrase the file was exported with."));
   const payload = await openMoveFile(now.bytes, passphrase);
   const limit = await deps.limit();
   // Signed out or chosen again meanwhile: that answer is the one that counts.
-  if (chosen !== now) throw new Error("Choose the move file to import first.");
+  if (chosen !== now) throw new Error(msg("Choose the move file to import first."));
   now.opened = { payload, limit };
   return previewImport(now.file, payload, profilesHere(), limit);
 }
@@ -110,7 +111,7 @@ async function unlock(deps: MoveFileDeps, passphrase: string): Promise<MoveImpor
 /** Imports the opened file's profiles as `choices` says, and forgets the file. */
 async function importOpened(deps: MoveFileDeps, choices: MoveImportChoice[]): Promise<MoveImported> {
   const now = chosenNow();
-  if (!now.opened) throw new Error("Type the file's passphrase first.");
+  if (!now.opened) throw new Error(msg("Type the file's passphrase first."));
   deps.canChangeProfile();
   const { payload, limit } = now.opened;
   const plan = planImport(payload, profilesHere(), choices, limit);

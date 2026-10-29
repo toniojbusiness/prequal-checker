@@ -1,4 +1,5 @@
-import { promotionWords } from "../../shared/plan";
+import { msg } from "../../shared/i18n";
+import { promotionWords, REFERRAL_CREDIT } from "../../shared/plan";
 import type { RewardsView } from "../../shared/types";
 import { ApiError, type ApiClient } from "./apiClient";
 import { backendNeeded } from "./backendNeeded";
@@ -68,11 +69,11 @@ export class RewardsService {
   /** Enters a friend's referral code. Never throws: a refusal is the view's notice, in words. */
   async enterReferralCode(typed: string): Promise<RewardsView> {
     const code = referralCodeOf(typed);
-    if (!code) return this.say("A referral code is 8 letters and numbers, like K7Q2M9XD.");
+    if (!code) return this.say(msg("A referral code is 8 letters and numbers, like K7Q2M9XD."));
     try {
       const answer = await backendNeeded(this.api).post<ReferralClaimed>("/referrals/claim", { code });
       await this.subscription.refresh();
-      return this.say(`Referral code ${answer.referral.code} entered. Your friend gets a $50 credit once you make your first payment.`);
+      return this.say(msg("Referral code {code} entered. Your friend gets a {amount} credit once you make your first payment.", { code: answer.referral.code, amount: REFERRAL_CREDIT }));
     } catch (err) {
       return this.say(referralProblem(err, code));
     }
@@ -81,11 +82,11 @@ export class RewardsService {
   /** Redeems a promo code for OneProfile Run's runs. Never throws: a refusal is the view's notice, in words. */
   async redeemPromotion(typed: string): Promise<RewardsView> {
     const code = promoCodeOf(typed);
-    if (!code) return this.say("Enter the promo code as it was given to you.");
+    if (!code) return this.say(msg("Enter the promo code as it was given to you."));
     try {
       const answer = await backendNeeded(this.api).post<PromotionRedeemed>("/promotions/redeem", { code }, { timeoutMs: STRIPE_TIMEOUT_MS });
       await this.subscription.refresh();
-      return this.say(`${answer.promotion.code} applied: ${promotionWords(answer.promotion)}.`);
+      return this.say(msg("{code} applied: {@what}.", { code: answer.promotion.code, what: promotionWords(answer.promotion) }));
     } catch (err) {
       return this.say(promotionProblem(err));
     }
@@ -132,29 +133,29 @@ function viewOf(me: Me | undefined): RewardsView {
 /** Why a referral code wasn't entered, in words. */
 function referralProblem(err: unknown, code: string): string {
   if (err instanceof ApiError) {
-    if (err.kind === "network" || err.kind === "timeout") return "Can't reach OneProfile's server, so the referral code wasn't entered. Check your internet connection and try again.";
-    if (err.code === "referral_code_unknown") return `${code} isn't anyone's referral code. Check it with your friend.`;
-    if (err.code === "referral_own_code") return "That's your own referral code: give it to a friend instead.";
-    if (err.code === "referral_same_computer") return "That code's account was used on this computer, so it can't refer this one.";
-    if (err.code === "referral_exists") return "You entered a referral code already.";
-    if (err.code === "referral_mutual") return "That code's account was referred by yours, so it can't refer yours too.";
-    if (err.code === "referral_too_late") return "A referral code is entered before choosing a plan, so this one can't be.";
-    if (err.code === "billing_exempt") return "This account isn't billed, so it can't be referred.";
-    if (err.code === "computer_unidentified") return "This computer couldn't be identified, so the referral code wasn't entered.";
+    if (err.kind === "network" || err.kind === "timeout") return msg("Can't reach OneProfile's server, so the referral code wasn't entered. Check your internet connection and try again.");
+    if (err.code === "referral_code_unknown") return msg("{code} isn't anyone's referral code. Check it with your friend.", { code });
+    if (err.code === "referral_own_code") return msg("That's your own referral code: give it to a friend instead.");
+    if (err.code === "referral_same_computer") return msg("That code's account was used on this computer, so it can't refer this one.");
+    if (err.code === "referral_exists") return msg("You entered a referral code already.");
+    if (err.code === "referral_mutual") return msg("That code's account was referred by yours, so it can't refer yours too.");
+    if (err.code === "referral_too_late") return msg("A referral code is entered before choosing a plan, so this one can't be.");
+    if (err.code === "billing_exempt") return msg("This account isn't billed, so it can't be referred.");
+    if (err.code === "computer_unidentified") return msg("This computer couldn't be identified, so the referral code wasn't entered.");
   }
-  return "The referral code couldn't be entered. Try again in a moment.";
+  return msg("The referral code couldn't be entered. Try again in a moment.");
 }
 
 /** Why a promo code wasn't redeemed, in words. */
 function promotionProblem(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.kind === "network" || err.kind === "timeout") return "Can't reach OneProfile's server, so the promo code wasn't applied. Check your internet connection and try again.";
-    if (err.code === "promotion_not_found") return "That promo code isn't valid. Check it and try again.";
-    if (err.code === "promotion_ended") return "That promo code has ended.";
-    if (err.code === "promotion_used_up") return "That promo code was used as many times as it may be.";
-    if (err.code === "promotion_redeemed") return "You've used that promo code already.";
-    if (err.code === "promotion_active") return "A promo code is already applied to your runs. Use it up first.";
-    if (err.code === "promotion_not_for_plan") return "Promo codes here are for OneProfile Run. For Pro, enter yours on Stripe's checkout page.";
+    if (err.kind === "network" || err.kind === "timeout") return msg("Can't reach OneProfile's server, so the promo code wasn't applied. Check your internet connection and try again.");
+    if (err.code === "promotion_not_found") return msg("That promo code isn't valid. Check it and try again.");
+    if (err.code === "promotion_ended") return msg("That promo code has ended.");
+    if (err.code === "promotion_used_up") return msg("That promo code was used as many times as it may be.");
+    if (err.code === "promotion_redeemed") return msg("You've used that promo code already.");
+    if (err.code === "promotion_active") return msg("A promo code is already applied to your runs. Use it up first.");
+    if (err.code === "promotion_not_for_plan") return msg("Promo codes here are for OneProfile Run. For Pro, enter yours on Stripe's checkout page.");
   }
-  return "The promo code couldn't be applied. Try again in a moment.";
+  return msg("The promo code couldn't be applied. Try again in a moment.");
 }

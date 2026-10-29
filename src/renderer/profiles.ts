@@ -1,4 +1,5 @@
 import { atProfileLimit, profileLimitNote, profilesCount } from "../shared/plan";
+import { t, tf, localize, tn } from "../shared/i18n";
 import type { Api, ProfileLimit, ProfileRef, ProfilesView } from "../shared/types";
 import { initBackup } from "./backup";
 import { initMoveFile } from "./moveFile";
@@ -113,7 +114,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
       if (switched) await opts.switched(view);
       await opts.changed(view);
       opts.log(done(before));
-      if (next.notice) opts.log(next.notice, true);
+      if (next.notice) opts.log(localize(next.notice), true);
       render();
       return true;
     } catch (err) {
@@ -163,8 +164,8 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
           button.focus();
           return;
         }
-        void change(() => api.switchProfile(p.id), () => `Now using the profile "${p.name}".`).then(() => button.focus());
-      }, { disabled: !on && !!why, title: on ? "The profile in use" : why || `Use ${p.name}'s profile from now on` }, "menuitemradio");
+        void change(() => api.switchProfile(p.id), () => t("Now using the profile \"{profile}\".", { profile: p.name })).then(() => button.focus());
+      }, { disabled: !on && !!why, title: on ? t("The profile in use") : why || t("Use {profile}'s profile from now on", { profile: p.name }) }, "menuitemradio");
       el.setAttribute("aria-checked", String(on));
       return el;
     });
@@ -174,9 +175,9 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     const limit = opts.limit();
     const full = atProfileLimit(limit, view.saved.length) ? profileLimitNote(limit) : "";
     const adds = [
-      item([h("span", { className: "menu-check" }), label("New blank profile")], () => ask({ kind: "add", copy: false }), { disabled: !!why || !!full, title: why || full || "Adds an empty profile and switches to it" }),
-      item([h("span", { className: "menu-check" }), label(`New copy of ${current.name}`)], () => ask({ kind: "add", copy: true }), {
-        disabled: !!why || !!full, title: why || full || "Adds a profile with this one's details, passwords and Site questions answers (not its site outcomes, YOLO history or Gmail connection), and switches to it",
+      item([h("span", { className: "menu-check" }), label(t("New blank profile"))], () => ask({ kind: "add", copy: false }), { disabled: !!why || !!full, title: why || full || t("Adds an empty profile and switches to it") }),
+      item([h("span", { className: "menu-check" }), label(t("New copy of {profile}", { profile: current.name }))], () => ask({ kind: "add", copy: true }), {
+        disabled: !!why || !!full, title: why || full || t("Adds a profile with this one's details, passwords and Site questions answers (not its site outcomes, YOLO history or Gmail connection), and switches to it"),
       }),
     ];
     const note = full ? [h("p", { className: "menu-note", id: "profile-limit-note", textContent: full })] : [];
@@ -185,19 +186,19 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     const actions = [
       ...adds,
       ...note,
-      item([h("span", { className: "menu-check" }), label(`Rename ${current.name}…`)], () => ask({ kind: "rename" })),
-      item([h("span", { className: "menu-check" }), label(`Delete ${current.name}…`)], () => ask({ kind: "delete" }), {
-        className: "menu-item danger", disabled: only || !!why, title: only ? "Your only profile can't be deleted" : why || "Deletes this profile and everything kept for it, after you confirm",
+      item([h("span", { className: "menu-check" }), label(t("Rename {profile}…", { profile: current.name }))], () => ask({ kind: "rename" })),
+      item([h("span", { className: "menu-check" }), label(t("Delete {profile}…", { profile: current.name }))], () => ask({ kind: "delete" }), {
+        className: "menu-item danger", disabled: only || !!why, title: only ? t("Your only profile can't be deleted") : why || t("Deletes this profile and everything kept for it, after you confirm"),
       }),
     ];
     const moveSep = h("div", { className: "menu-sep" });
     moveSep.setAttribute("role", "separator");
     const move = [
-      item([h("span", { className: "menu-check" }), label("Export profiles to a file…")], () => moveTo(() => mover.openExport()), {
-        title: "Saves your profiles in one file locked with a passphrase you choose, to import on another computer",
+      item([h("span", { className: "menu-check" }), label(t("Export profiles to a file…"))], () => moveTo(() => mover.openExport()), {
+        title: t("Saves your profiles in one file locked with a passphrase you choose, to import on another computer"),
       }),
-      item([h("span", { className: "menu-check" }), label("Import profiles from a file…")], () => moveTo(() => mover.openImport()), {
-        disabled: !!why, title: why || "Adds the profiles of a file exported on another computer, after you choose which",
+      item([h("span", { className: "menu-check" }), label(t("Import profiles from a file…"))], () => moveTo(() => mover.openImport()), {
+        disabled: !!why, title: why || t("Adds the profiles of a file exported on another computer, after you choose which"),
       }),
     ];
     const backed = backup.menuItem();
@@ -208,7 +209,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
   /** A name for a new profile that no other has: "Profile 2", or for a copy "Sam copy". */
   function freeName(copy: boolean): string {
     const taken = (name: string) => view.profiles.some((p) => p.name.toLowerCase() === name.toLowerCase());
-    const base = copy ? `${active().name.slice(0, 35)} copy` : "Profile";
+    const base = copy ? t("{profile} copy", { profile: active().name.slice(0, 35) }) : t("Profile");
     if (copy && !taken(base)) return base;
     let n = copy ? 2 : view.profiles.length + 1;
     while (taken(`${base} ${n}`)) n++;
@@ -247,10 +248,10 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     const copy = asking.kind === "add" && asking.copy;
     const current = active();
     const input = h("input", { name: "profileName", value: kind === "rename" ? current.name : freeName(copy), maxLength: 40, autocomplete: "off", spellcheck: false });
-    const back = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
-    const go = h("button", { className: "primary", type: "submit", textContent: kind === "rename" ? "Rename" : "Add profile" });
+    const back = h("button", { className: "secondary", type: "button", textContent: t("Cancel") });
+    const go = h("button", { className: "primary", type: "submit", textContent: kind === "rename" ? t("Rename") : t("Add profile") });
     back.addEventListener("click", cancel);
-    const label = kind === "rename" ? `New name for ${current.name}` : copy ? `Name for the copy of ${current.name}` : "Name for the new profile";
+    const label = kind === "rename" ? t("New name for {profile}", { profile: current.name }) : copy ? t("Name for the copy of {profile}", { profile: current.name }) : t("Name for the new profile");
     nameForm.replaceChildren(
       h("label", { className: "field wide" }, h("span", { textContent: label }), input),
       h("div", { className: "form-actions" }, back, go),
@@ -261,7 +262,8 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
       const name = input.value;
       void change(
         () => (kind === "rename" ? api.renameProfile(current.id, name) : api.addProfile(name, copy)),
-        () => kind === "rename" ? `Renamed the profile "${current.name}" to "${active().name}".` : `Added the profile "${active().name}"${copy ? `, a copy of "${current.name}"` : ""}, and switched to it.`,
+        () => kind === "rename" ? t("Renamed the profile \"{before}\" to \"{after}\".", { before: current.name, after: active().name })
+          : copy ? t("Added the profile \"{profile}\", a copy of \"{copied}\", and switched to it.", { profile: active().name, copied: current.name }) : t("Added the profile \"{profile}\", and switched to it.", { profile: active().name }),
       ).then((ok) => {
         go.disabled = false;
         if (ok) button.focus();
@@ -273,18 +275,20 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
   function renderConfirm(): void {
     if (asking?.kind !== "delete") return;
     const current = active();
-    const back = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
-    const go = h("button", { className: "secondary danger", type: "button", textContent: `Delete ${current.name}`, title: `Delete ${current.name}` });
+    const back = h("button", { className: "secondary", type: "button", textContent: t("Cancel") });
+    const go = h("button", { className: "secondary danger", type: "button", textContent: t("Delete {profile}", { profile: current.name }), title: t("Delete {profile}", { profile: current.name }) });
     back.addEventListener("click", cancel);
     go.addEventListener("click", () => {
       go.disabled = true;
-      void change(() => api.deleteProfile(current.id), () => `Deleted the profile "${current.name}". Now using "${active().name}".`).then(() => {
+      void change(() => api.deleteProfile(current.id), () => t("Deleted the profile \"{deleted}\". Now using \"{profile}\".", { deleted: current.name, profile: active().name })).then(() => {
         go.disabled = false;
         button.focus();
       });
     });
     confirm.replaceChildren(
-      h("p", {}, "Delete the profile ", h("strong", { textContent: current.name }), `? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this ${navigator.userAgent.includes("Mac") ? "Mac" : "computer"}, and its Gmail access is revoked. Accounts it made on sites stay.`),
+      h("p", {}, ...tf<Node>(navigator.userAgent.includes("Mac")
+        ? t("Delete the profile {profile}? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this Mac, and its Gmail access is revoked. Accounts it made on sites stay.")
+        : t("Delete the profile {profile}? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this computer, and its Gmail access is revoked. Accounts it made on sites stay."), { profile: h("strong", { textContent: current.name }) })),
       h("div", { className: "banner-actions" }, back, go),
     );
   }
@@ -294,11 +298,11 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     switcher.hidden = editing;
     button.disabled = !!asking || mover.open() || backup.open();
     card.querySelector("#profile-switch-name")!.textContent = current.name;
-    button.title = `${current.name}: the profile every run uses. Click to switch, add, rename or delete profiles.`;
+    button.title = t("{profile}: the profile every run uses. Click to switch, add, rename or delete profiles.", { profile: current.name });
     const count = card.querySelector<HTMLElement>("#profile-switch-count")!;
     const limit = opts.limit();
     const counted = profilesCount(limit, view.saved.length);
-    count.textContent = counted ?? (view.profiles.length > 1 ? `${view.profiles.length} profiles` : "");
+    count.textContent = counted ?? (view.profiles.length > 1 ? tn(view.profiles.length, "{n} profile", "{n} profiles") : "");
     count.classList.toggle("full", !!counted && atProfileLimit(limit, view.saved.length));
     nameForm.hidden = editing || (asking?.kind !== "add" && asking?.kind !== "rename");
     confirm.hidden = editing || asking?.kind !== "delete";

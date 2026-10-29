@@ -1,3 +1,4 @@
+import { mark, msg } from "../shared/i18n";
 import { boxKey, type BoxKey, codeKey, computerProofOf, newMessageId, newPairingKeys, open, type PairKeys, pairKeysOf, phoneProofOf, proofHolds, proofOf, readPairingCode, Received, seal } from "../shared/phoneCrypto";
 import type { DoneMessage, PhoneCommand, PlanMessage, StateMessage } from "../shared/phoneProtocol";
 import { RelayClient, type RelayFrame } from "../shared/relayClient";
@@ -39,12 +40,12 @@ export interface LinkEvents {
 
 /** A refusal that ends the sign-in on the phone, and what it says. */
 const ENDS: Record<string, string> = {
-  signed_out: "Your OneProfile password was reset, which signed out every computer and phone. Sign in again.",
-  account_deleted: "This OneProfile account was deleted.",
+  signed_out: mark("Your OneProfile password was reset, which signed out every computer and phone. Sign in again."),
+  account_deleted: mark("This OneProfile account was deleted."),
 };
 
 /** The sign-in ended on the phone: the service refused its refresh (it expired, or was revoked). */
-const ENDED_HERE = "Your sign-in on this phone ended. Sign in again.";
+const ENDED_HERE = msg("Your sign-in on this phone ended. Sign in again.");
 
 /** How long a command waits for the computer's answer. */
 const ANSWER_MS = 30_000;
@@ -120,17 +121,17 @@ export class Link {
    */
   async pairWith(typed: string): Promise<PhonePair> {
     const code = readPairingCode(typed);
-    if (!code) throw new Error("The code is the 8 letters and numbers your computer shows, like K7QM-3XRD.");
+    if (!code) throw new Error(msg("The code is the 8 letters and numbers your computer shows, like K7QM-3XRD."));
     let offer: { pairing: { pairId: string; key: string; proof: string; computer: { label?: string; platform?: string } } };
     try {
       offer = await this.call("GET", "/phone/app/pairing");
     } catch (err) {
-      if (err instanceof PhoneApiError && err.code === "no_pairing") throw new Error("Your computer isn't showing a code now. In OneProfile on your computer, open the Phone card and choose Pair a phone.");
+      if (err instanceof PhoneApiError && err.code === "no_pairing") throw new Error(msg("Your computer isn't showing a code now. In OneProfile on your computer, open the Phone card and choose Pair a phone."));
       throw err;
     }
     const { pairId, key: computerKey, proof, computer } = offer.pairing;
     const secret = await codeKey(code, pairId);
-    if (!(await proofHolds(secret, computerProofOf(pairId, computerKey), proof))) throw new Error("That code doesn't match the one your computer shows. Check it and try again.");
+    if (!(await proofHolds(secret, computerProofOf(pairId, computerKey), proof))) throw new Error(msg("That code doesn't match the one your computer shows. Check it and try again."));
     const mine = await newPairingKeys();
     const keys = await pairKeysOf(mine, computerKey, pairId, secret, computerKey, mine.publicKey);
     await this.call("POST", "/phone/app/pairing", { pairId, key: mine.publicKey, proof: await proofOf(secret, phoneProofOf(pairId, computerKey, mine.publicKey)), label: phoneKind(), platform: phonePlatform() });
@@ -150,7 +151,7 @@ export class Link {
         if (!(err instanceof PhoneApiError && err.code === "not_paired")) throw err;
       }
     }
-    throw new Error("Your computer didn't finish pairing. Check its Phone card, and pair again.");
+    throw new Error(msg("Your computer didn't finish pairing. Check its Phone card, and pair again."));
   }
 
   /** Listens on the relay, while paired. */
@@ -213,7 +214,7 @@ export class Link {
 
   /** Sends `command` to the computer: how many of its connections it reached (none: it isn't connected). */
   async send(command: PhoneCommand, id = newMessageId()): Promise<number> {
-    if (!this.pair) throw new Error("This phone isn't paired with a computer.");
+    if (!this.pair) throw new Error(msg("This phone isn't paired with a computer."));
     const box = await seal((await this.boxKeys()).p2c, this.pair.pairId, "p2c", { ...command, id });
     return (await this.call<{ delivered: number }>("POST", "/phone/app/send", { box })).delivered;
   }
@@ -224,16 +225,16 @@ export class Link {
     const answer = new Promise<DoneMessage | PlanMessage>((resolve, reject) => {
       this.waiting.set(id, resolve);
       setTimeout(() => {
-        if (this.waiting.delete(id)) reject(new Error("Your computer didn't answer. Check that OneProfile is open on it."));
+        if (this.waiting.delete(id)) reject(new Error(msg("Your computer didn't answer. Check that OneProfile is open on it.")));
       }, ANSWER_MS);
     });
     if (!(await this.send(command, id))) {
       this.waiting.delete(id);
-      throw new Error("Your computer isn't connected. Open OneProfile on it, signed in to this account.");
+      throw new Error(msg("Your computer isn't connected. Open OneProfile on it, signed in to this account."));
     }
     const reply = await answer;
-    if (reply.t === "done" && !reply.ok) throw new Error(reply.error ?? "Your computer couldn't do that.");
-    if (reply.t === "plan" && !reply.plan) throw new Error(reply.error ?? "Your computer couldn't plan that run.");
+    if (reply.t === "done" && !reply.ok) throw new Error(reply.error ?? msg("Your computer couldn't do that."));
+    if (reply.t === "plan" && !reply.plan) throw new Error(reply.error ?? msg("Your computer couldn't plan that run."));
     return reply;
   }
 

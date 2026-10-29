@@ -143,6 +143,9 @@ const api: Api = {
   setEditing: (editing) => ipcRenderer.send("profile:editing", editing),
   getTheme: () => ipcRenderer.invoke("theme:get"),
   setTheme: (theme) => ipcRenderer.invoke("theme:set", theme),
+  // Asked once, as the sidebar loads, before anything of it is drawn in it.
+  language: ipcRenderer.sendSync("language:get"),
+  setLanguage: (language) => ipcRenderer.invoke("language:set", language),
   getImproveSites: () => ipcRenderer.invoke("improve-sites:get"),
   setImproveSites: (on) => ipcRenderer.invoke("improve-sites:set", on),
   warnings: () => ipcRenderer.invoke("app:warnings"),

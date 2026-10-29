@@ -1,3 +1,4 @@
+import { msg } from "../../shared/i18n";
 import { DEEP } from "../cdp";
 
 /**
@@ -96,15 +97,15 @@ function firstSaying(texts: readonly string[], res: readonly RegExp[]): string {
  * step's checkboxes on screen, by their name and PageField.haystack). Empty when nothing says so.
  */
 export function testStopReason(step: GuardedStep, wording: StepWording, button: string, boxes: ReadonlyArray<{ name: string; haystack: string }> = []): string {
-  if (step === "prequal" && CHECK_BUTTON.test(button)) return `its button "${button}" names the check`;
-  if (step === "quote" && QUOTE_BUTTON.test(button)) return `its button "${button}" shows the quote`;
+  if (step === "prequal" && CHECK_BUTTON.test(button)) return msg("its button \"{button}\" names the check", { button });
+  if (step === "quote" && QUOTE_BUTTON.test(button)) return msg("its button \"{button}\" shows the quote", { button });
   const box = boxes.find((b) => CHECK_CONSENT_BOX.test(b.haystack));
-  if (box) return `it holds the box "${box.name.slice(0, 120)}", which agrees to a credit or consumer report`;
+  if (box) return msg("it holds the box \"{box}\", which agrees to a credit or consumer report", { box: box.name.slice(0, 120) });
   const quote = step !== "prequal";
   const said = firstSaying(wording.lines, [...SENDS_CHECK, DISCLOSURE_NAME, ...(quote ? SENDS_QUOTE : [])]);
-  if (said) return `it says "${said}"`;
+  if (said) return msg("it says \"{said}\"", { said });
   const behind = firstSaying(wording.behind, [...SENDS_CHECK, DISCLOSURE_NAME]);
-  return behind ? `it holds "${behind}" behind a link or button` : "";
+  return behind ? msg("it holds \"{said}\" behind a link or button", { said: behind }) : "";
 }
 
 /**

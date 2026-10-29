@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { YoloRun } from "../shared/types";
@@ -137,10 +138,10 @@ export function sealUserData(userData: string, vault: Vault, customer: boolean):
       } catch (err) {
         console.error("Could not back up the results before sealing them; they stay as they are", err);
         rmSync(`${backup}.partial`, { recursive: true, force: true });
-        return [`Your saved outcomes couldn't be encrypted yet (${err instanceof Error ? err.message : String(err)}), so they stay as they were. The app tries again at its next start.`];
+        return [msg("Your saved outcomes couldn't be encrypted yet ({problem}), so they stay as they were. The app tries again at its next start.", { problem: err instanceof Error ? err.message : String(err) })];
       }
       for (const { file, kind } of found) {
-        const setAside = (name: string) => notices.push(`An older copy of ${path.basename(file)} couldn't be read. It is kept, encrypted, as ${name}.`);
+        const setAside = (name: string) => notices.push(msg("An older copy of {file} couldn't be read. It is kept, encrypted, as {kept}.", { file: path.basename(file), kept: name }));
         try {
           // The plaintext file's lock, which the stores and older versions hold as they write it.
           updateShared(plainOf(file), () => {
@@ -151,7 +152,7 @@ export function sealUserData(userData: string, vault: Vault, customer: boolean):
               // A sealed copy that can't be opened is kept as it is, and the plaintext sealed in its place.
               const aside = `${file}.unreadable-${Date.now()}`;
               renameSync(file, aside);
-              notices.push(`${path.basename(file)} couldn't be read, so it was made again from an older copy. The one that couldn't be read is kept as ${path.basename(aside)}.`);
+              notices.push(msg("{file} couldn't be read, so it was made again from an older copy. The one that couldn't be read is kept as {kept}.", { file: path.basename(file), kept: path.basename(aside) }));
               readResult(file, vault, kind, { setAside });
             }
           });
@@ -162,7 +163,7 @@ export function sealUserData(userData: string, vault: Vault, customer: boolean):
       }
       for (const { plain, sealed } of asides) sealAside(plain, sealed, vault);
       if (!plaintextResults(userData, vault).length && !plaintextAsides(userData).length) rmSync(backup, { recursive: true, force: true });
-      else notices.push("Some of your saved outcomes couldn't be encrypted yet, so they stay as they were. The app tries again at its next start.");
+      else notices.push(msg("Some of your saved outcomes couldn't be encrypted yet, so they stay as they were. The app tries again at its next start."));
       return notices;
     },
     // Each file is sealed with its own lock held, so a start that waited this long goes on beside the other.

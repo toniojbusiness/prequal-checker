@@ -1,4 +1,5 @@
-import { claimRefusal, countdown, dollars, type PlanAction, type PlanStatus, planStatus, REFERRAL_CREDIT, REPLACE_PERSON, replaceQuestion, SWITCH_ACTIONS, termLines } from "../shared/plan";
+import { claimRefusal, countdown, dollars, type PlanAction, type PlanStatus, planStatus, REFERRAL_CREDIT, REPLACE_PERSON, replaceQuestion, switchActions, termLines } from "../shared/plan";
+import { t, tf, formatDate, localize, tn, tr } from "../shared/i18n";
 import type { Api, AuthView, BackendStatus, DeviceRow, DevicesView, EmailChangeStep, ImproveSitesView, PlanView, ProfileClaimView, RewardsView, RunPaymentView, SessionView, SwitchQuoteView, UpgradeView } from "../shared/types";
 import { computerName } from "./session";
 
@@ -203,7 +204,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
    * what it says in its place ("Subscriptions open soon").
    */
   function upgradeButton(action: PlanAction, kind: "primary" | "secondary" | "link"): HTMLElement {
-    if (upgrade && !upgrade.open) return h("span", { className: "status-soon", textContent: upgrade.message ?? "Subscriptions open soon" });
+    if (upgrade && !upgrade.open) return h("span", { className: "status-soon", textContent: upgrade.message ? localize(upgrade.message) : t("Subscriptions open soon") });
     const b = button(kind, action.label, () => {
       if (!upgrade?.open) return;
       b.disabled = true;
@@ -222,7 +223,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     });
     if (action.detail) {
       b.title = action.detail;
-      b.setAttribute("aria-label", `${action.label}: ${action.detail}`);
+      b.setAttribute("aria-label", t("{action}: {detail}", { action: action.label, detail: action.detail }));
     }
     // Pro's Switch to the other interval: its amounts asked again as the pointer or focus comes to it, so they are this minute's when it is clicked.
     if (action.kind === "switch" && action.interval && plan?.plan === "pro") {
@@ -264,25 +265,25 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (view?.email) render();
   }
 
-  const platformName = (platform: string) => (platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : "A computer");
+  const platformName = (platform: string) => (platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : t("A computer"));
   const nameOf = (row: DeviceRow) => row.label || platformName(row.platform);
-  const shortDate = (iso: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null);
+  const shortDate = (iso: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? formatDate(new Date(iso), { month: "short", day: "numeric" }) : null);
   /** When a computer was last signed in or started, by the day: "last used today", "last used Oct 12". */
-  const lastUsed = (iso: string | null) => (!shortDate(iso) ? "in use" : new Date(iso!).toDateString() === new Date().toDateString() ? "last used today" : `last used ${shortDate(iso)}`);
-  const planName = () => (plan?.role === "owner" ? "account" : plan?.plan === "pro" ? "Pro plan" : plan?.plan === "run" ? "Run plan" : plan?.plan === "business" ? "Business plan" : "plan");
-  const computers = (n: number) => `${n} computer${n === 1 ? "" : "s"}`;
+  const lastUsed = (iso: string | null) => (!shortDate(iso) ? t("in use") : new Date(iso!).toDateString() === new Date().toDateString() ? t("last used today") : t("last used {day}", { day: shortDate(iso)! }));
+  const planName = () => (plan?.role === "owner" ? t("account") : plan?.plan === "pro" ? t("Pro plan") : plan?.plan === "run" ? t("Run plan") : plan?.plan === "business" ? t("Business plan") : t("plan"));
+  const computers = (n: number) => tn(n, "{n} computer", "{n} computers");
 
   /** The line under the plan's: this computer among the account's, and Manage, which opens them. */
   function devicesLine(): HTMLElement | null {
-    if (devices?.state !== "active") return devices?.problem ? h("p", { className: "account-line offline", textContent: devices.problem }) : null;
+    if (devices?.state !== "active") return devices?.problem ? h("p", { className: "account-line offline", textContent: localize(devices.problem) }) : null;
     const limits = devices.limits;
-    const manage = button("link", managing ? "Done" : "Manage", () => {
+    const manage = button("link", managing ? t("Done") : t("Manage"), () => {
       managing = !managing;
       confirming = null;
       render();
     });
     manage.setAttribute("aria-expanded", String(managing));
-    const count = !limits ? "This computer is on your account" : limits.maxDevices === null ? `This computer · ${computers(limits.used)}` : `This computer · ${limits.used} of ${computers(limits.maxDevices)}`;
+    const count = !limits ? t("This computer is on your account") : limits.maxDevices === null ? t("This computer · {computers}", { computers: computers(limits.used) }) : tn(limits.maxDevices, "This computer · {used} of {n} computer", "This computer · {used} of {n} computers", { used: limits.used });
     return h("p", { className: "account-devices" }, h("span", { textContent: count }), manage);
   }
 
@@ -290,22 +291,22 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   function deviceList(): HTMLElement[] {
     if (!devices) return [];
     const rows = devices.devices.map((row) => {
-      const detail = row.current ? "this computer" : row.status === "PENDING" ? "not set up yet" : lastUsed(row.lastSeenAt);
+      const detail = row.current ? t("this computer") : row.status === "PENDING" ? t("not set up yet") : lastUsed(row.lastSeenAt);
       const item = h(
         "li",
         { className: "device" },
         h("span", { className: "device-text" }, h("span", { className: "device-name", textContent: nameOf(row), title: nameOf(row) }), h("span", { className: "device-detail", textContent: `${platformName(row.platform)} · ${detail}` })),
-        ...(row.current || confirming === row.installationId ? [] : [button("link danger", "Remove", () => { confirming = row.installationId; render(); })]),
+        ...(row.current || confirming === row.installationId ? [] : [button("link danger", t("Remove"), () => { confirming = row.installationId; render(); })]),
       );
       if (row.current) item.classList.add("current");
       return confirming === row.installationId ? [item, removal(row)] : [item];
     });
     const limits = devices.limits;
     const swaps = !limits ? null : limits.swapsLeft === null || limits.swapsPer30Days === null
-      ? "Your account has no limit on computers, removals or profiles."
+      ? t("Your account has no limit on computers, removals or profiles.")
       : limits.swapsLeft > 0
-        ? `${limits.swapsLeft} of ${limits.swapsPer30Days} removals left in the last 30 days.`
-        : `No removals left in the last 30 days${shortDate(limits.nextSwapAt) ? `: the next is free on ${shortDate(limits.nextSwapAt)}` : ""}.`;
+        ? tn(limits.swapsPer30Days, "{left} of {n} removal left in the last 30 days.", "{left} of {n} removals left in the last 30 days.", { left: limits.swapsLeft })
+        : shortDate(limits.nextSwapAt) ? t("No removals left in the last 30 days: the next is free on {day}.", { day: shortDate(limits.nextSwapAt)! }) : t("No removals left in the last 30 days.");
     // A removal being asked about says the removals left itself.
     const asking = devices.devices.some((row) => row.installationId === confirming && row.status !== "PENDING");
     return [h("ul", { className: "devices" }, ...rows.flat()), ...(swaps && !asking ? [h("p", { className: "account-line", textContent: swaps })] : [])];
@@ -315,13 +316,13 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   function removal(row: DeviceRow): HTMLElement {
     const name = nameOf(row);
     const limits = devices?.limits;
-    const left = limits && limits.swapsPer30Days !== null && limits.swapsLeft !== null ? `Your ${planName()} allows ${limits.swapsPer30Days} removal${limits.swapsPer30Days === 1 ? "" : "s"} every 30 days, and you have ${limits.swapsLeft} left.` : "";
+    const left = limits && limits.swapsPer30Days !== null && limits.swapsLeft !== null ? tn(limits.swapsPer30Days, "Your {plan} allows {n} removal every 30 days, and you have {left} left.", "Your {plan} allows {n} removals every 30 days, and you have {left} left.", { plan: planName(), left: limits.swapsLeft }) : "";
     const message = row.status === "PENDING"
-      ? `Remove ${name}? It was never set up, so removing it doesn't count against your removals.`
-      : `Remove ${name}? It's signed out of OneProfile at once, and can come back only by signing in again. ${left}`;
+      ? t("Remove {computer}? It was never set up, so removing it doesn't count against your removals.", { computer: name })
+      : `${t("Remove {computer}? It's signed out of OneProfile at once, and can come back only by signing in again.", { computer: name })} ${left}`;
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
-    const back = button("secondary", "Cancel", () => { confirming = null; render(); });
-    const go = h("button", { className: "secondary danger", type: "button", textContent: "Remove" });
+    const back = button("secondary", t("Cancel"), () => { confirming = null; render(); });
+    const go = h("button", { className: "secondary danger", type: "button", textContent: t("Remove") });
     go.addEventListener("click", () => {
       go.disabled = true;
       back.disabled = true;
@@ -340,7 +341,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         },
       );
     });
-    return h("li", { className: "device-confirm", role: "group", ariaLabel: `Remove ${name}` }, h("p", { textContent: message.trim() }), problem, h("div", { className: "account-actions" }, back, go));
+    return h("li", { className: "device-confirm", role: "group", ariaLabel: t("Remove {computer}", { computer: name }) }, h("p", { textContent: message.trim() }), problem, h("div", { className: "account-actions" }, back, go));
   }
 
   /** What this computer needs of the card, for a signed-in account: a computer removed for it; or the line and, managing, the list. */
@@ -348,10 +349,12 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (!devices) return [];
     if (devices.state === "limit") {
       const max = devices.limits?.maxDevices;
-      const words = max === undefined || max === null ? "All the computers your plan allows are in use." : `Your ${planName()} allows ${computers(max)}, and ${max === 1 ? "it's" : "they're"} in use.`;
+      const known = max !== undefined && max !== null;
+      const words = !known ? t("All the computers your plan allows are in use.") : tn(max, "Your {plan} allows {n} computer, and it's in use.", "Your {plan} allows {n} computers, and they're in use.", { plan: planName() });
       // Run's 1 computer: Pro has 2.
-      const more = plan?.plan === "run" ? [h("div", { className: "account-actions" }, upgradeButton(SWITCH_ACTIONS.pro, "primary"))] : [];
-      return [panel("warn", "Computer limit reached", null, panelText(`${words} To use OneProfile on this one, remove ${max === 1 ? "it" : "one of them"} below.${more.length ? " Or switch to Pro for 2 computers." : ""}`), ...more), ...deviceList()];
+      const more = plan?.plan === "run" ? [h("div", { className: "account-actions" }, upgradeButton(switchActions().pro, "primary"))] : [];
+      const remove = known && max === 1 ? t("To use OneProfile on this one, remove it below.") : t("To use OneProfile on this one, remove one of them below.");
+      return [panel("warn", t("Computer limit reached"), null, panelText([words, remove, ...(more.length ? [t("Or switch to Pro for 2 computers.")] : [])].join(" ")), ...more), ...deviceList()];
     }
     const line = devicesLine();
     return [...(line ? [line] : []), ...(managing ? deviceList() : [])];
@@ -362,15 +365,15 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   /** The session on another computer, its screen closed: which, and Use it here instead, which opens the screen again. */
   function sessionLine(): HTMLElement | null {
     if (!sessionElsewhere() || session?.screen) return null;
-    const words = session?.state === "taken-over" ? `Moved to ${computerName(session)}` : `In use on ${computerName(session!)}`;
-    return h("p", { className: "account-session" }, h("span", { textContent: words, title: words }), button("link", "Use it here instead", () => void api.showSession()));
+    const words = session?.state === "taken-over" ? t("Moved to {computer}", { computer: computerName(session) }) : t("In use on {computer}", { computer: computerName(session!) });
+    return h("p", { className: "account-session" }, h("span", { textContent: words, title: words }), button("link", t("Use it here instead"), () => void api.showSession()));
   }
 
   /** A run that couldn't be paid for: what happened, and Update card (the portal) or Confirm payment (Stripe's page for the run). */
   function paymentPanel(): HTMLElement | null {
     if (!payment) return null;
-    const action = payment.action === "confirm-payment" ? { kind: "confirm-payment" as const, label: "Confirm payment" } : { kind: "update-card" as const, label: "Update card" };
-    return panel(payment.kind === "authentication" ? "warn" : "danger", payment.title, null, panelText(payment.text), h("div", { className: "account-actions" }, upgradeButton(action, "primary")));
+    const action = payment.action === "confirm-payment" ? { kind: "confirm-payment" as const, label: t("Confirm payment") } : { kind: "update-card" as const, label: t("Update card") };
+    return panel(payment.kind === "authentication" ? "warn" : "danger", localize(payment.title), null, panelText(localize(payment.text)), h("div", { className: "account-actions" }, upgradeButton(action, "primary")));
   }
 
   /**
@@ -380,22 +383,21 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
    */
   function claimLine(): HTMLElement | null {
     if (!claim) return null;
-    // Profiles, as the plans' buttons count them.
-    const profiles = (n: number) => `${n} profile${n === 1 ? "" : "s"}`;
     if (claim.included) {
-      const swapped = claim.change === "swapped" ? ` · swapped in${typeof claim.swapsLeft === "number" ? `, ${claim.swapsLeft} swap${claim.swapsLeft === 1 ? "" : "s"} left` : ""}` : "";
-      const text = claim.max === null ? `${claim.profile}: ${profiles(claim.used)} on your account` : `${claim.profile}: ${claim.used} of ${profiles(claim.max)} on your plan${swapped}`;
+      const swapped = claim.change !== "swapped" ? "" : typeof claim.swapsLeft === "number" ? ` · ${tn(claim.swapsLeft, "swapped in, {n} swap left", "swapped in, {n} swaps left")}` : ` · ${t("swapped in")}`;
+      const text = claim.max === null ? tn(claim.used, "{profile}: {n} profile on your account", "{profile}: {n} profiles on your account", { profile: claim.profile })
+        : `${tn(claim.max, "{profile}: {used} of {n} profile on your plan", "{profile}: {used} of {n} profiles on your plan", { profile: claim.profile, used: claim.used })}${swapped}`;
       return h("p", { className: "account-plan", textContent: text });
     }
     const shown = claim;
     const canSwap = !!shown.profileId && shown.replaceable === true && shown.swapsLeft !== 0;
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
     if (!replacing) {
-      const actions = canSwap ? [h("div", { className: "account-actions" }, button("primary", REPLACE_PERSON, () => { replacing = true; render(); }))] : [];
-      return panel("warn", `${shown.profile} isn't covered`, null, panelText(claimRefusal(shown)), ...actions);
+      const actions = canSwap ? [h("div", { className: "account-actions" }, button("primary", tr(REPLACE_PERSON), () => { replacing = true; render(); }))] : [];
+      return panel("warn", t("{profile} isn't covered", { profile: shown.profile }), null, panelText(claimRefusal(shown)), ...actions);
     }
-    const back = button("secondary", "Cancel", () => { replacing = false; render(); });
-    const go = h("button", { className: "primary", type: "button", textContent: "Replace" });
+    const back = button("secondary", t("Cancel"), () => { replacing = false; render(); });
+    const go = h("button", { className: "primary", type: "button", textContent: t("Replace") });
     go.addEventListener("click", () => {
       go.disabled = true;
       back.disabled = true;
@@ -413,7 +415,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         },
       );
     });
-    return panel("warn", REPLACE_PERSON, null, panelText(replaceQuestion(shown)), problem, h("div", { className: "account-actions" }, back, go));
+    return panel("warn", tr(REPLACE_PERSON), null, panelText(replaceQuestion(shown)), problem, h("div", { className: "account-actions" }, back, go));
   }
 
   /**
@@ -425,7 +427,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     if (!referral) return [];
     const parts: HTMLElement[] = [];
     if (referral.link) {
-      const copy = button("link", copied ? "Copied" : "Copy link", () => {
+      const copy = button("link", copied ? t("Copied") : t("Copy link"), () => {
         void api.copyReferralLink().then((done) => {
           copied = done;
           render();
@@ -435,27 +437,26 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
           }, 3000);
         });
       });
-      copy.setAttribute("aria-label", `Copy your referral link, ${referral.link}`);
-      parts.push(h("p", { className: "account-devices account-referral" }, h("span", { textContent: "Your referral link", title: referral.link }), copy));
-    } else parts.push(h("p", { className: "account-devices account-referral" }, h("span", { textContent: `Your referral code · ${referral.code}` })));
-    const friends = (n: number) => `${n} friend${n === 1 ? "" : "s"}`;
+      copy.setAttribute("aria-label", t("Copy your referral link, {link}", { link: referral.link }));
+      parts.push(h("p", { className: "account-devices account-referral" }, h("span", { textContent: t("Your referral link"), title: referral.link }), copy));
+    } else parts.push(h("p", { className: "account-devices account-referral" }, h("span", { textContent: t("Your referral code · {code}", { code: referral.code }) })));
     const earned = referral.earnedCents
       ? referral.creditCents
-        ? `${dollars(referral.creditCents, true)} credit left · ${friends(referral.referrals)} referred`
-        : `${dollars(referral.earnedCents, true)} in credits used · ${friends(referral.referrals)} referred`
-      : `Get ${REFERRAL_CREDIT} off when a friend joins with it and pays.`;
+        ? tn(referral.referrals, "{amount} credit left · {n} friend referred", "{amount} credit left · {n} friends referred", { amount: dollars(referral.creditCents, true) })
+        : tn(referral.referrals, "{amount} in credits used · {n} friend referred", "{amount} in credits used · {n} friends referred", { amount: dollars(referral.earnedCents, true) })
+      : t("Get {amount} off when a friend joins with it and pays.", { amount: dollars(Number(REFERRAL_CREDIT.slice(1)) * 100, true) });
     const line = h("p", { className: "account-line", textContent: earned });
-    if (referral.creditCents) line.title = "Taken off your next runs before they're charged, or your next invoice";
+    if (referral.creditCents) line.title = t("Taken off your next runs before they're charged, or your next invoice");
     parts.push(line);
-    if (rewards?.canEnterCode) parts.push(entering === "referral" ? codeForm("referral") : h("p", { className: "account-line" }, button("link", "Have a referral code?", () => ask("referral"))));
+    if (rewards?.canEnterCode) parts.push(entering === "referral" ? codeForm("referral") : h("p", { className: "account-line" }, button("link", t("Have a referral code?"), () => ask("referral"))));
     return parts;
   }
 
   /** On OneProfile Run: the promo code its runs are charged with, and what it takes off; or, with none, Have a promo code?. */
   function promotionParts(): HTMLElement[] {
-    if (rewards?.promotion) return [h("p", { className: "account-line account-promotion", textContent: `Promo ${rewards.promotion.code}: ${rewards.promotion.words}` })];
+    if (rewards?.promotion) return [h("p", { className: "account-line account-promotion", textContent: t("Promo {code}: {what}", { code: rewards.promotion.code, what: localize(rewards.promotion.words) }) })];
     if (!rewards?.canRedeem || plan?.plan !== "run") return [];
-    return [entering === "promotion" ? codeForm("promotion") : h("p", { className: "account-line" }, button("link", "Have a promo code?", () => ask("promotion")))];
+    return [entering === "promotion" ? codeForm("promotion") : h("p", { className: "account-line" }, button("link", t("Have a promo code?"), () => ask("promotion")))];
   }
 
   /** Opens the code `kind` under its line, its field ready to type in. */
@@ -468,15 +469,15 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
 
   /** A friend's referral code or a promo code, asked under its line: Apply sends it, Cancel closes it; what was wrong is said in it. */
   function codeForm(kind: "referral" | "promotion"): HTMLElement {
-    const label = kind === "referral" ? "Friend's referral code" : "Promo code";
+    const label = kind === "referral" ? t("Friend's referral code") : t("Promo code");
     const input = h("input", { name: `${kind}-code`, value: typed, autocomplete: "off", spellcheck: false, maxLength: kind === "referral" ? 12 : 20, placeholder: kind === "referral" ? "K7Q2M9XD" : "SPRING20", ariaLabel: label });
     input.addEventListener("input", () => (typed = input.value));
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
-    const back = button("secondary", "Cancel", () => {
+    const back = button("secondary", t("Cancel"), () => {
       entering = null;
       render();
     });
-    const go = h("button", { className: "primary", type: "submit", textContent: "Apply" });
+    const go = h("button", { className: "primary", type: "submit", textContent: t("Apply") });
     const el = h("form", { className: "account-code", noValidate: true, ariaLabel: label }, h("label", { className: "field" }, h("span", { textContent: label }), input), problem, h("div", { className: "account-actions" }, back, go));
     el.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -486,7 +487,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       }
       go.disabled = true;
       back.disabled = true;
-      go.textContent = "Applying…";
+      go.textContent = t("Applying…");
       (kind === "referral" ? api.enterReferralCode(input.value) : api.redeemPromotion(input.value)).then(
         (next) => {
           const took = kind === "referral" ? !next.canEnterCode && !!next.referredBy : !!next.promotion;
@@ -498,14 +499,14 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
           rewards = next;
           go.disabled = false;
           back.disabled = false;
-          go.textContent = "Apply";
+          go.textContent = t("Apply");
           problem.hidden = false;
-          problem.textContent = next.notice ?? "That code couldn't be applied.";
+          problem.textContent = next.notice ? localize(next.notice) : t("That code couldn't be applied.");
         },
         (err) => {
           go.disabled = false;
           back.disabled = false;
-          go.textContent = "Apply";
+          go.textContent = t("Apply");
           problem.hidden = false;
           problem.textContent = cleanError(err);
         },
@@ -533,7 +534,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   /** The account's email, with Change email (while its panel is closed); the panel under it while open. */
   function emailParts(): HTMLElement[] {
     const email = view?.email ?? "";
-    const change = emailPanel ? [] : [button("link", "Change email", () => openEmailPanel())];
+    const change = emailPanel ? [] : [button("link", t("Change email"), () => openEmailPanel())];
     const row = h("p", { className: "account-devices account-email-row" }, h("span", { className: "account-email", textContent: email, title: email }), ...change);
     return [row, ...(emailPanel ? [emailPanel] : [])];
   }
@@ -573,23 +574,23 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
    * the address filled in, where a new code needs the password again ("password").
    */
   function emailStartForm(step: EmailChangeStep | null): HTMLElement {
-    const address = h("input", { type: "email", name: "new-email", autocomplete: "email", spellcheck: false, value: step?.email ?? "", ariaLabel: "New email" });
-    const password = h("input", { type: "password", name: "email-password", autocomplete: "current-password", ariaLabel: "Your password" });
-    const code = h("input", { name: "email-authenticator", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, className: "code-input", placeholder: "6-digit code", ariaLabel: "Authenticator code" });
-    const codeField = h("label", { className: "field", hidden: step?.kind !== "authenticator" }, h("span", { textContent: "Authenticator code" }), code);
+    const address = h("input", { type: "email", name: "new-email", autocomplete: "email", spellcheck: false, value: step?.email ?? "", ariaLabel: t("New email") });
+    const password = h("input", { type: "password", name: "email-password", autocomplete: "current-password", ariaLabel: t("Your password") });
+    const code = h("input", { name: "email-authenticator", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, className: "code-input", placeholder: t("6-digit code"), ariaLabel: t("Authenticator code") });
+    const codeField = h("label", { className: "field", hidden: step?.kind !== "authenticator" }, h("span", { textContent: t("Authenticator code") }), code);
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
-    const back = button("secondary", "Cancel", () => cancelEmail());
-    const go = h("button", { className: "primary", type: "submit", textContent: "Send code" });
+    const back = button("secondary", t("Cancel"), () => cancelEmail());
+    const go = h("button", { className: "primary", type: "submit", textContent: t("Send code") });
     const words = step?.kind === "password"
-      ? `To send a new code to ${step.email}, enter your password again.`
-      : "We'll email a code to the new address. Your email stays as it is until you enter the code.";
+      ? t("To send a new code to {email}, enter your password again.", { email: step.email })
+      : t("We'll email a code to the new address. Your email stays as it is until you enter the code.");
     const el = h(
       "form",
-      { className: "account-code account-email-change", noValidate: true, ariaLabel: "Change your email" },
-      h("p", { className: "account-subhead", textContent: "Change your email" }),
+      { className: "account-code account-email-change", noValidate: true, ariaLabel: t("Change your email") },
+      h("p", { className: "account-subhead", textContent: t("Change your email") }),
       h("p", { className: "account-line", textContent: words }),
-      h("label", { className: "field" }, h("span", { textContent: "New email" }), address),
-      h("label", { className: "field" }, h("span", { textContent: "Your password" }), password),
+      h("label", { className: "field" }, h("span", { textContent: t("New email") }), address),
+      h("label", { className: "field" }, h("span", { textContent: t("Your password") }), password),
       codeField,
       problem,
       h("div", { className: "account-actions" }, back, go),
@@ -603,18 +604,18 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       }
       go.disabled = true;
       back.disabled = true;
-      go.textContent = "Sending…";
+      go.textContent = t("Sending…");
       problem.hidden = true;
       api.startEmailChange(address.value, password.value, codeField.hidden ? "" : code.value).then(
         (next) => {
           go.disabled = false;
           back.disabled = false;
-          go.textContent = "Send code";
+          go.textContent = t("Send code");
           if (next.emailChange?.kind === "authenticator") {
             view = next;
             codeField.hidden = false;
             problem.hidden = false;
-            problem.textContent = "Enter the code from your authenticator app too.";
+            problem.textContent = t("Enter the code from your authenticator app too.");
             code.focus();
             return;
           }
@@ -623,7 +624,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         (err) => {
           go.disabled = false;
           back.disabled = false;
-          go.textContent = "Send code";
+          go.textContent = t("Send code");
           problem.hidden = false;
           problem.textContent = cleanError(err);
         },
@@ -634,19 +635,19 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
 
   /** The code emailed to the new address: Change email makes it the account's; Send a new code emails another (the one before stops working). */
   function emailCodeForm(step: Extract<EmailChangeStep, { kind: "code" }>): HTMLElement {
-    const code = h("input", { name: "email-code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, className: "code-input", placeholder: "6-digit code", ariaLabel: "Code" });
+    const code = h("input", { name: "email-code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, className: "code-input", placeholder: t("6-digit code"), ariaLabel: t("Code") });
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
     const said = h("p", { className: "account-line", role: "status", hidden: !emailSaid, textContent: emailSaid ?? "" });
-    const back = button("secondary", "Cancel", () => cancelEmail());
-    const go = h("button", { className: "primary", type: "submit", textContent: "Change email" });
-    const resend = button("link", "send a new code", () => {
+    const back = button("secondary", t("Cancel"), () => cancelEmail());
+    const go = h("button", { className: "primary", type: "submit", textContent: t("Change email") });
+    const resend = button("link", t("send a new code"), () => {
       resend.disabled = true;
       problem.hidden = true;
       api.resendEmailCode().then(
         (next) => {
           resend.disabled = false;
           if (next.emailChange?.kind === "code") {
-            emailSaid = "A new code is on its way. The one before no longer works.";
+            emailSaid = t("A new code is on its way. The one before no longer works.");
             said.textContent = emailSaid;
             said.hidden = false;
           }
@@ -661,11 +662,11 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     });
     const el = h(
       "form",
-      { className: "account-code account-email-change", noValidate: true, ariaLabel: "Enter the code emailed to your new address" },
-      h("p", { className: "account-subhead", textContent: "Check your email" }),
-      h("p", { className: "account-line", textContent: `Enter the 6-digit code we emailed to ${step.email}. Until you do, you sign in with your current email.` }),
-      h("label", { className: "field" }, h("span", { textContent: "Code" }), code),
-      h("p", { className: "account-line account-resend" }, h("span", { textContent: "Didn't get it? Check your spam folder, or " }), resend),
+      { className: "account-code account-email-change", noValidate: true, ariaLabel: t("Enter the code emailed to your new address") },
+      h("p", { className: "account-subhead", textContent: t("Check your email") }),
+      h("p", { className: "account-line", textContent: t("Enter the 6-digit code we emailed to {email}. Until you do, you sign in with your current email.", { email: step.email }) }),
+      h("label", { className: "field" }, h("span", { textContent: t("Code") }), code),
+      h("p", { className: "account-line account-resend" }, ...tf<Node>("Didn't get it? Check your spam folder, or {resend}", { resend })),
       said,
       problem,
       h("div", { className: "account-actions" }, back, go),
@@ -678,14 +679,14 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       }
       go.disabled = true;
       back.disabled = true;
-      go.textContent = "Changing…";
+      go.textContent = t("Changing…");
       problem.hidden = true;
       api.confirmEmailChange(code.value).then(
         (next) => showEmailStep(next),
         (err) => {
           go.disabled = false;
           back.disabled = false;
-          go.textContent = "Change email";
+          go.textContent = t("Change email");
           problem.hidden = false;
           problem.textContent = cleanError(err);
         },
@@ -709,17 +710,18 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
    * first; what Download said under it.
    */
   function dataParts(): HTMLElement[] {
-    const download = button("link", downloading ? "Downloading…" : "Download", () => {
+    const download = button("link", downloading ? t("Downloading…") : t("Download"), () => {
       downloading = true;
       dataSaid = null;
       render();
       api.downloadAccountData().then(
         (saved) => {
           downloading = false;
-          dataSaid = saved ? { text: `Saved ${saved.file}.`, error: false } : null;
+          const text = saved ? t("Saved {file}.", { file: saved.file }) : "";
+          dataSaid = saved ? { text, error: false } : null;
           render();
           if (saved) setTimeout(() => {
-            if (dataSaid?.text !== `Saved ${saved.file}.`) return;
+            if (dataSaid?.text !== text) return;
             dataSaid = null;
             if (view?.email) render();
           }, 10_000);
@@ -732,15 +734,15 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       );
     });
     download.disabled = downloading;
-    download.setAttribute("aria-label", "Download your data: everything OneProfile's servers hold about your account, as a file");
-    const remove = plan?.role === "owner" || deletePanel ? [] : [button("link danger", "Delete account", () => {
+    download.setAttribute("aria-label", t("Download your data: everything OneProfile's servers hold about your account, as a file"));
+    const remove = plan?.role === "owner" || deletePanel ? [] : [button("link danger", t("Delete account"), () => {
       deletePanel = deleteForm();
       dataSaid = null;
       render();
       deletePanel.querySelector<HTMLInputElement>("input[type=password]")?.focus();
     })];
     const said = dataSaid ? [h("p", { className: dataSaid.error ? "form-error" : "account-line", role: dataSaid.error ? "alert" : "status", textContent: dataSaid.text })] : [];
-    return [h("p", { className: "account-devices account-data" }, h("span", { textContent: "Your data" }), download, ...remove), ...said, ...(deletePanel ? [deletePanel] : [])];
+    return [h("p", { className: "account-devices account-data" }, h("span", { textContent: t("Your data") }), download, ...remove), ...said, ...(deletePanel ? [deletePanel] : [])];
   }
 
   /** Help improve sites' switch, with what it sends in a line: offered once the account agreed to it. */
@@ -761,9 +763,9 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         },
       );
     });
-    const note = improve.on ? "Sends how each site's run ended, never your details, so broken sites get fixed." : "Off: nothing about your runs is sent from this computer.";
+    const note = improve.on ? t("Sends how each site's run ended, never your details, so broken sites get fixed.") : t("Off: nothing about your runs is sent from this computer.");
     return [
-      h("label", { className: "include-done account-improve" }, box, h("span", { textContent: "Help improve sites" })),
+      h("label", { className: "include-done account-improve" }, box, h("span", { textContent: t("Help improve sites") })),
       h("p", { className: "account-line account-improve-note", textContent: note }),
       ...(improveSaid ? [h("p", { className: "form-error", role: "alert", textContent: improveSaid })] : []),
     ];
@@ -775,29 +777,29 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
    * Deleted, the window loads the sign-in screen again, which says so.
    */
   function deleteForm(): HTMLElement {
-    const password = h("input", { type: "password", name: "delete-password", autocomplete: "current-password", ariaLabel: "Your password" });
-    const code = h("input", { name: "delete-code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, className: "code-input", placeholder: "6-digit code", ariaLabel: "Authenticator code" });
-    const codeField = h("label", { className: "field", hidden: true }, h("span", { textContent: "Authenticator code" }), code);
+    const password = h("input", { type: "password", name: "delete-password", autocomplete: "current-password", ariaLabel: t("Your password") });
+    const code = h("input", { name: "delete-code", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, className: "code-input", placeholder: t("6-digit code"), ariaLabel: t("Authenticator code") });
+    const codeField = h("label", { className: "field", hidden: true }, h("span", { textContent: t("Authenticator code") }), code);
     const profiles = h("input", { type: "checkbox", name: "delete-profiles", checked: true });
     const hint = h("p", { className: "account-line" });
-    const sayHint = () => (hint.textContent = profiles.checked ? "They're gone for good, unless you exported them with Move to a new computer." : "They stay on this computer, encrypted, and the next OneProfile account signed in here gets them.");
+    const sayHint = () => (hint.textContent = profiles.checked ? t("They're gone for good, unless you exported them with Move to a new computer.") : t("They stay on this computer, encrypted, and the next OneProfile account signed in here gets them."));
     profiles.addEventListener("change", sayHint);
     sayHint();
     const problem = h("div", { className: "form-error", role: "alert", hidden: true });
-    const back = button("secondary", "Cancel", () => {
+    const back = button("secondary", t("Cancel"), () => {
       deletePanel = null;
       render();
     });
-    const go = h("button", { className: "secondary danger", type: "submit", textContent: "Delete account" });
+    const go = h("button", { className: "secondary danger", type: "submit", textContent: t("Delete account") });
     const el = h(
       "form",
-      { className: "device-confirm account-delete", noValidate: true, ariaLabel: "Delete your OneProfile account" },
-      h("p", { className: "account-subhead", textContent: "Delete your OneProfile account? This can't be undone." }),
-      h("p", { textContent: "Any plan ends now, with no refund for the rest of its billing period, and Stripe removes your card. Your computers are signed out, your phones unpaired, and everything our servers hold about the account is deleted, your backup included." }),
-      h("p", { className: "account-line", textContent: "Kept: Stripe's record of your payments, as the law requires; and, for each computer that had the free trial, a scrambled code that names no account, so it has no second trial. Download your data first for a copy." }),
-      h("label", { className: "agree" }, profiles, h("span", { textContent: "Also delete my profiles on this computer" })),
+      { className: "device-confirm account-delete", noValidate: true, ariaLabel: t("Delete your OneProfile account") },
+      h("p", { className: "account-subhead", textContent: t("Delete your OneProfile account? This can't be undone.") }),
+      h("p", { textContent: t("Any plan ends now, with no refund for the rest of its billing period, and Stripe removes your card. Your computers are signed out, your phones unpaired, and everything our servers hold about the account is deleted, your backup included.") }),
+      h("p", { className: "account-line", textContent: t("Kept: Stripe's record of your payments, as the law requires; and, for each computer that had the free trial, a scrambled code that names no account, so it has no second trial. Download your data first for a copy.") }),
+      h("label", { className: "agree" }, profiles, h("span", { textContent: t("Also delete my profiles on this computer") })),
       hint,
-      h("label", { className: "field" }, h("span", { textContent: "Your password" }), password),
+      h("label", { className: "field" }, h("span", { textContent: t("Your password") }), password),
       codeField,
       problem,
       h("div", { className: "account-actions" }, back, go),
@@ -810,7 +812,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
       }
       go.disabled = true;
       back.disabled = true;
-      go.textContent = "Deleting…";
+      go.textContent = t("Deleting…");
       problem.hidden = true;
       api.deleteAccount(password.value, codeField.hidden ? "" : code.value, profiles.checked).then(
         (answer) => {
@@ -818,16 +820,16 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
           if (answer.state === "deleted") return;
           go.disabled = false;
           back.disabled = false;
-          go.textContent = "Delete account";
+          go.textContent = t("Delete account");
           codeField.hidden = false;
           problem.hidden = false;
-          problem.textContent = "Enter the code from your authenticator app too.";
+          problem.textContent = t("Enter the code from your authenticator app too.");
           code.focus();
         },
         (err) => {
           go.disabled = false;
           back.disabled = false;
-          go.textContent = "Delete account";
+          go.textContent = t("Delete account");
           problem.hidden = false;
           problem.textContent = cleanError(err);
         },
@@ -840,13 +842,13 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
   function statusLine(): HTMLElement {
     const line = h("p", { className: "account-line" });
     const environment = status?.environment && status.environment !== "prod" ? ` · ${status.environment}${status.version ? ` ${status.version}` : ""}` : "";
-    if (!status) line.textContent = "Checking the connection…";
-    else if (status.state === "online") line.textContent = `Connected${environment}`;
+    if (!status) line.textContent = t("Checking the connection…");
+    else if (status.state === "online") line.textContent = `${t("Connected")}${environment}`;
     else if (status.state === "offline") {
-      line.textContent = "Offline: OneProfile's server can't be reached";
+      line.textContent = t("Offline: OneProfile's server can't be reached");
       line.classList.add("offline");
     } else if (status.state === "mismatch") {
-      line.textContent = `The server answers as another environment${environment}`;
+      line.textContent = `${t("The server answers as another environment")}${environment}`;
       line.classList.add("offline");
     } else line.hidden = true;
     return line;
@@ -857,17 +859,17 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     const screen = view.email && view.terms !== "required" ? accountStatus() : null;
     const [text, kind] = view.email
       ? view.terms === "required"
-        ? ["Terms to accept", "needs-user"]
+        ? [t("Terms to accept"), "needs-user"]
         : sessionElsewhere()
-          ? ["In use elsewhere", "needs-user"]
+          ? [t("In use elsewhere"), "needs-user"]
           : devices?.state === "limit"
-            ? ["Computer limit", "needs-user"]
+            ? [t("Computer limit"), "needs-user"]
             : payment && view.terms === "accepted"
-              ? ["Payment issue", "needs-user"]
+              ? [t("Payment issue"), "needs-user"]
               : screen
                 ? [screen.pill, PILL[screen.tone]]
-                : ["Signed in", "submitted"]
-      : ["Not signed in", ""];
+                : [t("Signed in"), "submitted"]
+      : [t("Not signed in"), ""];
     pill.textContent = text;
     pill.className = `pill ${kind}`;
   }
@@ -878,7 +880,7 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
     renderPill();
     const signedIn = !!view.email;
     signOut.hidden = !signedIn;
-    const notice = view.notice ? [h("p", { className: "account-notice", role: "status", textContent: view.notice })] : [];
+    const notice = view.notice ? [h("p", { className: "account-notice", role: "status", textContent: localize(view.notice) })] : [];
     // Open for what the account or this computer needs: a plan to act on, a computer to remove; and while managing them.
     const needsDevice = signedIn && (devices?.state === "limit" || managing);
     const screen = signedIn && view.terms !== "required" ? accountStatus() : null;
@@ -932,19 +934,19 @@ export function initAccount(api: Api, h: H, card: HTMLElement, cleanError: (err:
         ...(screen ? [statusElement(screen)] : []),
         ...(accepted && screen?.line ? promotionParts() : []),
         ...(paid ? [paid] : []),
-        ...(upgradeSaid ? [h("p", { className: "account-line", role: "status", textContent: upgradeSaid })] : []),
+        ...(upgradeSaid ? [h("p", { className: "account-line", role: "status", textContent: localize(upgradeSaid) })] : []),
         ...(view.terms === "accepted" ? deviceParts() : []),
         ...(elsewhere ? [elsewhere] : []),
         ...(claimed ? [claimed] : []),
         ...(accepted ? referralParts() : []),
-        ...(accepted && rewardsNotice ? [h("p", { className: "account-notice", role: "status", textContent: rewardsNotice })] : []),
+        ...(accepted && rewardsNotice ? [h("p", { className: "account-notice", role: "status", textContent: localize(rewardsNotice) })] : []),
         ...dataParts(),
         ...(accepted ? improveParts() : []),
         statusLine(),
         // The sidebar's own line under it, once the terms are accepted: the first-run guide's way back.
         ...(view.terms === "accepted" ? [extra()].filter((el): el is HTMLElement => !!el) : []),
-        ...(view.terms === "accepted" && devices?.notice ? [h("p", { className: "account-notice", role: "status", textContent: devices.notice })] : []),
-        ...(view.terms === "accepted" && sessionNotice ? [h("p", { className: "account-notice", role: "status", textContent: sessionNotice })] : []),
+        ...(view.terms === "accepted" && devices?.notice ? [h("p", { className: "account-notice", role: "status", textContent: localize(devices.notice) })] : []),
+        ...(view.terms === "accepted" && sessionNotice ? [h("p", { className: "account-notice", role: "status", textContent: localize(sessionNotice) })] : []),
         ...notice,
       );
       if (statusFor !== view.email) {

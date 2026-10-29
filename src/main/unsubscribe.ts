@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { BrowserWindow, session } from "electron";
 import { clickButtonIfShown } from "./adapters/kit/popups";
 import { waitForSettledPage } from "./adapters/stepFiller";
@@ -39,10 +40,10 @@ export async function oneClickUnsubscribe(href: string, signal: AbortSignal): Pr
       signal: AbortSignal.any([signal, AbortSignal.timeout(ONE_CLICK_MS)]),
     });
     if (res.ok) return { state: "unsubscribed", how: "one-click" };
-    return { state: "failed", why: res.status === 404 || res.status === 410 ? "Its unsubscribe link had expired; a newer email's is tried." : `Its sender answered ${res.status}.` };
+    return { state: "failed", why: res.status === 404 || res.status === 410 ? msg("Its unsubscribe link had expired; a newer email's is tried.") : msg("Its sender answered {status}.", { status: String(res.status) }) };
   } catch (err) {
     signal.throwIfAborted();
-    return { state: "failed", why: `Its sender couldn't be reached${err instanceof Error && err.name === "TimeoutError" ? " in time" : ""}.` };
+    return { state: "failed", why: err instanceof Error && err.name === "TimeoutError" ? msg("Its sender couldn't be reached in time.") : msg("Its sender couldn't be reached.") };
   }
 }
 
@@ -59,7 +60,7 @@ const ASKS_SIGN_IN = `[...document.querySelectorAll("input[type=password]")].som
  */
 export async function pageUnsubscribe(href: string, signal: AbortSignal, options: { parent?: BrowserWindow; allowed?: (url: string) => boolean } = {}): Promise<Attempt> {
   const allowed = options.allowed ?? ((url: string) => url.startsWith("https://"));
-  if (!allowed(href)) return { state: "needs-you", why: "Its unsubscribe link isn't a secure page. Unsubscribe from one of its emails." };
+  if (!allowed(href)) return { state: "needs-you", why: msg("Its unsubscribe link isn't a secure page. Unsubscribe from one of its emails.") };
   const storage = session.fromPartition(PARTITION);
   const win = new BrowserWindow({
     show: false,
@@ -88,20 +89,20 @@ export async function pageUnsubscribe(href: string, signal: AbortSignal, options
   cdp.attach();
   try {
     await cdp.goto(href);
-    if (status >= 400) return { state: "failed", why: `Its unsubscribe page answered ${status}.` };
+    if (status >= 400) return { state: "failed", why: msg("Its unsubscribe page answered {status}.", { status: String(status) }) };
     if (await says()) return { state: "unsubscribed", how: "page" };
     await waitForSettledPage(cdp, null, 10_000);
     if (await says()) return { state: "unsubscribed", how: "page" };
-    if (await cdp.evaluate<boolean>(ASKS_SIGN_IN)) return { state: "needs-you", why: "Its unsubscribe page asks you to sign in. Unsubscribe from one of its emails." };
-    if (!(await clickButtonIfShown(cdp, CONFIRM_UNSUBSCRIBE, 5000))) return { state: "needs-you", why: "Its unsubscribe page asks for more than one click. Unsubscribe from one of its emails." };
+    if (await cdp.evaluate<boolean>(ASKS_SIGN_IN)) return { state: "needs-you", why: msg("Its unsubscribe page asks you to sign in. Unsubscribe from one of its emails.") };
+    if (!(await clickButtonIfShown(cdp, CONFIRM_UNSUBSCRIBE, 5000))) return { state: "needs-you", why: msg("Its unsubscribe page asks for more than one click. Unsubscribe from one of its emails.") };
     // Its answer may be a page of its own or words drawn in place, with no field or button to wait for.
     for (const until = Date.now() + CONFIRMED_MS; Date.now() < until; await cdp.sleep(500)) {
       if (await says().catch(() => false)) return { state: "unsubscribed", how: "page" };
     }
-    return { state: "needs-you", why: "Its unsubscribe page didn't say it worked. Unsubscribe from one of its emails." };
+    return { state: "needs-you", why: msg("Its unsubscribe page didn't say it worked. Unsubscribe from one of its emails.") };
   } catch (err) {
     signal.throwIfAborted();
-    return { state: "failed", why: `Its unsubscribe page didn't load${stop.aborted ? " in time" : ""}.` };
+    return { state: "failed", why: stop.aborted ? msg("Its unsubscribe page didn't load in time.") : msg("Its unsubscribe page didn't load.") };
   } finally {
     cdp.detach();
     storage.off("will-download", noDownloads);

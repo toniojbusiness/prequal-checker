@@ -250,13 +250,21 @@ button {
   grid-column: 3;
 }
 
-/* Report a problem, a quiet link on a line of its own, as the row above has no room for it. */
+/* Report a problem, a quiet link on a line of its own, as the row above has no room for it; the language menu at that line's end. */
 .brand .report-open {
-  grid-column: 1 / -1;
+  grid-column: 1;
   grid-row: 3;
   justify-self: start;
   margin-top: var(--space-1);
   font-size: var(--text-sm);
+}
+
+.brand .language {
+  grid-column: 2 / -1;
+  grid-row: 3;
+  justify-self: end;
+  margin-top: var(--space-1);
+  max-width: 11em;
 }
 
 .brand h1 {
@@ -2176,6 +2184,37 @@ fieldset.field legend {
   font-weight: 550;
 }
 
+/* In a language but English: the terms' English is the one that applies, and the privacy policy's key points, folded. */
+.gate-binding {
+  margin-top: calc(-1 * var(--space-2));
+}
+
+.gate-summary {
+  text-align: start;
+}
+
+.gate-summary summary {
+  text-align: center;
+  cursor: pointer;
+  font-weight: 550;
+}
+
+.gate-summary ul {
+  margin: var(--space-2) 0 0;
+  padding-inline-start: 1.2em;
+  display: grid;
+  gap: var(--space-1);
+}
+
+/* The language menu, at the card's foot, chosen before signing in. */
+.gate-language {
+  margin-top: calc(-1 * var(--space-2));
+}
+
+.gate-language-picker {
+  max-width: 100%;
+}
+
 /*
  * The Keychain screen (keychain.ts), the sign-in screen's look in a window of its own, a little
  * wider for its steps, numbered as first run's.
@@ -2946,6 +2985,12 @@ kbd {
   font-weight: 550;
 }
 
+/* A language whose names don't fit six to a row: three to a row, in two rows. */
+.chips.wrapped {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .chip[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -3090,6 +3135,11 @@ kbd {
 .tabs.stacked .tab-count {
   margin-left: 0;
   font-size: var(--text-xs);
+}
+
+/* A language whose names don't fit even stacked: a size smaller. */
+.tabs.tight .tab {
+  font-size: var(--text-sm);
 }
 
 .site-tools {
@@ -3390,6 +3440,7 @@ kbd {
 .site-actions {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
 }

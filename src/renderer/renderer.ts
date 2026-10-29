@@ -1,3 +1,5 @@
+import { translatePage, languagePicker } from "./language";
+import { t, tf, tfn, formatDate, formatList, formatMoney, formatNumber, formatTime, localize, mark, tn, tr } from "../shared/i18n";
 import { type Category, CATEGORIES, CATEGORY_ORDER } from "../shared/categories";
 import { type BackgroundView, type IncomePeriod, JOB_CATEGORIES, REVEALABLE, type Revealable, NEEDS, needOf, needsYou, PASSWORD_NAMES, type Api, type GmailStatus, type Need, type OfferedAnswer, type ProfileInput, type ProfileLimit, type ProfileRef, type ProfilesView, type ProfileView, type RunState, type RunStatus, type PanelStatus, type PasswordVariant, PREQUAL_RESULTS, type SavedAnswer, type SiteAnswerInput, type SiteInfo, type SiteQuestionEntry, type SiteRecord, type SiteSection, inSection, sectionKind, SITE_SECTIONS, type SitesView, type Theme, EVERYTHING, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloState, yoloLeft } from "../shared/types";
 import { fitShares, splitShares } from "../shared/shares";
@@ -42,16 +44,16 @@ declare global {
 const api = window.api;
 
 const STATE_LABELS: Record<RunState, string> = {
-  idle: "Not run",
-  running: "Running",
-  "needs-user": "Needs you",
-  parked: "Needs you",
-  "ready-to-submit": "Ready to submit",
-  results: "Results shown",
-  submitted: "Submitted",
-  stopped: "Stopped",
-  failed: "Failed",
-  cancelled: "Stopped",
+  idle: t("Not run"),
+  running: t("Running"),
+  "needs-user": t("Needs you"),
+  parked: t("Needs you"),
+  "ready-to-submit": t("Ready to submit"),
+  results: t("Results shown"),
+  submitted: t("Submitted"),
+  stopped: t("Stopped"),
+  failed: t("Failed"),
+  cancelled: t("Stopped"),
 };
 
 function $(id: string): HTMLElement {
@@ -89,230 +91,231 @@ type FieldSpec = {
   period?: "incomePeriod" | "netIncomePeriod";
 };
 
-const YES_NO: Array<[string, string]> = [["yes", "Yes"], ["no", "No"]];
+const YES_NO: Array<[string, string]> = [["yes", t("Yes")], ["no", t("No")]];
+const NOT_SET = t("Not set");
 /** For optional questions: "Not set" leaves them to you on the site. */
-const MAYBE_YES_NO: Array<[string, string]> = [["", "Not set"], ...YES_NO];
+const MAYBE_YES_NO: Array<[string, string]> = [["", NOT_SET], ...YES_NO];
 
 const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
   {
-    title: "About you",
+    title: t("About you"),
     fields: [
-      { key: "firstName", label: "First name", autocomplete: "given-name" },
-      { key: "middleName", label: "Middle name (optional)", autocomplete: "additional-name" },
-      { key: "lastName", label: "Last name", autocomplete: "family-name" },
+      { key: "firstName", label: t("First name"), autocomplete: "given-name" },
+      { key: "middleName", label: t("Middle name (optional)"), autocomplete: "additional-name" },
+      { key: "lastName", label: t("Last name"), autocomplete: "family-name" },
       {
         key: "nameSuffix",
-        label: "Suffix (optional)",
-        options: [["", "None"], ["jr", "Jr."], ["sr", "Sr."], ["ii", "II"], ["iii", "III"], ["iv", "IV"], ["v", "V"]],
+        label: t("Suffix (optional)"),
+        options: [["", t("None")], ["jr", "Jr."], ["sr", "Sr."], ["ii", "II"], ["iii", "III"], ["iv", "IV"], ["v", "V"]],
       },
-      { key: "dateOfBirth", label: "Date of birth (optional)", type: "date" },
-      { key: "ssn", label: "SSN (optional)", type: "password", autocomplete: "off" },
-      { key: "email", label: "Email", type: "email", wide: true, autocomplete: "email" },
-      { key: "username", label: "Username (optional)", wide: true, autocomplete: "username", hint: "Some sites ask you to choose one when you sign up. Leave it empty to choose it on each site." },
-      { key: "phone", label: "Phone", type: "tel", wide: true, autocomplete: "tel" },
-      { key: "phoneType", label: "Phone type", wide: true, radios: [["mobile", "Mobile"], ["home", "Home"], ["work", "Work"]] },
-      { key: "accountPassword", label: "Password for sites that need an account (optional, 8+ characters)", type: "password", wide: true, autocomplete: "new-password" },
-      { key: "accountPasswordNoSpecial", label: "Password without special characters (optional, letters and digits only)", type: "password", wide: true, autocomplete: "new-password" },
+      { key: "dateOfBirth", label: t("Date of birth (optional)"), type: "date" },
+      { key: "ssn", label: t("SSN (optional)"), type: "password", autocomplete: "off" },
+      { key: "email", label: t("Email"), type: "email", wide: true, autocomplete: "email" },
+      { key: "username", label: t("Username (optional)"), wide: true, autocomplete: "username", hint: t("Some sites ask you to choose one when you sign up. Leave it empty to choose it on each site.") },
+      { key: "phone", label: t("Phone"), type: "tel", wide: true, autocomplete: "tel" },
+      { key: "phoneType", label: t("Phone type"), wide: true, radios: [["mobile", t("Mobile")], ["home", t("Home")], ["work", t("Work")]] },
+      { key: "accountPassword", label: t("Password for sites that need an account (optional, 8+ characters)"), type: "password", wide: true, autocomplete: "new-password" },
+      { key: "accountPasswordNoSpecial", label: t("Password without special characters (optional, letters and digits only)"), type: "password", wide: true, autocomplete: "new-password" },
       {
-        key: "accountPasswordLong", label: "Long password (optional, 16+ characters)", type: "password", wide: true, autocomplete: "new-password",
+        key: "accountPasswordLong", label: t("Long password (optional, 16+ characters)"), type: "password", wide: true, autocomplete: "new-password",
       },
       {
-        key: "accountPasswordLongSpecial", label: "Long password with a special character (optional, 15+ characters, one of !@#$%^&*)", type: "password", wide: true, autocomplete: "new-password",
-        hint: "For sites that turn your main password down: a sign-up uses the first of the four that fits the site's rule, and the site's row says which.",
+        key: "accountPasswordLongSpecial", label: t("Long password with a special character (optional, 15+ characters, one of !@#$%^&*)"), type: "password", wide: true, autocomplete: "new-password",
+        hint: t("For sites that turn your main password down: a sign-up uses the first of the four that fits the site's rule, and the site's row says which."),
       },
     ],
   },
   {
-    title: "Home",
+    title: t("Home"),
     fields: [
-      { key: "addressLine1", label: "Street address", wide: true, autocomplete: "address-line1" },
-      { key: "addressLine2", label: "Apt, suite (optional)", wide: true, autocomplete: "address-line2" },
-      { key: "city", label: "City", autocomplete: "address-level2" },
-      { key: "state", label: "State", placeholder: "e.g. WA", autocomplete: "address-level1" },
-      { key: "zip", label: "ZIP", autocomplete: "postal-code" },
-      { key: "housingStatus", label: "Housing", options: [["rent", "Rent"], ["own", "Own"], ["other", "Other"]] },
-      { key: "monthlyHousingPayment", label: "Monthly rent or mortgage ($)", type: "number", wide: true },
+      { key: "addressLine1", label: t("Street address"), wide: true, autocomplete: "address-line1" },
+      { key: "addressLine2", label: t("Apt, suite (optional)"), wide: true, autocomplete: "address-line2" },
+      { key: "city", label: t("City"), autocomplete: "address-level2" },
+      { key: "state", label: t("State"), placeholder: t("e.g. WA"), autocomplete: "address-level1" },
+      { key: "zip", label: t("ZIP"), autocomplete: "postal-code" },
+      { key: "housingStatus", label: t("Housing"), options: [["rent", t("Rent")], ["own", t("Own")], ["other", t("Other")]] },
+      { key: "monthlyHousingPayment", label: t("Monthly rent or mortgage ($)"), type: "number", wide: true },
     ],
   },
   {
-    title: "Work and money",
+    title: t("Work and money"),
     fields: [
       {
         key: "employmentStatus",
-        label: "Employment",
+        label: t("Employment"),
         options: [
-          ["employed", "Employed"],
-          ["self-employed", "Self-employed"],
-          ["unemployed", "Unemployed"],
-          ["retired", "Retired"],
-          ["student", "Student"],
-          ["other", "Other"],
+          ["employed", t("Employed")],
+          ["self-employed", t("Self-employed")],
+          ["unemployed", t("Unemployed")],
+          ["retired", t("Retired")],
+          ["student", t("Student")],
+          ["other", t("Other")],
         ],
       },
-      { key: "occupation", label: "Occupation", placeholder: "e.g. Teacher" },
+      { key: "occupation", label: t("Occupation"), placeholder: t("e.g. Teacher") },
       {
         key: "employmentLength",
-        label: "Time with current employer",
+        label: t("Time with current employer"),
         wide: true,
-        options: [["", "Not set"], ["under-1", "Less than 1 year"], ["1-2", "1-2 years"], ["2-5", "2-5 years"], ["5-plus", "5+ years"]],
+        options: [["", NOT_SET], ["under-1", t("Less than 1 year")], ["1-2", t("1-2 years")], ["2-5", t("2-5 years")], ["5-plus", t("5+ years")]],
       },
       {
         key: "education",
-        label: "Highest level of education",
+        label: t("Highest level of education"),
         wide: true,
         options: [
-          ["", "Prefer not to say"],
-          ["less-than-high-school", "Less than a high school diploma"],
-          ["high-school", "High school diploma or GED"],
-          ["some-college", "Some college or associate degree"],
-          ["bachelors", "Bachelor's degree"],
-          ["graduate", "Advanced/Graduate degree"],
+          ["", t("Prefer not to say")],
+          ["less-than-high-school", t("Less than a high school diploma")],
+          ["high-school", t("High school diploma or GED")],
+          ["some-college", t("Some college or associate degree")],
+          ["bachelors", t("Bachelor's degree")],
+          ["graduate", t("Advanced/Graduate degree")],
         ],
       },
-      { key: "annualIncome", label: "Income before tax ($)", wide: true, period: "incomePeriod" },
-      { key: "netAnnualIncome", label: "Income after tax ($, optional)", wide: true, period: "netIncomePeriod" },
-      { key: "benefitIncome", label: "Income mainly from disability, retirement or Social Security?", wide: true, radios: YES_NO },
+      { key: "annualIncome", label: t("Income before tax ($)"), wide: true, period: "incomePeriod" },
+      { key: "netAnnualIncome", label: t("Income after tax ($, optional)"), wide: true, period: "netIncomePeriod" },
+      { key: "benefitIncome", label: t("Income mainly from disability, retirement or Social Security?"), wide: true, radios: YES_NO },
       {
         key: "bankAccounts",
-        label: "Bank accounts",
+        label: t("Bank accounts"),
         wide: true,
-        radios: [["checking-and-savings", "Checking & savings"], ["checking", "Checking only"], ["savings", "Savings only"], ["none", "None"]],
+        radios: [["checking-and-savings", t("Checking & savings")], ["checking", t("Checking only")], ["savings", t("Savings only")], ["none", t("None")]],
       },
-      { key: "cashAdvance", label: "Plan to use the card for cash advances?", wide: true, radios: YES_NO },
+      { key: "cashAdvance", label: t("Plan to use the card for cash advances?"), wide: true, radios: YES_NO },
     ],
   },
   {
-    title: "Citizenship and language",
+    title: t("Citizenship and language"),
     fields: [
-      { key: "usCitizen", label: "U.S. citizen?", wide: true, radios: YES_NO },
-      { key: "otherCitizenship", label: "Citizenship in another country?", wide: true, radios: YES_NO },
-      { key: "preferredLanguage", label: "Preferred language", wide: true, radios: [["english", "English"], ["spanish", "Spanish"]] },
+      { key: "usCitizen", label: t("U.S. citizen?"), wide: true, radios: YES_NO },
+      { key: "otherCitizenship", label: t("Citizenship in another country?"), wide: true, radios: YES_NO },
+      { key: "preferredLanguage", label: t("Preferred language"), wide: true, radios: [["english", t("English")], ["spanish", t("Spanish")]] },
     ],
   },
   {
-    title: "More answers (optional: sites ask you these when not set)",
+    title: t("More answers (optional: sites ask you these when not set)"),
     fields: [
       {
         key: "namePrefix",
-        label: "Title",
-        options: [["", "Not set"], ["mr", "Mr."], ["ms", "Ms."], ["mrs", "Mrs."], ["miss", "Miss"], ["mx", "Mx."], ["dr", "Dr."], ["none", "No title"]],
+        label: t("Title"),
+        options: [["", NOT_SET], ["mr", "Mr."], ["ms", "Ms."], ["mrs", "Mrs."], ["miss", "Miss"], ["mx", "Mx."], ["dr", "Dr."], ["none", t("No title")]],
       },
       {
         key: "gender",
-        label: "Gender",
-        options: [["", "Not set"], ["female", "Female"], ["male", "Male"], ["non-binary", "Non-binary"], ["prefer-not", "Prefer not to say"]],
+        label: t("Gender"),
+        options: [["", NOT_SET], ["female", t("Female")], ["male", t("Male")], ["non-binary", t("Non-binary")], ["prefer-not", t("Prefer not to say")]],
       },
-      { key: "monthlyExpenses", label: "Other monthly bills ($)", type: "number" },
-      { key: "jobCategory", label: "Job category", wide: true, options: [["", "Not set"], ...JOB_CATEGORIES.map((c): [string, string] => [c, c])] },
-      { key: "employerName", label: "Employer name", wide: true, autocomplete: "organization" },
-      { key: "employerPhone", label: "Employer phone", type: "tel", wide: true },
-      { key: "student", label: "Student?", options: MAYBE_YES_NO },
-      { key: "creditRepair", label: "Used credit repair?", options: MAYBE_YES_NO },
-      { key: "politicallyExposed", label: "Senior foreign political official, or related to one?", wide: true, options: MAYBE_YES_NO },
+      { key: "monthlyExpenses", label: t("Other monthly bills ($)"), type: "number" },
+      { key: "jobCategory", label: t("Job category"), wide: true, options: [["", NOT_SET], ...JOB_CATEGORIES.map((c): [string, string] => [c, tr(c)])] },
+      { key: "employerName", label: t("Employer name"), wide: true, autocomplete: "organization" },
+      { key: "employerPhone", label: t("Employer phone"), type: "tel", wide: true },
+      { key: "student", label: t("Student?"), options: MAYBE_YES_NO },
+      { key: "creditRepair", label: t("Used credit repair?"), options: MAYBE_YES_NO },
+      { key: "politicallyExposed", label: t("Senior foreign political official, or related to one?"), wide: true, options: MAYBE_YES_NO },
       {
         key: "cardPreference",
-        label: "Kind of card wanted",
+        label: t("Kind of card wanted"),
         wide: true,
         options: [
-          ["", "Not set"], ["cash-back", "Cash back"], ["travel", "Travel"], ["airline", "Airline"], ["cruise", "Cruise"],
-          ["low-interest", "Low interest rate"], ["student", "Student"], ["building-credit", "Building credit"], ["no-preference", "No preference"],
+          ["", NOT_SET], ["cash-back", t("Cash back")], ["travel", t("Travel")], ["airline", t("Airline")], ["cruise", t("Cruise")],
+          ["low-interest", t("Low interest rate")], ["student", t("Student")], ["building-credit", t("Building credit")], ["no-preference", t("No preference")],
         ],
       },
-      { key: "balanceTransfer", label: "Want a balance transfer?", wide: true, options: MAYBE_YES_NO },
-      { key: "loanAmount", label: "Loan amount ($)", type: "number" },
+      { key: "balanceTransfer", label: t("Want a balance transfer?"), wide: true, options: MAYBE_YES_NO },
+      { key: "loanAmount", label: t("Loan amount ($)"), type: "number" },
       {
         key: "loanPurpose",
-        label: "Loan purpose",
+        label: t("Loan purpose"),
         options: [
-          ["", "Not set"], ["debt-consolidation", "Debt consolidation"], ["credit-card-refinancing", "Credit card refinancing"],
-          ["home-improvement", "Home improvement"], ["major-purchase", "Major purchase"], ["car", "Car"], ["medical", "Medical"],
-          ["business", "Business"], ["moving", "Moving"], ["vacation", "Vacation"], ["wedding", "Wedding"], ["other", "Other"],
+          ["", NOT_SET], ["debt-consolidation", t("Debt consolidation")], ["credit-card-refinancing", t("Credit card refinancing")],
+          ["home-improvement", t("Home improvement")], ["major-purchase", t("Major purchase")], ["car", t("Car")], ["medical", t("Medical")],
+          ["business", t("Business")], ["moving", t("Moving")], ["vacation", t("Vacation")], ["wedding", t("Wedding")], ["other", t("Other")],
         ],
       },
       {
         key: "vehicle",
-        label: "Vehicle",
+        label: t("Vehicle"),
         wide: true,
-        options: [["", "Not set"], ["paid-off", "Own it, paid off"], ["loan", "Have an auto loan"], ["leasing", "Leasing"], ["none", "No vehicle"]],
+        options: [["", NOT_SET], ["paid-off", t("Own it, paid off")], ["loan", t("Have an auto loan")], ["leasing", t("Leasing")], ["none", t("No vehicle")]],
       },
-      { key: "securityQuestion", label: "Account security question to pick", placeholder: "A few words, e.g. first pet", wide: true },
-      { key: "securityAnswer", label: "Its answer", type: "password", wide: true, autocomplete: "off" },
+      { key: "securityQuestion", label: t("Account security question to pick"), placeholder: t("A few words, e.g. first pet"), wide: true },
+      { key: "securityAnswer", label: t("Its answer"), type: "password", wide: true, autocomplete: "off" },
     ],
   },
   {
-    title: "Quotes: Driver (optional: insurance quote sites ask these)",
+    title: t("Quotes: Driver (optional: insurance quote sites ask these)"),
     fields: [
-      { key: "driversLicenseNumber", label: "Driver's license number", type: "password", wide: true, autocomplete: "off" },
-      { key: "driversLicenseState", label: "License state", placeholder: "e.g. NV" },
-      { key: "driversLicenseIssued", label: "License issued", type: "date" },
-      { key: "driversLicenseExpires", label: "License expires", type: "date" },
+      { key: "driversLicenseNumber", label: t("Driver's license number"), type: "password", wide: true, autocomplete: "off" },
+      { key: "driversLicenseState", label: t("License state"), placeholder: t("e.g. NV") },
+      { key: "driversLicenseIssued", label: t("License issued"), type: "date" },
+      { key: "driversLicenseExpires", label: t("License expires"), type: "date" },
       {
         key: "maritalStatus",
-        label: "Marital status",
-        options: [["", "Not set"], ["single", "Single"], ["married", "Married"], ["divorced", "Divorced"], ["widowed", "Widowed"], ["domestic-partner", "Domestic partner"]],
+        label: t("Marital status"),
+        options: [["", NOT_SET], ["single", t("Single")], ["married", t("Married")], ["divorced", t("Divorced")], ["widowed", t("Widowed")], ["domestic-partner", t("Domestic partner")]],
       },
-      { key: "currentlyInsured", label: "Auto insurance now?", options: MAYBE_YES_NO },
+      { key: "currentlyInsured", label: t("Auto insurance now?"), options: MAYBE_YES_NO },
     ],
   },
   {
-    title: "Quotes: Vehicle",
+    title: t("Quotes: Vehicle"),
     fields: [
-      { key: "vehicleYear", label: "Year", type: "number" },
-      { key: "vehicleMake", label: "Make", placeholder: "e.g. Toyota" },
-      { key: "vehicleModel", label: "Model", placeholder: "e.g. Camry" },
-      { key: "vehicleVin", label: "VIN (optional)" },
-      { key: "vehicleAnnualMiles", label: "Miles a year", type: "number" },
-      { key: "vehicleUse", label: "Mostly used for", options: [["", "Not set"], ["commute", "Commuting"], ["pleasure", "Pleasure"], ["business", "Business"]] },
+      { key: "vehicleYear", label: t("Year"), type: "number" },
+      { key: "vehicleMake", label: t("Make"), placeholder: t("e.g. Toyota") },
+      { key: "vehicleModel", label: t("Model"), placeholder: t("e.g. Camry") },
+      { key: "vehicleVin", label: t("VIN (optional)") },
+      { key: "vehicleAnnualMiles", label: t("Miles a year"), type: "number" },
+      { key: "vehicleUse", label: t("Mostly used for"), options: [["", NOT_SET], ["commute", t("Commuting")], ["pleasure", t("Pleasure")], ["business", t("Business")]] },
     ],
   },
   {
-    title: "Quotes: Pet",
+    title: t("Quotes: Pet"),
     fields: [
-      { key: "petName", label: "Pet's name" },
-      { key: "petSpecies", label: "Dog or cat", options: [["", "Not set"], ["dog", "Dog"], ["cat", "Cat"]] },
-      { key: "petBreed", label: "Breed", placeholder: "e.g. Beagle" },
-      { key: "petAge", label: "Age (years)", type: "number" },
-      { key: "petSex", label: "Sex", options: [["", "Not set"], ["male", "Male"], ["female", "Female"]] },
-      { key: "petNeutered", label: "Spayed or neutered?", options: MAYBE_YES_NO },
-      { key: "petSize", label: "Size", options: [["", "Not set"], ["small", "Small"], ["medium", "Medium"], ["large", "Large"]] },
-      { key: "petConditions", label: "Pre-existing conditions?", options: MAYBE_YES_NO },
+      { key: "petName", label: t("Pet's name") },
+      { key: "petSpecies", label: t("Dog or cat"), options: [["", NOT_SET], ["dog", t("Dog")], ["cat", t("Cat")]] },
+      { key: "petBreed", label: t("Breed"), placeholder: t("e.g. Beagle") },
+      { key: "petAge", label: t("Age (years)"), type: "number" },
+      { key: "petSex", label: t("Sex"), options: [["", NOT_SET], ["male", t("Male")], ["female", t("Female")]] },
+      { key: "petNeutered", label: t("Spayed or neutered?"), options: MAYBE_YES_NO },
+      { key: "petSize", label: t("Size"), options: [["", NOT_SET], ["small", t("Small")], ["medium", t("Medium")], ["large", t("Large")]] },
+      { key: "petConditions", label: t("Pre-existing conditions?"), options: MAYBE_YES_NO },
     ],
   },
   {
-    title: "Quotes: Home",
+    title: t("Quotes: Home"),
     fields: [
       {
         key: "homeType",
-        label: "Home type",
-        options: [["", "Not set"], ["house", "House"], ["townhouse", "Townhouse"], ["condo", "Condo"], ["apartment", "Apartment"], ["mobile", "Mobile home"]],
+        label: t("Home type"),
+        options: [["", NOT_SET], ["house", t("House")], ["townhouse", t("Townhouse")], ["condo", t("Condo")], ["apartment", t("Apartment")], ["mobile", t("Mobile home")]],
       },
-      { key: "homeYearBuilt", label: "Year built", type: "number" },
-      { key: "homeSquareFeet", label: "Square feet", type: "number" },
+      { key: "homeYearBuilt", label: t("Year built"), type: "number" },
+      { key: "homeSquareFeet", label: t("Square feet"), type: "number" },
     ],
   },
   {
-    title: "Quotes: Health",
+    title: t("Quotes: Health"),
     fields: [
-      { key: "heightFeet", label: "Height (feet)", type: "number" },
-      { key: "heightInches", label: "Height (inches)", type: "number" },
-      { key: "weightPounds", label: "Weight (pounds)", type: "number" },
-      { key: "tobaccoUse", label: "Tobacco or nicotine?", options: MAYBE_YES_NO },
-      { key: "healthConditions", label: "Any medical conditions?", options: MAYBE_YES_NO },
+      { key: "heightFeet", label: t("Height (feet)"), type: "number" },
+      { key: "heightInches", label: t("Height (inches)"), type: "number" },
+      { key: "weightPounds", label: t("Weight (pounds)"), type: "number" },
+      { key: "tobaccoUse", label: t("Tobacco or nicotine?"), options: MAYBE_YES_NO },
+      { key: "healthConditions", label: t("Any medical conditions?"), options: MAYBE_YES_NO },
     ],
   },
   {
-    title: "Permissions",
+    title: t("Permissions"),
     fields: [
-      { key: "agreeToTerms", label: "Tick required terms and soft-pull credit check authorizations for me", wide: true, options: MAYBE_YES_NO },
-      { key: "contactConsent", label: "Agree to calls and texts where a form asks", wide: true, options: MAYBE_YES_NO },
+      { key: "agreeToTerms", label: t("Tick required terms and soft-pull credit check authorizations for me"), wide: true, options: MAYBE_YES_NO },
+      { key: "contactConsent", label: t("Agree to calls and texts where a form asks"), wide: true, options: MAYBE_YES_NO },
     ],
   },
 ];
 
 const SECRET_KEYS = ["ssn", "accountPassword", "accountPasswordNoSpecial", "accountPasswordLong", "accountPasswordLongSpecial", "securityAnswer", "driversLicenseNumber"] as const;
 
-const PERIODS: Array<[IncomePeriod, string]> = [["monthly", "Monthly"], ["annual", "Annual"]];
-const dollars = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
+const PERIODS: Array<[IncomePeriod, string]> = [["monthly", t("Monthly")], ["annual", t("Annual")]];
+const dollars = (n: number) => formatMoney(Math.round(n) * 100, true);
 /** A yearly amount as shown for a period: a month's to the cent, so saving it again keeps the year. */
 const shownFor = (annual: number, period: IncomePeriod) => String(period === "monthly" ? Math.round((annual / 12) * 100) / 100 : annual);
 
@@ -329,8 +332,8 @@ function renderIncome(spec: FieldSpec & { period: NonNullable<FieldSpec["period"
   const hint = h("small", { className: "field-hint" });
   const update = () => {
     const value = Number(input.value);
-    hint.textContent = input.value === "" || !Number.isFinite(value) ? (period === "monthly" ? "A month's amount" : "A year's amount")
-      : period === "monthly" ? `= ${dollars(value * 12)} a year` : `= ${dollars(value / 12)} a month`;
+    hint.textContent = input.value === "" || !Number.isFinite(value) ? (period === "monthly" ? t("A month's amount") : t("A year's amount"))
+      : period === "monthly" ? t("= {amount} a year", { amount: dollars(value * 12) }) : t("= {amount} a month", { amount: dollars(value / 12) });
   };
   const choices = PERIODS.map(([value, text]) => {
     const radio = h("input", { type: "radio", name: spec.period, value, checked: value === period });
@@ -354,7 +357,7 @@ function renderIncome(spec: FieldSpec & { period: NonNullable<FieldSpec["period"
     "div",
     { className: "field wide income" },
     h("label", { className: "income-label", textContent: spec.label, htmlFor: `income-${spec.key}` }),
-    h("div", { className: "income-row" }, Object.assign(input, { id: `income-${spec.key}` }), h("div", { className: "choices", role: "radiogroup", ariaLabel: `${spec.label}: period` }, ...choices)),
+    h("div", { className: "income-row" }, Object.assign(input, { id: `income-${spec.key}` }), h("div", { className: "choices", role: "radiogroup", ariaLabel: t("{field}: period", { field: spec.label }) }, ...choices)),
     hint,
   );
 }
@@ -367,6 +370,15 @@ function incomeInput(form: HTMLFormElement, key: "annualIncome" | "netAnnualInco
   return Math.round(period === "monthly" ? Number(input.value) * 12 : Number(input.value));
 }
 
+/** A Show / Hide button's words, by the box it shows. */
+const REVEAL_NAMES: Record<Revealable, { show: string; hide: string }> = {
+  ssn: { show: mark("Show SSN"), hide: mark("Hide SSN") },
+  accountPassword: { show: mark("Show password"), hide: mark("Hide password") },
+  accountPasswordNoSpecial: { show: mark("Show password without special characters"), hide: mark("Hide password without special characters") },
+  accountPasswordLong: { show: mark("Show long password"), hide: mark("Hide long password") },
+  accountPasswordLongSpecial: { show: mark("Show long password with a special character"), hide: mark("Hide long password with a special character") },
+};
+
 const EYE = "M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12Zm11 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z";
 const EYE_OFF = "M3 3l18 18M10.6 5.1A10.8 10.8 0 0 1 12 5c7 0 11 7 11 7a18 18 0 0 1-3.2 4M6.6 6.6C3.2 8.6 1 12 1 12s4 7 11 7c1.8 0 3.4-.5 4.8-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2";
 /** The Hide of every SSN or password box shown, run when the editor closes or saves and when the window loses focus. */
@@ -378,20 +390,19 @@ window.addEventListener("blur", hideSecrets);
  * A Show / Hide button for an SSN or password box. Show reveals what is typed, or else the saved
  * value, fetched then and dropped again on Hide; either way it hides again after 30 seconds.
  */
-function withReveal(input: HTMLInputElement, key: Revealable, label: string): HTMLElement {
+function withReveal(input: HTMLInputElement, key: Revealable): HTMLElement {
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   icon.setAttribute("viewBox", "0 0 24 24");
   icon.setAttribute("aria-hidden", "true");
   icon.append(path);
   const button = h("button", { type: "button", className: "reveal" }, icon);
-  const name = label.replace(/ \(.*$/, "").toLowerCase();
   let fetched: string | null = null;
   let timer: number | undefined;
   const show = (shown: boolean) => {
     input.type = shown ? "text" : "password";
     path.setAttribute("d", shown ? EYE_OFF : EYE);
-    button.ariaLabel = button.title = `${shown ? "Hide" : "Show"} ${name === "ssn" ? "SSN" : name}`;
+    button.ariaLabel = button.title = shown ? tr(REVEAL_NAMES[key].hide) : tr(REVEAL_NAMES[key].show);
     button.ariaPressed = String(shown);
   };
   const hide = () => {
@@ -439,13 +450,13 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
         type: spec.type ?? "text",
         value: current,
         placeholder:
-          spec.key === "ssn" && profile?.ssnLast4 ? `Ends in ${profile.ssnLast4}`
-          : spec.key === "accountPassword" && profile?.hasAccountPassword ? "Saved"
-          : spec.key === "accountPasswordNoSpecial" && profile?.hasAccountPasswordNoSpecial ? "Saved"
-          : spec.key === "accountPasswordLong" && profile?.hasAccountPasswordLong ? "Saved"
-          : spec.key === "accountPasswordLongSpecial" && profile?.hasAccountPasswordLongSpecial ? "Saved"
-          : spec.key === "securityAnswer" && profile?.hasSecurityAnswer ? "Saved"
-          : spec.key === "driversLicenseNumber" && profile?.hasDriversLicenseNumber ? "Saved"
+          spec.key === "ssn" && profile?.ssnLast4 ? t("Ends in {last4}", { last4: profile.ssnLast4 })
+          : spec.key === "accountPassword" && profile?.hasAccountPassword ? t("Saved")
+          : spec.key === "accountPasswordNoSpecial" && profile?.hasAccountPasswordNoSpecial ? t("Saved")
+          : spec.key === "accountPasswordLong" && profile?.hasAccountPasswordLong ? t("Saved")
+          : spec.key === "accountPasswordLongSpecial" && profile?.hasAccountPasswordLongSpecial ? t("Saved")
+          : spec.key === "securityAnswer" && profile?.hasSecurityAnswer ? t("Saved")
+          : spec.key === "driversLicenseNumber" && profile?.hasDriversLicenseNumber ? t("Saved")
           : spec.placeholder ?? "",
         autocomplete: spec.autocomplete ?? "off",
       });
@@ -455,7 +466,7 @@ function renderControl(spec: FieldSpec, current: string): HTMLElement {
     "label",
     { className: spec.wide ? "field wide" : "field" },
     h("span", { textContent: spec.label }),
-    revealable ? withReveal(control as HTMLInputElement, spec.key as Revealable, spec.label) : control,
+    revealable ? withReveal(control as HTMLInputElement, spec.key as Revealable) : control,
     ...hint,
   );
 }
@@ -471,30 +482,30 @@ function renderSummary(): void {
   const badge = $("profile-questions") as HTMLButtonElement;
   const open = profile?.siteQuestions.filter((q) => !q.answer).length ?? 0;
   badge.hidden = !open;
-  badge.textContent = `${open} site question${open === 1 ? "" : "s"}`;
-  badge.title = `${open === 1 ? "A question" : `${open} questions`} sites asked that your profile can't answer. Answer ${open === 1 ? "it" : "them"} once and later runs fill ${open === 1 ? "it" : "them"} in.`;
+  badge.textContent = tn(open, "{n} site question", "{n} site questions");
+  badge.title = tn(open, "A question a site asked that your profile can't answer. Answer it once and later runs fill it in.", "{n} questions sites asked that your profile can't answer. Answer them once and later runs fill them in.");
   if (!profile) {
     summary.replaceChildren(profileError
-      ? h("p", { className: "form-error profile-error", role: "alert", textContent: profileError })
-      : h("p", { className: "empty-profile", textContent: "Nothing saved in this profile yet. Add your details to start." }));
-    $("profile-edit").textContent = profileError ? "Edit" : "Add";
+      ? h("p", { className: "form-error profile-error", role: "alert", textContent: localize(profileError) })
+      : h("p", { className: "empty-profile", textContent: t("Nothing saved in this profile yet. Add your details to start.") }));
+    $("profile-edit").textContent = profileError ? t("Edit") : t("Add");
     return;
   }
   summary.replaceChildren(
     h("p", { className: "name", textContent: `${profile.firstName} ${profile.lastName}` }),
-    h("p", { className: "meta", textContent: `${profile.city}, ${profile.state} · ${profile.ssnLast4 ? `SSN ending ${profile.ssnLast4}` : "No SSN saved"}` }),
+    h("p", { className: "meta", textContent: `${profile.city}, ${profile.state} · ${profile.ssnLast4 ? t("SSN ending {last4}", { last4: profile.ssnLast4 }) : t("No SSN saved")}` }),
   );
-  $("profile-edit").textContent = "Edit";
+  $("profile-edit").textContent = t("Edit");
 }
 
 function openForm(scrollTo?: "site-questions"): void {
   const form = $("profile-form") as HTMLFormElement;
   // The editor runs to a dozen sections: a menu goes straight to one.
   const sectionId = (i: number) => `form-section-${i}`;
-  const jump = h("select", { className: "facet form-jump", ariaLabel: "Go to a section" },
-    h("option", { value: "", textContent: "Go to a section" }),
-    ...SECTIONS.map(({ title }, i) => h("option", { value: sectionId(i), textContent: title.replace(/ \(.*\)$/, "") })),
-    h("option", { value: "site-questions", textContent: "Site questions" }));
+  const jump = h("select", { className: "facet form-jump", ariaLabel: t("Go to a section") },
+    h("option", { value: "", textContent: t("Go to a section") }),
+    ...SECTIONS.map(({ title }, i) => h("option", { value: sectionId(i), textContent: title.replace(/ ?[(（].*[)）]$/, "") })),
+    h("option", { value: "site-questions", textContent: t("Site questions") }));
   jump.addEventListener("change", () => {
     document.getElementById(jump.value)?.scrollIntoView({ block: "start", behavior: "smooth" });
     jump.value = "";
@@ -508,10 +519,10 @@ function openForm(scrollTo?: "site-questions"): void {
   // Answers the other profiles here gave, offered once they are read: never filled in untaken.
   if (profile?.siteQuestions.some((q) => !q.answer)) void api.otherSiteAnswers().then(asked.offer, () => undefined);
   const error = h("div", { className: "form-error", hidden: true });
-  const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
+  const cancel = h("button", { className: "secondary", type: "button", textContent: t("Cancel") });
   // Add only for a profile with nothing saved yet; one saved, even one that can't be read, is edited.
   const existing = !!profile || !!profileError;
-  const save = h("button", { className: "primary", type: "submit", textContent: existing ? "Save changes" : "Add profile" });
+  const save = h("button", { className: "primary", type: "submit", textContent: existing ? t("Save changes") : t("Add profile") });
   // A blank profile past the people the plan covers couldn't be saved: Add profile waits, saying
   // so. The account's people (every computer's) count, and this computer's profiles with details.
   const full = h("p", { className: "field-hint form-limit", id: "profile-form-limit", hidden: true });
@@ -557,7 +568,7 @@ function openForm(scrollTo?: "site-questions"): void {
       // A changed email has its own ledger.
       void loadLedger();
     } catch (err) {
-      showFormError(error, cleanIpcError(err));
+      showFormError(error, ipcMessage(err));
     } finally {
       save.disabled = false;
       renderFormLimit?.();
@@ -566,7 +577,7 @@ function openForm(scrollTo?: "site-questions"): void {
   form.hidden = false;
   // The switcher hides while the editor is open: the heading says whose profile it is.
   const editing = profileList.profiles.find((p) => p.id === profileList.active);
-  const title = existing ? "Edit profile" : "Add profile";
+  const title = existing ? t("Edit profile") : t("Add profile");
   $("profile-title").textContent = profileList.profiles.length > 1 && editing ? `${title} · ${editing.name}` : title;
   switcher?.setEditing(true);
   api.setEditing(true);
@@ -595,16 +606,16 @@ function renderSiteQuestions(entries: SiteQuestionEntry[]): { nodes: HTMLElement
   const item = (entry: SiteQuestionEntry): HTMLElement => {
     const options = entry.control === "choice" && entry.options.length ? [...entry.options, ...(entry.answer && !entry.options.includes(entry.answer) ? [entry.answer] : [])] : null;
     const control = options
-      ? h("select", {}, h("option", { value: "", textContent: "Not answered", selected: !entry.answer }), ...options.map((o) => h("option", { value: o, textContent: o, selected: o === entry.answer })))
-      : h("input", { type: "text", value: entry.answer, placeholder: entry.control === "choice" ? "As the site lists it" : "Not answered", autocomplete: "off" });
-    const remove = h("button", { className: "link danger", type: "button", textContent: "Remove", title: "Forget this question: a run that meets it again asks you, and lists it here again" });
+      ? h("select", {}, h("option", { value: "", textContent: t("Not answered"), selected: !entry.answer }), ...options.map((o) => h("option", { value: o, textContent: o, selected: o === entry.answer })))
+      : h("input", { type: "text", value: entry.answer, placeholder: entry.control === "choice" ? t("As the site lists it") : t("Not answered"), autocomplete: "off" });
+    const remove = h("button", { className: "link danger", type: "button", textContent: t("Remove"), title: t("Forget this question: a run that meets it again asks you, and lists it here again") });
     const row = h(
       "li",
       { className: entry.answer ? "site-question" : "site-question open" },
       h("label", { className: "field" }, h("span", { textContent: entry.question }), control),
       remove,
-      ...(entry.rejected ? [h("p", { className: "site-question-rejected", textContent: `Your last answer didn't work on the site: ${entry.rejected}` })] : []),
-      ...(entry.note ? [h("small", { className: "field-hint", textContent: entry.note })] : []),
+      ...(entry.rejected ? [h("p", { className: "site-question-rejected", textContent: t("Your last answer didn't work on the site: {said}", { said: entry.rejected }) })] : []),
+      ...(entry.note ? [h("small", { className: "field-hint", textContent: localize(entry.note) })] : []),
     );
     let removed = false;
     remove.addEventListener("click", () => {
@@ -623,9 +634,9 @@ function renderSiteQuestions(entries: SiteQuestionEntry[]): { nodes: HTMLElement
   };
   const list = groups.length
     ? groups.map((group) => h("section", { className: "site-question-site" }, h("h4", { textContent: group[0]!.siteName }), h("ul", { className: "site-questions" }, ...group.map(item))))
-    : [h("p", { className: "saved-empty", textContent: "None yet. When a site asks something your profile can't answer, it's listed here for you to answer once." })];
-  const head = h("h3", { className: "form-section", id: "site-questions" }, "Site questions", ...(open ? [h("span", { className: "tab-count", textContent: `${open} to answer` })] : []));
-  const intro = h("p", { className: "field-hint site-questions-intro", textContent: "Questions sites asked that nothing above answers. Answer one here and later runs on that site fill it in." });
+    : [h("p", { className: "saved-empty", textContent: t("None yet. When a site asks something your profile can't answer, it's listed here for you to answer once.") })];
+  const head = h("h3", { className: "form-section", id: "site-questions" }, t("Site questions"), ...(open ? [h("span", { className: "tab-count", textContent: tn(open, "{n} to answer", "{n} to answer") })] : []));
+  const intro = h("p", { className: "field-hint site-questions-intro", textContent: t("Questions sites asked that nothing above answers. Answer one here and later runs on that site fill it in.") });
   const useAll = h("div", { className: "site-question-use-all", hidden: true });
   const offer = (offers: OfferedAnswer[]) => {
     const pending = (from?: string) => offers.flatMap((o) => {
@@ -633,7 +644,7 @@ function renderSiteQuestions(entries: SiteQuestionEntry[]): { nodes: HTMLElement
       return input ? [{ o, input }] : [];
     });
     for (const { o, input } of pending()) {
-      const use = h("button", { className: "link site-question-offer", type: "button", textContent: `Use the answer from ${o.from}`, title: `Fills in "${o.answer}", ${o.from}'s answer to this question; saved with Save changes` });
+      const use = h("button", { className: "link site-question-offer", type: "button", textContent: t("Use the answer from {profile}", { profile: o.from }), title: t("Fills in \"{answer}\", {profile}'s answer to this question; saved with Save changes", { answer: o.answer, profile: o.from }) });
       use.addEventListener("click", () => {
         input.take(o);
         renderUseAll();
@@ -645,7 +656,7 @@ function renderSiteQuestions(entries: SiteQuestionEntry[]): { nodes: HTMLElement
       useAll.replaceChildren(...from.flatMap((name) => {
         const left = pending(name);
         if (left.length < 2) return [];
-        const all = h("button", { className: "secondary", type: "button", textContent: `Use all ${left.length} answers from ${name}`, title: `Fills in ${name}'s answers to these questions; saved with Save changes` });
+        const all = h("button", { className: "secondary", type: "button", textContent: tn(left.length, "Use all {n} answers from {profile}", "Use all {n} answers from {profile}", { profile: name }), title: t("Fills in {profile}'s answers to these questions; saved with Save changes", { profile: name }) });
         all.addEventListener("click", () => {
           for (const { o, input } of pending(name)) input.take(o);
           renderUseAll();
@@ -673,7 +684,7 @@ function renderSavedAnswers(answers: SavedAnswer[]): { nodes: HTMLElement[]; cur
     list.replaceChildren(
       ...(kept.length
         ? kept.map((answer) => {
-            const remove = h("button", { className: "link danger", type: "button", textContent: "Remove" });
+            const remove = h("button", { className: "link danger", type: "button", textContent: t("Remove") });
             remove.addEventListener("click", () => {
               kept = kept.filter((a) => a !== answer);
               render();
@@ -681,18 +692,18 @@ function renderSavedAnswers(answers: SavedAnswer[]): { nodes: HTMLElement[]; cur
             const question = answer.question.charAt(0).toUpperCase() + answer.question.slice(1);
             return h("li", {}, h("span", { className: "saved-question", textContent: question }), h("span", { className: "saved-answer", textContent: answer.answer }), remove);
           })
-        : [h("li", { className: "saved-empty", textContent: "None yet. When you answer a site's question that your profile has no field for, your choice is saved here and used next time." })]),
+        : [h("li", { className: "saved-empty", textContent: t("None yet. When you answer a site's question that your profile has no field for, your choice is saved here and used next time.") })]),
     );
   };
   render();
-  return { nodes: [h("h3", { className: "form-section", textContent: "Answers saved from sites" }), list], current: () => kept };
+  return { nodes: [h("h3", { className: "form-section", textContent: t("Answers saved from sites") }), list], current: () => kept };
 }
 
 function closeForm(): void {
   hideSecrets();
   renderFormLimit = null;
   ($("profile-form") as HTMLFormElement).hidden = true;
-  $("profile-title").textContent = "Profile";
+  $("profile-title").textContent = t("Profile");
   switcher?.setEditing(false);
   api.setEditing(false);
   $("profile-summary").hidden = false;
@@ -704,18 +715,26 @@ function closeForm(): void {
 function showFormError(container: HTMLElement, message: string): void {
   const prefix = "Profile not saved: ";
   if (message.startsWith(prefix)) {
-    const problems = message.slice(prefix.length).split("; ").map((p) => p.charAt(0).toUpperCase() + p.slice(1));
-    container.replaceChildren(h("strong", { textContent: "Fix these to save:" }), h("ul", {}, ...problems.map((p) => h("li", { textContent: p }))));
+    const problems = message.slice(prefix.length).split("; ").map((p) => {
+      const said = localize(p);
+      return said.charAt(0).toUpperCase() + said.slice(1);
+    });
+    container.replaceChildren(h("strong", { textContent: t("Fix these to save:") }), h("ul", {}, ...problems.map((p) => h("li", { textContent: p }))));
   } else {
-    container.replaceChildren(message);
+    container.replaceChildren(localize(message));
   }
   container.hidden = false;
 }
 
-/** Strips Electron's "Error invoking remote method 'x': Error: " prefix. */
-function cleanIpcError(err: unknown): string {
+/** Strips Electron's "Error invoking remote method 'x': Error: " prefix: the main process's message, in English. */
+function ipcMessage(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   return message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+}
+
+/** The main process's message, in the app's language. */
+function cleanIpcError(err: unknown): string {
+  return localize(ipcMessage(err));
 }
 
 // Sites and runs
@@ -744,16 +763,16 @@ function siteState(site: SiteInfo): { state: RunState; className: string; label:
   const record = live === "running" || live === "needs-user" ? undefined : records.get(id);
   // A prequalification can't get far without the SSN, so while the profile has none it says so.
   if (site.ssn && profile && !profile.ssnLast4 && (!live || live === "idle") && (!record || (!record.done && !record.account && record.skipped === undefined))) {
-    return { state: record?.state ?? "idle", className: "parked", label: "Needs SSN", title: "This site needs your SSN; add it in your profile.", ...(record ? { at: record.at } : {}) };
+    return { state: record?.state ?? "idle", className: "parked", label: t("Needs SSN"), title: t("This site needs your SSN; add it in your profile."), ...(record ? { at: record.at } : {}) };
   }
   if (!record) {
     const state = live ?? "idle";
     return { state, className: state, label: STATE_LABELS[state], title: "" };
   }
   // Left out for this profile: so the row says, whatever its last run did.
-  if (record.skipped !== undefined && !record.account) return { state: record.state, className: "skipped", label: "Skipped", title: `Skipped for this profile: ${record.skipped}`, at: record.at };
+  if (record.skipped !== undefined && !record.account) return { state: record.state, className: "skipped", label: t("Skipped"), title: t("Skipped for this profile: {reason}", { reason: localize(record.skipped) }), at: record.at };
   // Marked done by the user from Needs you: so it says, with what its last run left it needing.
-  if (record.markedDone) return { state: record.state, className: "submitted", label: "Marked done", title: `Marked done by you ${timeOf(record.markedDone)}. Its last run, ${timeOf(record.at)}: ${record.reason}`, at: record.at };
+  if (record.markedDone) return { state: record.state, className: "submitted", label: t("Marked done"), title: t("Marked done by you {when}. Its last run, {at}: {reason}", { when: timeOf(record.markedDone), at: timeOf(record.at), reason: localize(record.reason) }), at: record.at };
   const hasAccount = record.account === "existing" && record.state === "stopped";
   // A form filled this session may still be in the panel; one from before is just done.
   const filled = record.state === "ready-to-submit" && record.done && live !== "ready-to-submit";
@@ -762,9 +781,9 @@ function siteState(site: SiteInfo): { state: RunState; className: string; label:
   return {
     state: record.state,
     className: hasAccount || filled ? "submitted" : needed ? "parked" : record.state,
-    label: hasAccount ? "Account exists" : filled ? "Done" : needed ? STATE_LABELS.parked
-      : record.account === "created" ? "Account made" : record.prequal ? PREQUAL_RESULTS[record.prequal.result] : STATE_LABELS[record.state],
-    title: `Last run ${timeOf(record.at)}: ${record.reason}`,
+    label: hasAccount ? t("Account exists") : filled ? t("Done") : needed ? STATE_LABELS.parked
+      : record.account === "created" ? t("Account made") : record.prequal ? tr(PREQUAL_RESULTS[record.prequal.result]) : STATE_LABELS[record.state],
+    title: t("Last run {at}: {reason}", { at: timeOf(record.at), reason: localize(record.reason) }),
     at: record.at,
   };
 }
@@ -776,7 +795,7 @@ function siteState(site: SiteInfo): { state: RunState; className: string; label:
 type Standing = "not-run" | "needs" | "failed" | "done" | "skipped" | "other";
 type Chip = "all" | Exclude<Standing, "other">;
 
-const CHIPS: Array<[Chip, string]> = [["all", "All"], ["not-run", "Not run"], ["needs", "Needs you"], ["failed", "Failed"], ["done", "Done"], ["skipped", "Skipped"]];
+const CHIPS: Array<[Chip, string]> = [["all", t("All")], ["not-run", t("Not run")], ["needs", t("Needs you")], ["failed", t("Failed")], ["done", t("Done")], ["skipped", t("Skipped")]];
 let chip: Chip = "all";
 
 const LIVE_STANDING: Partial<Record<RunState, Standing>> = { parked: "needs", failed: "failed", "ready-to-submit": "done", results: "done", submitted: "done" };
@@ -826,9 +845,9 @@ function isBusy(): boolean {
 
 /** Why the Run and YOLO buttons are greyed out, or "" while they aren't. */
 function whyNotRun(busy: boolean): string {
-  if (!profile) return profileError ? "Your saved profile can't be read: click Edit and save it to run sites." : "Add your profile to run sites.";
-  if (healthCard?.going()) return "A health check is running. Wait for it to end, or stop it.";
-  return busy ? "A site is running. Wait for it to end, or stop it." : "";
+  if (!profile) return profileError ? t("Your saved profile can't be read: click Edit and save it to run sites.") : t("Add your profile to run sites.");
+  if (healthCard?.going()) return t("A health check is running. Wait for it to end, or stop it.");
+  return busy ? t("A site is running. Wait for it to end, or stop it.") : "";
 }
 
 /** The data-focus key of a focused element that was rebuilt greyed out (a run started), to get focus back once it isn't. */
@@ -911,7 +930,10 @@ const searchText = new Map<string, string>();
 /** searchText for the sites there are now, and which of them are new since the last visit. */
 function indexSites(): void {
   searchText.clear();
-  for (const site of sites) searchText.set(site.id, `${site.name} ${site.domain} ${CATEGORIES[site.category].name} ${CATEGORIES[site.category].group}`.toLowerCase());
+  for (const site of sites) {
+    const { name, group } = CATEGORIES[site.category];
+    searchText.set(site.id, `${site.name} ${site.domain} ${name} ${group} ${tr(name)} ${tr(group)}`.toLowerCase());
+  }
   noteNewSites();
 }
 
@@ -973,8 +995,8 @@ function renderFinishedToggle(listed: SiteInfo[]): void {
   const row = $("show-finished-row");
   row.hidden = !done || chip !== "all" || !!filterText() || newOnly;
   ($("show-finished") as HTMLInputElement).checked = showFinished;
-  $("show-finished-label").textContent = `Show finished (${done})`;
-  row.title = showFinished ? "Lists the done sites too" : `${done} done ${done === 1 ? "site is" : "sites are"} left out of the list: tick to list them`;
+  $("show-finished-label").textContent = t("Show finished ({count})", { count: done });
+  row.title = showFinished ? t("Lists the done sites too") : tn(done, "{n} done site is left out of the list: tick to list them", "{n} done sites are left out of the list: tick to list them");
 }
 
 /**
@@ -995,7 +1017,7 @@ function renderQuickChips(list: SiteInfo[]): void {
   };
   const chips: Array<{ key: string; label: string; count: number; pressed: boolean; title: string; onClick: () => void }> = [];
   if (fresh) {
-    chips.push({ key: "new", label: "New", count: list.filter((s) => newSites.has(s.id)).length, pressed: newOnly, title: `The ${fresh} ${fresh === 1 ? "site" : "sites"} added since you last opened OneProfile`, onClick: () => {
+    chips.push({ key: "new", label: t("New"), count: list.filter((s) => newSites.has(s.id)).length, pressed: newOnly, title: tn(fresh, "The {n} site added since you last opened OneProfile", "The {n} sites added since you last opened OneProfile"), onClick: () => {
       newOnly = !newOnly;
       renderSites();
     } });
@@ -1004,7 +1026,7 @@ function renderQuickChips(list: SiteInfo[]): void {
     for (const group of groups) {
       const filter = filterOf(group);
       const pressed = categoryFilter === filter || (categoryFilter !== "all" && !categoryFilter.startsWith("group:") && CATEGORIES[categoryFilter as Category].group === group);
-      chips.push({ key: `group:${group}`, label: group, count: list.filter((s) => CATEGORIES[s.category].group === group).length, pressed, title: pressed ? "Show every category again" : `Show only the ${group.toLowerCase()} sites`, onClick: () => {
+      chips.push({ key: `group:${group}`, label: tr(group), count: list.filter((s) => CATEGORIES[s.category].group === group).length, pressed, title: pressed ? t("Show every category again") : t("Show only the sites in {group}", { group: tr(group) }), onClick: () => {
         categoryFilter = pressed ? "all" : filter;
         renderSites();
       } });
@@ -1015,7 +1037,7 @@ function renderQuickChips(list: SiteInfo[]): void {
   row.dataset.signature = signature;
   const focused = (document.activeElement as HTMLElement | null)?.dataset.quick;
   row.replaceChildren(...chips.map((chip) => {
-    const button = h("button", { className: `quick-chip${chip.key === "new" ? " new" : ""}`, type: "button", title: chip.title }, h("span", { textContent: chip.label }), h("span", { className: "quick-count", textContent: String(chip.count) }));
+    const button = h("button", { className: `quick-chip${chip.key === "new" ? " new" : ""}`, type: "button", title: chip.title }, h("span", { textContent: chip.label }), h("span", { className: "quick-count", textContent: formatNumber(chip.count) }));
     button.dataset.quick = chip.key;
     button.setAttribute("aria-pressed", String(chip.pressed));
     button.addEventListener("click", chip.onClick);
@@ -1042,10 +1064,14 @@ function renderChips(list: SiteInfo[]): void {
   for (const [value] of CHIPS) {
     const button = document.querySelector<HTMLButtonElement>(`#chips [data-chip="${value}"]`)!;
     button.setAttribute("aria-pressed", String(value === chip));
-    button.querySelector(".chip-count")!.textContent = String(value === "all" ? list.length : counts[value]);
+    button.querySelector(".chip-count")!.textContent = formatNumber(value === "all" ? list.length : counts[value]);
     // Only a profile that left some sites out has the chip.
     if (value === "skipped") button.hidden = !counts.skipped && chip !== "skipped";
   }
+  // A language whose names a row of six cuts short: three to a row (test/i18nFit.test.ts).
+  const row = $("chips");
+  row.classList.remove("wrapped");
+  if ([...row.querySelectorAll<HTMLElement>(".chip-label")].some((label) => label.scrollWidth > label.clientWidth)) row.classList.add("wrapped");
 }
 
 /** A select's options, rebuilt only when they change, so a status update never closes it while open. */
@@ -1067,15 +1093,15 @@ function renderCategoryMenu(list: SiteInfo[]): void {
   select.hidden = present.length < 2;
   if (!present.some((c) => inCategory(c, categoryFilter))) categoryFilter = "all";
   const count = (filter: CategoryFilter) => list.filter((s) => inCategory(s.category, filter)).length;
-  const option = (value: CategoryFilter, text: string) => h("option", { value, textContent: `${text} (${count(value)})` });
-  const options: Array<HTMLOptionElement | HTMLOptGroupElement> = [option("all", "All categories")];
+  const option = (value: CategoryFilter, text: string) => h("option", { value, textContent: t("{name} ({count})", { name: text, count: count(value) }) });
+  const options: Array<HTMLOptionElement | HTMLOptGroupElement> = [option("all", t("All categories"))];
   for (const group of [...new Set(present.map((c) => CATEGORIES[c].group))]) {
     const members = present.filter((c) => CATEGORIES[c].group === group);
-    if (members.length === 1) options.push(option(members[0]!, CATEGORIES[members[0]!].name));
-    else options.push(h("optgroup", { label: group }, option(`group:${group}`, `All ${group.toLowerCase()}`), ...members.map((c) => option(c, CATEGORIES[c].name))));
+    if (members.length === 1) options.push(option(members[0]!, tr(CATEGORIES[members[0]!].name)));
+    else options.push(h("optgroup", { label: tr(group) }, option(`group:${group}`, t("All {group}", { group: tr(group) })), ...members.map((c) => option(c, tr(CATEGORIES[c].name)))));
   }
   setOptions(select, options, categoryFilter);
-  select.title = "Show the sites of one category";
+  select.title = t("Show the sites of one category");
 }
 
 /** The profiles menu, with more than one profile: the sites each has an account on, or hasn't. */
@@ -1086,16 +1112,16 @@ function renderAccountsMenu(list: SiteInfo[]): void {
   renderLegend(marks);
   if (select.hidden) return;
   if (accountFilter !== "all" && !marks.some((p) => accountFilter.endsWith(`:${p.id}`))) accountFilter = "all";
-  const what = sectionKind(section) === "signup" ? ["has an account", "no account"] : ["done", "not done"];
+  const signup = sectionKind(section) === "signup";
   const count = (filter: string) => list.filter((s) => inAccounts(s, filter)).length;
   setOptions(select, [
-    h("option", { value: "all", textContent: "Every profile" }),
-    ...marks.map((p) => h("optgroup", { label: `${p.name}${p.active ? " (in use)" : ""}` },
+    h("option", { value: "all", textContent: t("Every profile") }),
+    ...marks.map((p) => h("optgroup", { label: p.active ? t("{profile} (in use)", { profile: p.name }) : p.name },
       // Each names its profile: closed, the menu shows only the option.
-      h("option", { value: `has:${p.id}`, textContent: `${p.name}: ${what[0]} (${count(`has:${p.id}`)})` }),
-      h("option", { value: `none:${p.id}`, textContent: `${p.name}: ${what[1]} (${count(`none:${p.id}`)})` }))),
+      h("option", { value: `has:${p.id}`, textContent: signup ? t("{profile}: has an account ({count})", { profile: p.name, count: count(`has:${p.id}`) }) : t("{profile}: done ({count})", { profile: p.name, count: count(`has:${p.id}`) }) }),
+      h("option", { value: `none:${p.id}`, textContent: signup ? t("{profile}: no account ({count})", { profile: p.name, count: count(`none:${p.id}`) }) : t("{profile}: not done ({count})", { profile: p.name, count: count(`none:${p.id}`) }) }))),
   ], accountFilter);
-  select.title = sectionKind(section) === "signup" ? "Show the sites a profile has an account on, or hasn't" : "Show the sites a profile is done with, or isn't";
+  select.title = signup ? t("Show the sites a profile has an account on, or hasn't") : t("Show the sites a profile is done with, or isn't");
 }
 
 /** What the rows' marks stand for: each profile's initials, and the tick of an account. */
@@ -1108,19 +1134,19 @@ function renderLegend(marks: ReturnType<typeof profileMarks>): void {
   if (legend.hidden || legend.dataset.signature === signature) return;
   legend.dataset.signature = signature;
   legend.replaceChildren(
-    ...marks.map((p) => h("span", {}, h("span", { className: "mark", textContent: p.mark }), `${p.name}${p.active ? " (in use)" : ""}`)),
-    h("span", {}, h("span", { className: "mark on", textContent: "✓" }), sectionKind(section) === "signup" ? "has an account" : "done"),
-    ...(anySkipped ? [h("span", {}, h("span", { className: "mark skipped", textContent: marks[0]!.mark }), "skipped for that profile")] : []),
+    ...marks.map((p) => h("span", {}, h("span", { className: "mark", textContent: p.mark }), p.active ? t("{profile} (in use)", { profile: p.name }) : p.name)),
+    h("span", {}, h("span", { className: "mark on", textContent: "✓" }), sectionKind(section) === "signup" ? t("has an account") : t("done")),
+    ...(anySkipped ? [h("span", {}, h("span", { className: "mark skipped", textContent: marks[0]!.mark }), t("skipped for that profile"))] : []),
   );
 }
 
 const EMPTY_CHIP: Record<Chip, string> = {
-  all: "No sites match these filters.",
-  "not-run": "Every site here has been run.",
-  needs: "No sites here need you.",
-  failed: "No sites here failed.",
-  done: "No sites here are done yet.",
-  skipped: "No sites here are skipped.",
+  all: t("No sites match these filters."),
+  "not-run": t("Every site here has been run."),
+  needs: t("No sites here need you."),
+  failed: t("No sites here failed."),
+  done: t("No sites here are done yet."),
+  skipped: t("No sites here are skipped."),
 };
 
 /** Whether any of the list's filters leaves sites out: the search, a chip, the category or the profiles menu, or New. */
@@ -1150,10 +1176,11 @@ function renderEmpty(shownCount: number, finished: number): void {
   const text = filterText();
   // Every site the filters let through is done, and left out: Show finished lists them.
   const allDone = !!finished;
-  const why = !sites.length ? (sitesSource.message ?? "No sites yet.")
-    : allDone ? `${finished === 1 ? "The one site here is" : `All ${finished} sites here are`} done.`
-    : text ? `No sites match “${($("site-filter") as HTMLInputElement).value.trim()}”${chip !== "all" || categoryFilter !== "all" || accountFilter !== "all" || newOnly ? " with these filters" : ""}.`
-    : chip === "all" || !passing("chip").length ? "No sites match these filters." : EMPTY_CHIP[chip];
+  const searchedFor = ($("site-filter") as HTMLInputElement).value.trim();
+  const why = !sites.length ? (sitesSource.message ? localize(sitesSource.message) : t("No sites yet."))
+    : allDone ? tn(finished, "The one site here is done.", "All {n} sites here are done.")
+    : text ? (chip !== "all" || categoryFilter !== "all" || accountFilter !== "all" || newOnly ? t("No sites match “{search}” with these filters.", { search: searchedFor }) : t("No sites match “{search}”.", { search: searchedFor }))
+    : chip === "all" || !passing("chip").length ? EMPTY_CHIP.all : EMPTY_CHIP[chip];
   // A search that found nothing may be a site to add: offered to suggest, by the name searched for.
   const searched = text && sites.length && !allDone ? ($("site-filter") as HTMLInputElement).value.trim() : "";
   const offer = !!searched && !!suggest?.available();
@@ -1161,13 +1188,13 @@ function renderEmpty(shownCount: number, finished: number): void {
   if (empty.dataset.signature === signature) return;
   empty.dataset.signature = signature;
   const action = allDone
-    ? h("button", { className: "link", type: "button", textContent: "Show finished" })
-    : h("button", { className: "link", type: "button", textContent: "Show all sites" });
+    ? h("button", { className: "link", type: "button", textContent: t("Show finished") })
+    : h("button", { className: "link", type: "button", textContent: t("Show all sites") });
   action.addEventListener("click", allDone ? () => {
     showFinished = true;
     renderSites();
   } : clearFilters);
-  const ask = h("button", { className: "link", type: "button", textContent: "Suggest it as a site to add" });
+  const ask = h("button", { className: "link", type: "button", textContent: t("Suggest it as a site to add") });
   ask.addEventListener("click", () => suggest?.open(($("site-filter") as HTMLInputElement).value.trim()));
   empty.replaceChildren(h("p", { textContent: why }), ...(sites.length && (allDone || filtered()) ? [h("div", { className: "sites-empty-actions" }, action, ...(offer ? [ask] : []))] : []));
 }
@@ -1201,7 +1228,7 @@ interface SiteRow {
 }
 
 /** Which saved password a site's account was made with, short enough for its row. */
-const PASSWORD_LABELS: Record<PasswordVariant, string> = { main: "Main password", "no-special": "No-special password", long: "Long password", "long-special": "Long + special", site: "Site password" };
+const PASSWORD_LABELS: Record<PasswordVariant, string> = { main: t("Main password"), "no-special": t("No-special password"), long: t("Long password"), "long-special": t("Long + special"), site: t("Site password") };
 
 const rows = new Map<string, SiteRow>();
 const groupRows = new Map<Category, HTMLLIElement>();
@@ -1222,7 +1249,7 @@ function rowOf(site: SiteInfo): SiteRow {
     void runOne(site.id);
   });
   const { el: actions, skip } = handOffControls();
-  const fresh = h("span", { className: "new-badge", textContent: "New", title: "Added since you last opened OneProfile" });
+  const fresh = h("span", { className: "new-badge", textContent: t("New"), title: t("Added since you last opened OneProfile") });
   const li = h(
     "li",
     { className: "site", id: `site-${site.id}`, tabIndex: -1 },
@@ -1245,26 +1272,26 @@ function updateRow(row: SiteRow, site: SiteInfo, why: string): void {
   const waiting = state === "needs-user";
   row.li.classList.toggle("waiting", waiting);
   row.fresh.hidden = !newSites.has(site.id);
-  row.li.setAttribute("aria-label", newSites.has(site.id) ? `${site.name}, new` : site.name);
+  row.li.setAttribute("aria-label", newSites.has(site.id) ? t("{site}, new", { site: site.name }) : site.name);
   row.pill.className = `pill ${className}`;
   row.pill.textContent = label;
   row.pill.title = title;
   row.when.textContent = at ? whenOf(at) : "";
   row.when.dateTime = at ?? "";
-  row.when.title = at ? `Last run ${timeOf(at)}` : "";
+  row.when.title = at ? t("Last run {at}", { at: timeOf(at) }) : "";
   // Another saved password than the main one, where its account was made with it, first so a
   // narrow row keeps it; then its other brands or its domain. The tooltip names any.
   const record = records.get(site.id);
   const signIn = record?.account === "created" ? record.password : undefined;
   const about = nameParts(site.name)[1] || site.domain;
   row.sub.textContent = [...(signIn && signIn !== "main" ? [PASSWORD_LABELS[signIn]] : []), about].join(" · ");
-  row.sub.title = [...(signIn ? [`The account was created with ${PASSWORD_NAMES[signIn]}: sign in with that one`] : []), about].join("\n");
+  row.sub.title = [...(signIn ? [t("The account was created with {password}: sign in with that one", { password: tr(PASSWORD_NAMES[signIn]) })] : []), about].join("\n");
   renderMarks(row.marks, site);
   row.run.hidden = waiting;
   // The pill says where it stands, so the button needs only the one word.
-  row.run.textContent = "Run";
+  row.run.textContent = t("Run");
   row.run.disabled = !!why;
-  row.run.title = state === "running" ? "This site is running" : why || (state === "idle" ? `Run ${site.name}` : `Run ${site.name} again`);
+  row.run.title = state === "running" ? t("This site is running") : why || (state === "idle" ? t("Run {site}", { site: site.name }) : t("Run {site} again", { site: site.name }));
   row.actions.hidden = !waiting;
   row.skip.title = skipTitle();
 }
@@ -1276,16 +1303,17 @@ function renderMarks(el: HTMLElement, site: SiteInfo): void {
     el.replaceChildren();
     return;
   }
-  const had = site.kind === "signup" ? "have an account" : "are done";
   el.replaceChildren(...marks.map((p) => {
     const on = progressOn(p.id, site.id);
     const made = on === "account" || on === "done";
     const mark = h("span", { className: `mark${made ? " on" : on === "skipped" ? " skipped" : ""}${p.active ? " active" : ""}`, textContent: made ? `✓${p.mark}` : p.mark });
-    mark.title = `${p.name}${p.active ? " (in use)" : ""} ${on === "account" ? "has an account" : on === "done" ? "is done" : on === "skipped" ? "skips this site" : site.kind === "signup" ? "has no account yet" : "isn't done yet"}`;
+    const profile = p.active ? t("{profile} (in use)", { profile: p.name }) : p.name;
+    mark.title = on === "account" ? t("{profile} has an account", { profile }) : on === "done" ? t("{profile} is done", { profile }) : on === "skipped" ? t("{profile} skips this site", { profile })
+      : site.kind === "signup" ? t("{profile} has no account yet", { profile }) : t("{profile} isn't done yet", { profile });
     mark.setAttribute("aria-label", mark.title);
     return mark;
   }));
-  el.title = `Which profiles ${had} here`;
+  el.title = site.kind === "signup" ? t("Which profiles have an account here") : t("Which profiles are done here");
 }
 
 function groupRow(item: Extract<ListItem, { type: "group" }>): HTMLLIElement {
@@ -1297,13 +1325,15 @@ function groupRow(item: Extract<ListItem, { type: "group" }>): HTMLLIElement {
     li.addEventListener("click", () => toggleGroup(category));
     groupRows.set(item.category, li);
   }
-  const name = CATEGORIES[item.category].name;
-  li.querySelector(".group-name")!.replaceChildren(name, h("span", { className: "tab-count", textContent: String(item.count) }));
+  const name = tr(CATEGORIES[item.category].name);
+  li.querySelector(".group-name")!.replaceChildren(name, h("span", { className: "tab-count", textContent: formatNumber(item.count) }));
   // Its done sites are counted whether listed or left out (Show finished), saying which.
-  li.querySelector(".group-done")!.textContent = item.done ? `${item.done} done${item.hidden ? ", hidden" : ""}` : "";
+  li.querySelector(".group-done")!.textContent = item.done ? (item.hidden ? t("{count} done, hidden", { count: item.done }) : t("{count} done", { count: item.done })) : "";
   li.setAttribute("aria-expanded", String(item.open));
-  li.setAttribute("aria-label", `${name}, ${item.count} site${item.count === 1 ? "" : "s"}${item.hidden && item.done ? " listed" : ""}, ${item.done} done${item.hidden && item.done ? " and hidden" : ""}`);
-  li.title = item.open ? `Fold the ${name.toLowerCase()} sites` : `Show the ${name.toLowerCase()} sites`;
+  li.setAttribute("aria-label", item.hidden && item.done
+    ? tn(item.count, "{category}, {n} site listed, {done} done and hidden", "{category}, {n} sites listed, {done} done and hidden", { category: name, done: item.done })
+    : tn(item.count, "{category}, {n} site, {done} done", "{category}, {n} sites, {done} done", { category: name, done: item.done }));
+  li.title = item.open ? t("Fold the sites in {category}", { category: name }) : t("Show the sites in {category}", { category: name });
   return li;
 }
 
@@ -1376,21 +1406,28 @@ function renderSites(): void {
   // Three or more tabs share the row: those with a short name then go by it, and four stack
   // each count under its name.
   const short = tabs.length > 2;
-  document.querySelector(".tabs")!.classList.toggle("stacked", tabs.length > 3);
+  const bar = document.querySelector(".tabs")!;
+  bar.classList.remove("tight");
+  bar.classList.toggle("stacked", tabs.length > 3);
   for (const tab of SITE_SECTIONS) {
     const count = counts.get(tab)!;
     const button = $(`tab-${tab}`);
     button.setAttribute("aria-selected", String(tab === section));
     button.tabIndex = tab === section ? 0 : -1;
     button.hidden = !tabs.includes(tab);
-    button.replaceChildren((short && SHORT_TITLES[tab]) || KIND_TITLES[tab], h("span", { className: "tab-count", textContent: String(count) }));
-    button.setAttribute("aria-label", `${KIND_TITLES[tab]}, ${count} site${count === 1 ? "" : "s"}`);
-    button.title = `${KIND_TITLES[tab]}: ${count} site${count === 1 ? "" : "s"}${SECTION_NOTES[tab] ? `. ${SECTION_NOTES[tab]}` : ""}`;
+    button.replaceChildren((short && SHORT_TITLES[tab]) || KIND_TITLES[tab], h("span", { className: "tab-count", textContent: formatNumber(count) }));
+    button.setAttribute("aria-label", tn(count, "{section}, {n} site", "{section}, {n} sites", { section: KIND_TITLES[tab] }));
+    const sites = tn(count, "{section}: {n} site", "{section}: {n} sites", { section: KIND_TITLES[tab] });
+    button.title = SECTION_NOTES[tab] ? t("{sites}. {note}", { sites, note: SECTION_NOTES[tab] }) : sites;
   }
+  // A language's names that don't fit beside their counts stack them too, and smaller where even
+  // then they don't (test/i18nFit.test.ts keeps each language within the smaller size).
+  if (!bar.classList.contains("stacked") && bar.scrollWidth > bar.clientWidth) bar.classList.add("stacked");
+  if (bar.scrollWidth > bar.clientWidth) bar.classList.add("tight");
   const yolo = $("yolo") as HTMLButtonElement;
   const count = counts.get(section)!;
   yolo.disabled = !!why || !count;
-  yolo.title = why || `Run all ${count} ${KIND_NAMES[section]} one after another`;
+  yolo.title = why || RUN_ALL[section](count);
   // Without a profile, the list says why every button is greyed out.
   $("sites-note").hidden = !!profile;
   $("sites-note").textContent = whyNotRun(false);
@@ -1428,14 +1465,14 @@ async function runOne(siteId: string): Promise<void> {
 
 /** What Skip does to the run waiting on the user. */
 function skipTitle(): string {
-  return goingYolo()?.attended ? "Sets this site aside under Needs you again, and goes on to the next" : "Ends this run, and sets the site aside under Needs you";
+  return goingYolo()?.attended ? t("Sets this site aside under Needs you again, and goes on to the next") : t("Ends this run, and sets the site aside under Needs you");
 }
 
 /** Reload, Skip and Continue, for a site row whose run waits on the user (the panel's header has its own). */
 function handOffControls(): { el: HTMLElement; skip: HTMLButtonElement } {
-  const reload = h("button", { className: "secondary", type: "button", textContent: "Reload", title: "Loads the site's page in the panel again, for a check or page that got stuck" });
-  const skip = h("button", { className: "secondary", type: "button", textContent: "Skip", title: skipTitle() });
-  const go = h("button", { className: "primary", type: "button", textContent: "Continue", title: `Continues the run once you've done what it asks in the panel (${KEYS.mod}${KEYS.enter})` });
+  const reload = h("button", { className: "secondary", type: "button", textContent: t("Reload"), title: t("Loads the site's page in the panel again, for a check or page that got stuck") });
+  const skip = h("button", { className: "secondary", type: "button", textContent: t("Skip"), title: skipTitle() });
+  const go = h("button", { className: "primary", type: "button", textContent: t("Continue"), title: t("Continues the run once you've done what it asks in the panel ({keys})", { keys: `${KEYS.mod}${KEYS.enter}` }) });
   reload.addEventListener("click", () => api.reload());
   skip.addEventListener("click", () => api.skip());
   go.addEventListener("click", () => api.resume());
@@ -1445,10 +1482,10 @@ function handOffControls(): { el: HTMLElement; skip: HTMLButtonElement } {
 // Needs you: the sites whose last run needs the user, grouped by what for
 
 const NEED_LABELS: Record<Need, string> = {
-  "bot-check": "Bot checks",
-  code: "Codes and emails",
-  question: "Questions",
-  review: "To review",
+  "bot-check": t("Bot checks"),
+  code: t("Codes and emails"),
+  question: t("Questions"),
+  review: t("To review"),
 };
 
 /** The current section's Needs you sites, by group, in list order: as a pass over them takes them. */
@@ -1472,33 +1509,33 @@ function renderNeeds(): void {
   card.hidden = !total && !passPlan && !marked.length && marking?.card !== "needs";
   if (card.hidden) return;
   const why = whyNotRun(isBusy());
-  $("needs-title").textContent = `Needs you · ${total}`;
+  $("needs-title").textContent = t("Needs you · {count}", { count: total });
   const all = $("needs-all") as HTMLButtonElement;
   // With none left but those marked done, nothing to go through or mark.
   all.hidden = !total;
   all.disabled = !!why || !total;
-  all.title = why || `Runs the ${total} again one at a time, each waiting for you where it needs you`;
+  all.title = why || tn(total, "Runs it again, waiting for you where it needs you", "Runs the {n} again one at a time, each waiting for you where it needs you");
   all.onclick = () => void confirmPass(null);
   const markAll = $("needs-mark-all") as HTMLButtonElement;
   markAll.hidden = !total;
   markAll.disabled = !!why || !total;
-  markAll.title = why || `Marks the ${total} as done, so YOLO runs leave them out; each can be taken back later`;
+  markAll.title = why || tn(total, "Marks it as done, so YOLO runs leave it out; it can be taken back later", "Marks the {n} as done, so YOLO runs leave them out; each can be taken back later");
   markAll.onclick = () => askMark("needs", profileList.active, groups.flatMap(([, list]) => list.map((site) => site.id)));
   renderMark("needs");
   renderMarked(marked);
   $("needs-groups").replaceChildren(
     ...groups.flatMap(([need, list]) => {
-      const head = h("h3", { className: "needs-group" }, h("span", { textContent: NEED_LABELS[need] }), h("span", { className: "tab-count", textContent: String(list.length) }));
+      const head = h("h3", { className: "needs-group" }, h("span", { textContent: NEED_LABELS[need] }), h("span", { className: "tab-count", textContent: formatNumber(list.length) }));
       // Questions the profile can't answer wait under Profile > Site questions, to answer once.
       const asked = need === "question" ? (profile?.siteQuestions ?? []).filter((q) => !q.answer && list.some((s) => s.id === q.site)).length : 0;
       if (asked) {
-        const answer = h("button", { className: "link", type: "button", textContent: "Answer in profile", title: `${asked} of their questions ${asked === 1 ? "is" : "are"} under Profile > Site questions: answered there, later runs fill ${asked === 1 ? "it" : "them"} in` });
+        const answer = h("button", { className: "link", type: "button", textContent: t("Answer in profile"), title: tn(asked, "{n} of their questions is under Profile > Site questions: answered there, later runs fill it in", "{n} of their questions are under Profile > Site questions: answered there, later runs fill them in") });
         answer.addEventListener("click", () => openForm("site-questions"));
         head.append(answer);
       }
       // With one group, Go through all does the same.
       if (groups.length > 1) {
-        const go = h("button", { className: "link", type: "button", textContent: "Go through", disabled: !!why, title: why || `Runs these ${list.length} again one at a time, each waiting for you` });
+        const go = h("button", { className: "link", type: "button", textContent: t("Go through"), disabled: !!why, title: why || tn(list.length, "Runs it again, waiting for you", "Runs these {n} again one at a time, each waiting for you") });
         go.dataset.focus = `needs-go:${need}`;
         go.addEventListener("click", () => void confirmPass(need));
         head.append(go);
@@ -1506,8 +1543,8 @@ function renderNeeds(): void {
       // The first few, and the rest on request: hundreds would bury the cards below.
       const open = needsOpen.has(need) || list.length <= NEEDS_SHOWN + 1;
       const rows = (open ? list : list.slice(0, NEEDS_SHOWN)).map((site) => {
-        const reason = records.get(site.id)?.reason ?? "";
-        const run = h("button", { className: "secondary", type: "button", textContent: "Run", disabled: !!why, title: why || "Runs it again, waiting for you where it needs you" });
+        const reason = localize(records.get(site.id)?.reason ?? "");
+        const run = h("button", { className: "secondary", type: "button", textContent: t("Run"), disabled: !!why, title: why || t("Runs it again, waiting for you where it needs you") });
         run.dataset.focus = `needs-run:${site.id}`;
         run.addEventListener("click", () => void runOne(site.id));
         return h(
@@ -1537,7 +1574,7 @@ let markedOpen = false;
 function renderMarked(marked: SiteInfo[]): void {
   const details = $("needs-marked") as HTMLDetailsElement;
   details.hidden = !marked.length;
-  $("needs-marked-summary").replaceChildren("Marked done by you", h("span", { className: "tab-count", textContent: String(marked.length) }));
+  $("needs-marked-summary").replaceChildren(t("Marked done by you"), h("span", { className: "tab-count", textContent: formatNumber(marked.length) }));
   if (!marked.length || !details.open) {
     $("needs-marked-list").replaceChildren();
     return void $("needs-marked-more").replaceChildren();
@@ -1545,14 +1582,14 @@ function renderMarked(marked: SiteInfo[]): void {
   const open = markedOpen || marked.length <= NEEDS_SHOWN + 1;
   const rows = (open ? marked : marked.slice(0, NEEDS_SHOWN)).map((site) => {
     const record = records.get(site.id)!;
-    const undo = h("button", { className: "secondary", type: "button", textContent: "Undo", title: "Puts it under Needs you again, as its last run left it" });
+    const undo = h("button", { className: "secondary", type: "button", textContent: t("Undo"), title: t("Puts it under Needs you again, as its last run left it") });
     undo.dataset.focus = `needs-undo:${site.id}`;
     undo.addEventListener("click", () => {
       void api.markDone(null, [site.id], false).then((changed) => {
-        if (changed.length) addLog(`${site.name} is under Needs you again.`);
+        if (changed.length) addLog(t("{site} is under Needs you again.", { site: site.name }));
       }, (err) => addLog(cleanIpcError(err), true));
     });
-    const reason = `Marked done ${timeOf(record.markedDone!)} · ${record.reason}`;
+    const reason = t("Marked done {when} · {reason}", { when: timeOf(record.markedDone!), reason: localize(record.reason) });
     return h("li", { className: "needs-site" },
       h("span", { className: "site-name", textContent: site.name, title: site.name }),
       undo,
@@ -1568,7 +1605,7 @@ function renderMarked(marked: SiteInfo[]): void {
 
 /** A group's Show all and Show fewer, under its first few rows. */
 function moreButton(open: boolean, total: number, focus: string, toggle: () => void): HTMLButtonElement {
-  const button = h("button", { className: "link more", type: "button", textContent: open ? "Show fewer" : `Show all ${total}` });
+  const button = h("button", { className: "link more", type: "button", textContent: open ? t("Show fewer") : t("Show all {count}", { count: total }) });
   button.dataset.focus = focus;
   button.addEventListener("click", toggle);
   return button;
@@ -1583,20 +1620,20 @@ async function confirmPass(need: Need | null): Promise<void> {
     return;
   }
   const { count, test } = passPlan;
-  const what = `${count} ${count === 1 ? KIND_NAMES[section].slice(0, -1) : KIND_NAMES[section]}`;
+  const what = KIND_COUNTS[section](count);
   const parts = [
-    need ? `Go through the ${what} under ${NEED_LABELS[need]}, one at a time?` : `Go through the ${what} that ${count === 1 ? "needs" : "need"} you, one at a time?`,
-    "Each runs again and waits for you where it needs you: do what it asks in the panel and click Continue, or Skip to set it aside again.",
+    need ? t("Go through the {what} under {group}, one at a time?", { what, group: NEED_LABELS[need] }) : tn(count, "Go through the {what} that needs you, one at a time?", "Go through the {what} that need you, one at a time?", { what }),
+    t("Each runs again and waits for you where it needs you: do what it asks in the panel and click Continue, or Skip to set it aside again."),
     sectionKind(section) === "signup"
-      ? test ? "Each stops on its create button once it is past that." : "Each creates a real account once it is past that."
+      ? test ? t("Each stops on its create button once it is past that.") : t("Each creates a real account once it is past that.")
       : section === "quote"
-      ? test ? "Each stops on the button that shows its quote." : "Each asks for its quote once it is past that, and never buys anything."
-      : "Each waits on its final step for you to review and submit it, then the next one starts.",
+      ? test ? t("Each stops on the button that shows its quote.") : t("Each asks for its quote once it is past that, and never buys anything.")
+      : t("Each waits on its final step for you to review and submit it, then the next one starts."),
   ];
   const message = $("pass-confirm-message");
   message.replaceChildren(parts.join(" "));
-  if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is submitted or created." }));
-  ($("pass-go") as HTMLButtonElement).textContent = `Go through ${count}`;
+  if (test) message.append(h("strong", { className: "test-note", textContent: t("Test mode: every run stops before its final button, so nothing is submitted or created.") }));
+  ($("pass-go") as HTMLButtonElement).textContent = t("Go through {count}", { count });
   renderNeeds();
   const confirm = $("pass-confirm");
   confirm.hidden = false;
@@ -1653,11 +1690,12 @@ async function applyMark(done: boolean): Promise<void> {
   try {
     const changed = await api.markDone(profile === profileList.active ? null : profile, done ? ids : marked ?? [], done);
     if (!done) {
-      addLog(`${changed.length} ${changed.length === 1 ? "site is" : "sites are"} under Needs you again.`);
+      addLog(tn(changed.length, "{n} site is under Needs you again.", "{n} sites are under Needs you again."));
       if (profile !== profileList.active) void refreshOthers();
       return closeMark();
     }
-    addLog(`${changed.length} ${changed.length === 1 ? "site" : "sites"}${profile === profileList.active ? "" : ` of ${profileName(profile)}`} marked done by you.`);
+    addLog(profile === profileList.active ? tn(changed.length, "{n} site marked done by you.", "{n} sites marked done by you.")
+      : tn(changed.length, "{n} site of {profile} marked done by you.", "{n} sites of {profile} marked done by you.", { profile: profileName(profile) }));
     marking = { card, profile, ids, marked: changed };
     clearTimeout(markTimer);
     markTimer = setTimeout(closeMark, UNDO_MS);
@@ -1686,47 +1724,87 @@ function renderMark(card: "needs" | "yolo"): void {
   const other = profile === profileList.active ? null : profileName(profile);
   if (marked) {
     const n = marked.length;
-    const undo = h("button", { className: "secondary", type: "button", textContent: "Undo", title: `Puts ${n === 1 ? "it" : "them"} under Needs you again` });
+    const undo = h("button", { className: "secondary", type: "button", textContent: t("Undo"), title: tn(n, "Puts it under Needs you again", "Puts them under Needs you again") });
     undo.dataset.focus = `${card}-mark-undo`;
     undo.addEventListener("click", () => void applyMark(false));
-    banner.replaceChildren(h("p", { textContent: `${other ? `${other}'s ` : ""}${n} ${n === 1 ? "site" : "sites"} marked done by you. YOLO runs leave ${n === 1 ? "it" : "them"} out.` }), h("div", { className: "banner-actions" }, undo));
+    banner.replaceChildren(h("p", { textContent: other
+      ? tn(n, "{profile}'s {n} site marked done by you. YOLO runs leave it out.", "{profile}'s {n} sites marked done by you. YOLO runs leave them out.", { profile: other })
+      : tn(n, "{n} site marked done by you. YOLO runs leave it out.", "{n} sites marked done by you. YOLO runs leave them out.") }), h("div", { className: "banner-actions" }, undo));
     return;
   }
   const n = ids.length;
-  const cancel = h("button", { className: "secondary", type: "button", textContent: "Cancel" });
+  const cancel = h("button", { className: "secondary", type: "button", textContent: t("Cancel") });
   cancel.addEventListener("click", closeMark);
-  const go = h("button", { className: "primary", type: "button", textContent: `Mark ${n} done` });
+  const go = h("button", { className: "primary", type: "button", textContent: t("Mark {count} done", { count: n }) });
   go.dataset.focus = `${card}-mark-go`;
   go.addEventListener("click", () => void applyMark(true));
   banner.replaceChildren(
-    h("p", { textContent: `Mark ${other ? `${other}'s ${n}` : `the ${n}`} ${n === 1 ? "site" : "sites"} under Needs you as done? YOLO runs leave ${n === 1 ? "it" : "them"} out from now on, and what each needed is kept: Undo takes ${n === 1 ? "it" : "them"} back now, or one at a time later from Marked done by you, under Needs you${other ? ` with ${other} in use` : ""}.` }),
+    h("p", { textContent: other
+      ? tn(n, "Mark {profile}'s {n} site under Needs you as done? YOLO runs leave it out from now on, and what it needed is kept: Undo takes it back now, or later from Marked done by you, under Needs you with {profile} in use.", "Mark {profile}'s {n} sites under Needs you as done? YOLO runs leave them out from now on, and what each needed is kept: Undo takes them back now, or one at a time later from Marked done by you, under Needs you with {profile} in use.", { profile: other })
+      : tn(n, "Mark the {n} site under Needs you as done? YOLO runs leave it out from now on, and what it needed is kept: Undo takes it back now, or later from Marked done by you, under Needs you.", "Mark the {n} sites under Needs you as done? YOLO runs leave them out from now on, and what each needed is kept: Undo takes them back now, or one at a time later from Marked done by you, under Needs you.") }),
     h("div", { className: "banner-actions" }, cancel, go),
   );
 }
 
 // YOLO runs: every site in a section, one after another
 
-const KIND_NAMES: Record<SiteSection, string> = { prequal: "prequalifications", signup: "sign-ups", simple: "simple sign-ups", quote: "quotes" };
+/** A count of a section's sites, in words: "3 sign-ups". */
+const KIND_COUNTS: Record<SiteSection, (n: number) => string> = {
+  prequal: (n) => tn(n, "{n} prequalification", "{n} prequalifications"),
+  signup: (n) => tn(n, "{n} sign-up", "{n} sign-ups"),
+  simple: (n) => tn(n, "{n} simple sign-up", "{n} simple sign-ups"),
+  quote: (n) => tn(n, "{n} quote", "{n} quotes"),
+};
+/** What YOLO does, in its tooltip: runs all the section's sites. */
+const RUN_ALL: Record<SiteSection, (n: number) => string> = {
+  prequal: (n) => tn(n, "Run the {n} prequalification", "Run all {n} prequalifications one after another"),
+  signup: (n) => tn(n, "Run the {n} sign-up", "Run all {n} sign-ups one after another"),
+  simple: (n) => tn(n, "Run the {n} simple sign-up", "Run all {n} simple sign-ups one after another"),
+  quote: (n) => tn(n, "Run the {n} quote", "Run all {n} quotes one after another"),
+};
+/** A site of the section, in a list of what each kind does: "a sign-up". */
+const KIND_ONE: Record<SiteSection, string> = { prequal: t("prequalification"), signup: t("sign-up"), simple: t("simple sign-up"), quote: t("quote") };
 /** Each section's tab, card and overview title. */
-const KIND_TITLES: Record<SiteSection, string> = { prequal: "Prequalification", signup: "Sign-ups", simple: "Simple sign-ups", quote: "Quotes" };
+const KIND_TITLES: Record<SiteSection, string> = { prequal: t("Prequalification"), signup: t("Sign-ups"), simple: t("Simple sign-ups"), quote: t("Quotes") };
 /** A tab's name where three or more share the row. */
-const SHORT_TITLES: Partial<Record<SiteSection, string>> = { prequal: "Prequal", simple: "Simple" };
+const SHORT_TITLES: Partial<Record<SiteSection, string>> = { prequal: t("Prequal"), simple: t("Simple") };
 /** What a section's sites have in common where its name doesn't say, for its tab and its Overview card. */
-const SECTION_NOTES: Partial<Record<SiteSection, string>> = { simple: "Sign-ups that ask for no SSN or other ID, and need no code or link from your email" };
+const SECTION_NOTES: Partial<Record<SiteSection, string>> = { simple: t("Sign-ups that ask for no SSN or other ID, and need no code or link from your email") };
 
 /** A YOLO run's title: its section's, or Everything for a run of every section. */
 function scopeTitle(scope: YoloScope): string {
-  return scope === EVERYTHING ? "Everything" : KIND_TITLES[scope];
+  return scope === EVERYTHING ? t("Everything") : KIND_TITLES[scope];
 }
 
+/** Sites standing where, counted: "3 done", "2 need you". */
+const STANDING_TALLY: Record<Standing, (n: number) => string> = {
+  done: (n) => tn(n, "{n} done", "{n} done"),
+  needs: (n) => tn(n, "{n} needs you", "{n} need you"),
+  failed: (n) => tn(n, "{n} failed", "{n} failed"),
+  other: (n) => tn(n, "{n} stopped", "{n} stopped"),
+  skipped: (n) => tn(n, "{n} skipped", "{n} skipped"),
+  "not-run": (n) => tn(n, "{n} not run", "{n} not run"),
+};
+
+/** A YOLO run's sites in one state, counted for its summary: "3 done", "2 need you". */
+const YOLO_TALLY: Record<YoloState, (n: number) => string> = {
+  queued: (n) => tn(n, "{n} queued", "{n} queued"),
+  running: (n) => tn(n, "{n} running", "{n} running"),
+  done: (n) => tn(n, "{n} done", "{n} done"),
+  "needs-user": (n) => tn(n, "{n} needs you", "{n} need you"),
+  failed: (n) => tn(n, "{n} failed", "{n} failed"),
+  stopped: (n) => tn(n, "{n} stopped", "{n} stopped"),
+  skipped: (n) => tn(n, "{n} skipped", "{n} skipped"),
+};
+
 const YOLO_LABELS: Record<YoloState, string> = {
-  queued: "Queued",
-  running: "Running",
-  done: "Done",
-  "needs-user": "Needs you",
-  failed: "Failed",
-  stopped: "Stopped",
-  skipped: "Skipped",
+  queued: t("Queued"),
+  running: t("Running"),
+  done: t("Done"),
+  "needs-user": t("Needs you"),
+  failed: t("Failed"),
+  stopped: t("Stopped"),
+  skipped: t("Skipped"),
 };
 
 /** The latest YOLO run of each section, and of every section, as main last sent it. */
@@ -1766,7 +1844,7 @@ function goingYolo(): YoloRun | undefined {
 
 /** Profile `id`'s name, as the profile menu has it. */
 function profileName(id: string): string {
-  return profileList.profiles.find((p) => p.id === id)?.name ?? "A profile";
+  return profileList.profiles.find((p) => p.id === id)?.name ?? t("A profile");
 }
 
 async function confirmYolo(): Promise<void> {
@@ -1885,11 +1963,11 @@ function renderProfilePicks(): void {
     });
     const name = profileName(id);
     const row = h("div", { className: "yolo-profile" },
-      h("label", { className: "include-done", title: on && ticked.length === 1 ? "The run takes at least one profile" : count ? `Runs ${name}'s ${count} ${count === 1 ? "site" : "sites"}` : `${name} has no sites to run here` },
-        box, h("span", { className: "profile-pick-name", textContent: `${name}${id === profileList.active ? " (in use)" : ""}` }), h("span", { className: "tab-count", textContent: String(count) })));
+      h("label", { className: "include-done", title: on && ticked.length === 1 ? t("The run takes at least one profile") : count ? tn(count, "Runs {profile}'s {n} site", "Runs {profile}'s {n} sites", { profile: name }) : t("{profile} has no sites to run here", { profile: name }) },
+        box, h("span", { className: "profile-pick-name", textContent: id === profileList.active ? t("{profile} (in use)", { profile: name }) : name }), h("span", { className: "tab-count", textContent: formatNumber(count) })));
     if (several && on) {
       const most = Math.max(1, maxParallel - taken(id));
-      const select = h("select", { className: "theme", title: `How many of ${name}'s sites run at the same time` },
+      const select = h("select", { className: "theme", title: t("How many of {profile}'s sites run at the same time", { profile: name }) },
         ...Array.from({ length: most }, (_, i) => h("option", { value: String(i + 1), textContent: String(i + 1) })));
       select.value = String(Math.min(shares.get(id) ?? 1, most));
       select.dataset.focus = `yolo-share:${id}`;
@@ -1897,18 +1975,13 @@ function renderProfilePicks(): void {
         shares.set(id, Number(select.value));
         renderConfirm();
       });
-      row.append(h("label", { className: "yolo-share" }, h("span", { textContent: "At once" }), select));
+      row.append(h("label", { className: "yolo-share" }, h("span", { textContent: t("At once") }), select));
     }
     return row;
   }));
   const used = ticked.reduce((n, id) => n + (shares.get(id) ?? 1), 0);
   $("yolo-profiles-note").hidden = !several;
-  $("yolo-profiles-note").textContent = `${used} of ${maxParallel} at once on this computer, from its memory and processor, shared by the profiles`;
-}
-
-/** "a, b and c". */
-function listed(items: string[]): string {
-  return items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items[0] ?? "";
+  $("yolo-profiles-note").textContent = t("{used} of {most} at once on this computer, from its memory and processor, shared by the profiles", { used, most: maxParallel });
 }
 
 /**
@@ -1916,13 +1989,14 @@ function listed(items: string[]): string {
  * or "Each sign-up" (`noun`, an Everything run's).
  */
 function whatEach(kind: SiteInfo["kind"], test: boolean, noun = ""): string {
-  const each = noun ? `Each ${noun}` : "Each";
   if (kind === "signup") {
-    return test ? `${each} is filled with your saved profile and account password, up to its create button.` : `${each} creates a real account with your saved profile and account password.`;
+    if (test) return noun ? t("Each {kind} is filled with your saved profile and account password, up to its create button.", { kind: noun }) : t("Each is filled with your saved profile and account password, up to its create button.");
+    return noun ? t("Each {kind} creates a real account with your saved profile and account password.", { kind: noun }) : t("Each creates a real account with your saved profile and account password.");
   }
-  return test
-    ? `${each} is filled up to its final step and never submitted.`
-    : `${each} is filled up to its final step and submitted if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.`;
+  if (test) return noun ? t("Each {kind} is filled up to its final step and never submitted.", { kind: noun }) : t("Each is filled up to its final step and never submitted.");
+  return noun
+    ? t("Each {kind} is filled up to its final step and submitted if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.", { kind: noun })
+    : t("Each is filled up to its final step and submitted if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.");
 }
 
 function renderConfirm(): void {
@@ -1940,53 +2014,59 @@ function renderConfirm(): void {
   const done = ticked.reduce((n, id) => n + (planOf(id)?.done ?? 0), 0);
   const total = ticked.reduce((n, id) => n + (resume ? countFor(id) : (planOf(id)?.count ?? 0) + (planOf(id)?.done ?? 0)), 0);
   const parallel = Math.min(pickedParallel(), Math.max(count, 1));
-  const order = parallel > 1 ? `up to ${parallel} at a time` : "one after another";
+  const order = parallel > 1 ? t("up to {count} at a time", { count: parallel }) : t("one after another");
   const everything = planned === EVERYTHING;
-  const names = (n: number, section: SiteSection) => `${n} ${n === 1 ? KIND_NAMES[section].slice(0, -1) : KIND_NAMES[section]}`;
-  const sites = (n: number) => (everything ? `${n} site${n === 1 ? "" : "s"}` : names(n, planned));
-  const doneWhat = everything || sectionKind(planned) === "signup" ? "done or already have an account" : "already done";
-  const where = everything ? " in every section" : "";
+  const sites = (n: number) => (everything ? tn(n, "{n} site in every section", "{n} sites in every section") : KIND_COUNTS[planned](n));
+  const accounts = everything || sectionKind(planned) === "signup";
   // A run of one profile that isn't the one in use names it; several are each named with their sites.
-  const whose = !several && lead !== active ? ` for ${profileName(lead)}` : "";
+  const whose = !several && lead !== active ? profileName(lead) : null;
   const included = ($("yolo-include-done") as HTMLInputElement).checked;
   const leftOut = included ? 0 : done;
+  const leftOutNote = (n: number) => (accounts
+    ? tn(n, "{n} that is done or already has an account is left out.", "{n} that are done or already have an account are left out.")
+    : tn(n, "{n} that is already done is left out.", "{n} that are already done are left out."));
   const parts = [
     several
-      ? resume ? `Continue ${listed(ticked.map((id) => `${profileName(id)}'s`))} YOLO runs at the same time, with the ${listed(ticked.map((id) => String(countFor(id))))} sites they didn't get to?`
-      : !count ? `Every site${where} is ${everything || sectionKind(planned) === "signup" ? "done or has an account" : "done"} for these profiles. Include them to run them again.`
-      : `Run ${listed(ticked.map((id, i) => `${i === 0 ? sites(countFor(id)) : countFor(id)} for ${profileName(id)}`))}${where}, at the same time?${leftOut ? ` ${leftOut === 1 ? `1 that is ${doneWhat.replace("have", "has")} is` : `${leftOut} that are ${doneWhat} are`} left out.` : ""}`
-    : resume ? `Continue this YOLO run${whose} with the ${sites(count)} it didn't get to?`
-    : !count ? `All ${sites(total)}${where}${whose} are ${doneWhat}. Include them to run them again.`
-    : count < total ? `Run ${count} of the ${sites(total)}${where}${whose} ${order}? ${done === 1 ? `1 that is ${doneWhat.replace("have", "has")} is` : `${done} that are ${doneWhat} are`} left out.`
-    : `Run all ${sites(count)}${where}${whose} ${order}?`,
+      ? resume ? t("Continue the YOLO runs of {profiles} at the same time, with the {counts} sites they didn't get to?", { profiles: formatList(ticked.map(profileName)), counts: formatList(ticked.map((id) => formatNumber(countFor(id)))) })
+      : !count ? (everything ? t("Every site in every section is done or has an account for these profiles. Include them to run them again.")
+        : accounts ? t("Every site is done or has an account for these profiles. Include them to run them again.") : t("Every site is done for these profiles. Include them to run them again."))
+      : [t("Run {list} at the same time?", { list: formatList(ticked.map((id, i) => t("{sites} for {profile}", { sites: i === 0 ? sites(countFor(id)) : formatNumber(countFor(id)), profile: profileName(id) }))) }), ...(leftOut ? [leftOutNote(leftOut)] : [])].join(" ")
+    : resume ? (whose ? t("Continue this YOLO run for {profile} with the {sites} it didn't get to?", { profile: whose, sites: sites(count) }) : t("Continue this YOLO run with the {sites} it didn't get to?", { sites: sites(count) }))
+    : !count ? (accounts
+      ? whose ? t("All {sites} for {profile} are done or already have an account. Include them to run them again.", { sites: sites(total), profile: whose }) : t("All {sites} are done or already have an account. Include them to run them again.", { sites: sites(total) })
+      : whose ? t("All {sites} for {profile} are already done. Include them to run them again.", { sites: sites(total), profile: whose }) : t("All {sites} are already done. Include them to run them again.", { sites: sites(total) }))
+    : count < total ? `${whose ? t("Run {count} of the {sites} for {profile} {order}?", { count, sites: sites(total), profile: whose, order }) : t("Run {count} of the {sites} {order}?", { count, sites: sites(total), order })} ${leftOutNote(done)}`
+    : whose ? t("Run all {sites} for {profile} {order}?", { sites: sites(count), profile: whose, order }) : t("Run all {sites} {order}?", { sites: sites(count), order }),
   ];
   // An Everything run: its sections in the order it runs them, and what it does to each kind of site.
   const sections = (plan.sections ?? []).map((s) => ({ ...s, n: s.count + (included ? s.done : 0) })).filter((s) => s.n);
   const other = sections.some((s) => s.section === "simple");
   if (sections.length > 1 && !several) {
-    parts.push(`In this order: ${listed(sections.map(({ section, n }) => (section === "signup" && other ? `${n} other ${n === 1 ? "sign-up" : "sign-ups"}` : names(n, section))))}.`);
+    parts.push(t("In this order: {list}.", { list: formatList(sections.map(({ section, n }) => (section === "signup" && other ? tn(n, "{n} other sign-up", "{n} other sign-ups") : KIND_COUNTS[section](n)))) }));
   }
-  if (plan.trialOnly) parts.push("Your free trial covers sign-ups and simple sign-ups, so it runs only those. Prequalifications and quotes need a plan.");
+  if (plan.trialOnly) parts.push(t("Your free trial covers sign-ups and simple sign-ups, so it runs only those. Prequalifications and quotes need a plan."));
   if (count) {
     const kinds = everything ? sections.map((s) => sectionKind(s.section)) : [sectionKind(planned)];
     if (!everything) parts.push(whatEach(kinds[0]!, test));
     else {
-      if (kinds.includes("signup")) parts.push(whatEach("signup", test, "sign-up"));
+      if (kinds.includes("signup")) parts.push(whatEach("signup", test, KIND_ONE.signup));
       const rest = sections.filter((s) => sectionKind(s.section) !== "signup");
-      if (rest.length) parts.push(whatEach(sectionKind(rest[0]!.section), test, listed(rest.map((s) => KIND_NAMES[s.section].slice(0, -1)))));
+      if (rest.length) parts.push(whatEach(sectionKind(rest[0]!.section), test, formatList(rest.map((s) => KIND_ONE[s.section]))));
     }
-    if (kinds.includes("signup") && ticked.includes(active) && !profile?.hasAccountPassword) parts.push("You have no account password saved, so most will need you.");
-    parts.push("A site that needs you is set aside under Needs you, with why, and the next one starts.");
+    if (kinds.includes("signup") && ticked.includes(active) && !profile?.hasAccountPassword) parts.push(t("You have no account password saved, so most will need you."));
+    parts.push(t("A site that needs you is set aside under Needs you, with why, and the next one starts."));
     if (several) {
-      parts.push("Each profile's run is its own, with its own email's codes and, on OneProfile Run, its own charge; never the same site twice at once.");
-      parts.push(ticked.includes(active) ? `${profileName(active)}'s first site shows in the panel, the others unseen beside it.` : "They run unseen, beside the panel.");
-    } else if (lead !== active) parts.push("Its sites run beside the panel, unseen, in its own browser storage.");
-    else if (parallel > 1) parts.push("The first shows in the panel; the others run beside it, unseen, and never the same site twice at once.");
+      parts.push(t("Each profile's run is its own, with its own email's codes and, on OneProfile Run, its own charge; never the same site twice at once."));
+      parts.push(ticked.includes(active) ? t("{profile}'s first site shows in the panel, the others unseen beside it.", { profile: profileName(active) }) : t("They run unseen, beside the panel."));
+    } else if (lead !== active) parts.push(t("Its sites run beside the panel, unseen, in its own browser storage."));
+    else if (parallel > 1) parts.push(t("The first shows in the panel; the others run beside it, unseen, and never the same site twice at once."));
     // Sites whose platform won't send your address another code yet go last, once it does.
     const waiting = resume || several ? [] : plan.waiting ?? [];
     const allWait = waiting.reduce((n, w) => n + w.count, 0) === count;
     for (const { platform, count: n, until } of waiting) {
-      parts.push(`${n === 1 ? `1 ${platform} site waits` : `${n} ${platform} sites wait`} for ${platform} to send your address codes again (about ${timeOf(until)})${allWait ? "." : ", and the others run first."}`);
+      parts.push(allWait
+        ? tn(n, "{n} {platform} site waits for {platform} to send your address codes again (about {time}).", "{n} {platform} sites wait for {platform} to send your address codes again (about {time}).", { platform, time: timeOf(until) })
+        : tn(n, "{n} {platform} site waits for {platform} to send your address codes again (about {time}), and the others run first.", "{n} {platform} sites wait for {platform} to send your address codes again (about {time}), and the others run first.", { platform, time: timeOf(until) }));
     }
   }
   // The pick between the section shown and every section, each with its sites, for a new run.
@@ -1995,19 +2075,19 @@ function renderConfirm(): void {
     const sum = (p: YoloPlan) => p.count + p.done;
     // The tab's short name where it has one, so both pills share a line at the sidebar's width.
     const shown = picks.section.kind as SiteSection;
-    $("yolo-scope-section-label").textContent = `${SHORT_TITLES[shown] ?? KIND_TITLES[shown]} · ${sum(picks.section)}`;
-    $("yolo-scope-everything-label").textContent = `Everything · ${sum(picks.everything)}`;
+    $("yolo-scope-section-label").textContent = `${SHORT_TITLES[shown] ?? KIND_TITLES[shown]} · ${formatNumber(sum(picks.section))}`;
+    $("yolo-scope-everything-label").textContent = `${t("Everything")} · ${formatNumber(sum(picks.everything))}`;
     ($("yolo-scope-everything") as HTMLInputElement).disabled = !sum(picks.everything);
   }
   const message = $("yolo-confirm-message");
   message.replaceChildren(parts.join(" "));
-  if (test) message.append(h("strong", { className: "test-note", textContent: "Test mode: every run stops before its final button, so nothing is submitted or created." }));
+  if (test) message.append(h("strong", { className: "test-note", textContent: t("Test mode: every run stops before its final button, so nothing is submitted or created.") }));
   $("yolo-include").hidden = resume || !done;
   $("yolo-parallel-row").hidden = count < 2 || several;
-  $("yolo-include-label").textContent = `Include the ${done} ${planned === "signup" || everything ? "done or with an account" : "already done"}`;
+  $("yolo-include-label").textContent = planned === "signup" || everything ? t("Include the {count} done or with an account", { count: done }) : t("Include the {count} already done", { count: done });
   renderProfilePicks();
   const go = $("yolo-go") as HTMLButtonElement;
-  go.textContent = resume ? `Continue ${count}` : count === total && !several ? `Run all ${count}` : `Run ${count}`;
+  go.textContent = resume ? t("Continue {count}", { count }) : count === total && !several ? t("Run all {count}", { count }) : t("Run {count}", { count });
   go.disabled = !count;
   const confirm = $("yolo-confirm");
   confirm.hidden = false;
@@ -2045,8 +2125,8 @@ async function startYolo(): Promise<void> {
 /** A YOLO run's Stop after button's words and title: for its site, or the sites it runs at once. */
 function stopWords(run: YoloRun | undefined, profiles = 1): [string, string] {
   const several = (run?.parallel ?? 1) > 1 || profiles > 1;
-  if (run?.stopping) return [`Stopping after ${several ? "these sites" : "this site"}`, `The YOLO run ends once ${several ? "these sites' runs do" : "this site's run does"}`];
-  return [`Stop after ${several ? "these sites" : "this site"}`, `Lets ${several ? "the sites running" : "this site's run"} finish, then ends the YOLO run`];
+  if (run?.stopping) return several ? [t("Stopping after these sites"), t("The YOLO run ends once these sites' runs do")] : [t("Stopping after this site"), t("The YOLO run ends once this site's run does")];
+  return several ? [t("Stop after these sites"), t("Lets the sites running finish, then ends the YOLO run")] : [t("Stop after this site"), t("Lets this site's run finish, then ends the YOLO run")];
 }
 
 /** The YOLO run of several profiles at once going on, or the last this session, as main last sent it. */
@@ -2101,22 +2181,20 @@ function onYolo(run: YoloRun): void {
 /** "3:04 PM", or "Oct 8, 3:04 PM" on another day. */
 function timeOf(iso: string): string {
   const date = new Date(iso);
-  const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+  const time = formatTime(date);
+  return date.toDateString() === new Date().toDateString() ? time : t("{day}, {time}", { day: formatDate(date, { month: "short", day: "numeric" }), time });
 }
 
 /** "3:04 PM", or "Oct 8" on another day: a row's last run, short. */
 function whenOf(iso: string): string {
   const date = new Date(iso);
-  return date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    : date.toLocaleDateString([], { month: "short", day: "numeric" });
+  return date.toDateString() === new Date().toDateString() ? formatTime(date) : formatDate(date, { month: "short", day: "numeric" });
 }
 
 function durationOf(entry: YoloSite): string {
   if (!entry.startedAt || !entry.endedAt) return "";
   const seconds = Math.round((Date.parse(entry.endedAt) - Date.parse(entry.startedAt)) / 1000);
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+  return seconds < 60 ? t("{seconds} s", { seconds }) : t("{minutes} min {seconds} s", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 });
 }
 
 /** "4:05": a wait's time left. */
@@ -2132,8 +2210,8 @@ function renderWait(): void {
   $("yolo-wait").hidden = !waiting;
   if (!waiting) return;
   const left = Date.parse(waiting.until) - Date.now();
-  $("yolo-wait-time").textContent = left <= 0 ? "Next site starting." : left > 60 * 60_000 ? `Next site at ${timeOf(waiting.until)}.` : `Next site in ${clockOf(left)}.`;
-  $("yolo-wait-reason").textContent = waiting.reason;
+  $("yolo-wait-time").textContent = left <= 0 ? t("Next site starting.") : left > 60 * 60_000 ? t("Next site at {time}.", { time: timeOf(waiting.until) }) : t("Next site in {clock}.", { clock: clockOf(left) });
+  $("yolo-wait-reason").textContent = localize(waiting.reason);
   // Going on sooner would ask a platform for a code it won't send.
   $("yolo-wait-end").hidden = !!waiting.limit;
 }
@@ -2153,20 +2231,21 @@ function renderYoloProgress(run: YoloRun | null, owners?: ReadonlyMap<YoloSite, 
   el.hidden = !run?.sites.length;
   if (!run || el.hidden) return;
   const p = yoloProgress(run, Date.now());
-  const pace = p.perMinute ? rateText(p.perMinute) : p.ended ? "Working out the pace…" : "Starting…";
-  const left = p.leftMs !== null ? leftText(p.leftMs) : "";
+  const pace = p.perMinute ? localize(rateText(p.perMinute)) : p.ended ? t("Working out the pace…") : t("Starting…");
+  const left = p.leftMs !== null ? localize(leftText(p.leftMs)) : "";
   // An Everything run says which of its sections it is in; several profiles' parts, each in its own, don't.
-  const where = p.section && !owners ? `${KIND_TITLES[p.section.section]}, section ${p.section.at} of ${p.section.of}` : "";
+  const where = p.section && !owners ? t("{section}, section {at} of {of}", { section: KIND_TITLES[p.section.section], at: p.section.at, of: p.section.of }) : "";
   const counts = [
-    ...(p.needs ? [h("span", { className: "yp-needs", textContent: `${p.needs} ${p.needs === 1 ? "needs" : "need"} you` })] : []),
-    ...(p.failed ? [h("span", { className: "yp-failed", textContent: `${p.failed} failed` })] : []),
+    ...(p.needs ? [h("span", { className: "yp-needs", textContent: tn(p.needs, "{n} needs you", "{n} need you") })] : []),
+    ...(p.failed ? [h("span", { className: "yp-failed", textContent: tn(p.failed, "{n} failed", "{n} failed") })] : []),
   ];
   const now = p.running.map((entry) => {
     // Another profile's site, in a run of several: what its own statuses say.
     const theirs = owners && owners.get(entry) !== profileList.active ? elsewhere.get(entry.id) : undefined;
     const live = owners && owners.get(entry) !== profileList.active ? theirs?.state : states.get(entry.id);
-    const said = owners && owners.get(entry) !== profileList.active ? theirs?.message : messages.get(entry.id);
-    const step = live === "needs-user" ? `Needs you: ${said ?? ""}` : said ?? "Starting";
+    const raw = owners && owners.get(entry) !== profileList.active ? theirs?.message : messages.get(entry.id);
+    const said = raw === undefined ? undefined : localize(raw);
+    const step = live === "needs-user" ? t("Needs you: {reason}", { reason: said ?? "" }) : said ?? t("Starting");
     const name = owners ? `${profileName(owners.get(entry)!)} · ${entry.name}` : entry.name;
     return h("li", { className: "yp-site" },
       h("span", { className: "site-name", textContent: name, title: name }),
@@ -2177,12 +2256,12 @@ function renderYoloProgress(run: YoloRun | null, owners?: ReadonlyMap<YoloSite, 
   el.dataset.signature = signature;
   el.replaceChildren(
     h("p", { className: "yp-head" },
-      h("span", { className: "yp-count" }, h("strong", { textContent: String(p.ended) }), ` of ${p.total} sites`),
+      h("span", { className: "yp-count" }, ...tfn<Node>(p.total, "{ended} of {n} site", "{ended} of {n} sites", { ended: h("strong", { textContent: formatNumber(p.ended) }) })),
       h("span", { className: "yp-left", textContent: left })),
     meter(p.ended, p.total),
     ...(where ? [h("p", { className: "yp-section", textContent: where })] : []),
     h("p", { className: "yp-counts" }, ...[h("span", { className: "yp-pace", textContent: pace }), ...counts].flatMap((c, i) => [...(i ? [" · "] : []), c])),
-    ...(now.length ? [h("ul", { className: "yp-now", ariaLabel: "Running now" }, ...now)] : []),
+    ...(now.length ? [h("ul", { className: "yp-now", ariaLabel: t("Running now") }, ...now)] : []),
   );
 }
 
@@ -2201,10 +2280,10 @@ function shownYolo(): YoloRun | undefined {
 function summaryOf(run: YoloRun): string {
   const going = isGoing(run);
   const count = (state: YoloState) => run.sites.filter((s) => s.state === state).length;
-  const began = run.retriedAt ? `Failed sites retried ${timeOf(run.retriedAt)}` : run.resumedAt ? `Continued ${timeOf(run.resumedAt)}` : `Started ${timeOf(run.startedAt)}`;
+  const began = run.retriedAt ? t("Failed sites retried {when}", { when: timeOf(run.retriedAt) }) : run.resumedAt ? t("Continued {when}", { when: timeOf(run.resumedAt) }) : t("Started {when}", { when: timeOf(run.startedAt) });
   const ended = going ? began
-    : run.interrupted ? `${began}; the app closed before it ended`
-    : `${count("queued") ? "Stopped" : "Finished"} ${timeOf(run.endedAt!)}`;
+    : run.interrupted ? t("{began}; the app closed before it ended", { began })
+    : count("queued") ? t("Stopped {when}", { when: timeOf(run.endedAt!) }) : t("Finished {when}", { when: timeOf(run.endedAt!) });
   // Queued sites waiting for their platform's codes are counted as such, not as queued.
   const deferred = run.sites.filter((s) => deferredOf(s)).length;
   const counted = (state: YoloState) => count(state) - (state === "queued" ? deferred : 0);
@@ -2212,15 +2291,15 @@ function summaryOf(run: YoloRun): string {
   const inProgress: readonly YoloState[] = going ? ["running", "done", "needs-user", "failed", "queued"] : [];
   const tally = (["running", "done", "needs-user", "failed", "skipped", "stopped", "queued"] as const)
     .filter((state) => counted(state) && !inProgress.includes(state))
-    .map((state) => `${counted(state)} ${state === "needs-user" && counted(state) > 1 ? "need you" : YOLO_LABELS[state].toLowerCase()}`);
+    .map((state) => YOLO_TALLY[state](counted(state)));
   // Counted with the done ones too: the site has the account.
   const existed = run.sites.filter((s) => s.state === "done" && s.account === "existing").length;
-  if (existed && !going) tally.push(`${existed} ${existed === 1 ? "account already existed" : "accounts already existed"}`);
-  if (deferred) tally.push(`${deferred} waiting for codes`);
-  if (run.skipped) tally.push(`${run.skipped} skipped as done`);
+  if (existed && !going) tally.push(tn(existed, "{n} account already existed", "{n} accounts already existed"));
+  if (deferred) tally.push(tn(deferred, "{n} waiting for codes", "{n} waiting for codes"));
+  if (run.skipped) tally.push(tn(run.skipped, "{n} skipped as done", "{n} skipped as done"));
   // Stopped by itself (the free trial's sign-ups used): why, after the tally.
   const summary = joinTally([ended, ...tally]);
-  return !going && run.stoppedFor ? `${summary}. ${run.stoppedFor}` : summary;
+  return !going && run.stoppedFor ? t("{summary}. {why}", { summary, why: localize(run.stoppedFor) }) : summary;
 }
 
 /** The sites `run` left under Needs you that still need the profile in use, by its ledger: Mark them done's. */
@@ -2231,7 +2310,7 @@ function stillNeeding(run: YoloRun): string[] {
 /** A run's Mark them done, after its summary: asks to mark `ids` of `profile` done (renderMark), from the YOLO card. */
 function markLink(profile: string, ids: string[], why: string): HTMLButtonElement {
   const n = ids.length;
-  const link = h("button", { className: "link", type: "button", textContent: n === 1 ? "Mark it done" : "Mark them done", disabled: !!why, title: why || `Marks the ${n} ${n === 1 ? "site" : "sites"} it left under Needs you as done, so YOLO runs leave ${n === 1 ? "it" : "them"} out` });
+  const link = h("button", { className: "link", type: "button", textContent: n === 1 ? t("Mark it done") : t("Mark them done"), disabled: !!why, title: why || tn(n, "Marks the {n} site it left under Needs you as done, so YOLO runs leave it out", "Marks the {n} sites it left under Needs you as done, so YOLO runs leave them out") });
   link.dataset.focus = `yolo-mark:${profile}`;
   link.addEventListener("click", () => askMark("yolo", profile, ids));
   return link;
@@ -2253,7 +2332,7 @@ function renderYolo(): void {
   const mine = together ? together.parts.find((part) => part.profile === profileList.active)?.run : own;
   const lead = mine ?? runs[0]!;
   // Its profiles are its rows (renderParts): the title stays one line beside Stop.
-  $("yolo-title").textContent = `${lead.attended ? "Needs you pass" : "YOLO"} · ${scopeTitle(lead.kind)}${lead.test ? " · test" : ""}`;
+  $("yolo-title").textContent = [lead.attended ? t("Needs you pass") : "YOLO", scopeTitle(lead.kind), ...(lead.test ? [t("test")] : [])].join(" · ");
   renderWait();
   const stop = $("yolo-stop") as HTMLButtonElement;
   stop.hidden = !going;
@@ -2265,39 +2344,40 @@ function renderYolo(): void {
   // A pass's sites are still under Needs you, to go through again.
   resume.hidden = going || !left || !!lead.attended || !mine;
   resume.disabled = !!why;
-  resume.title = why || `Runs the ${left} sites this YOLO run didn't get to`;
-  resume.textContent = `Continue the ${left} left`;
+  resume.title = why || tn(left, "Runs the {n} site this YOLO run didn't get to", "Runs the {n} sites this YOLO run didn't get to");
+  resume.textContent = t("Continue the {count} left", { count: left });
   renderLiveProgress();
   renderParts(together, why);
   // The profile in use's part, named where there are several; Mark them done once it has ended.
   const summary = $("yolo-summary");
   summary.hidden = !mine || (!!together && !going);
   const needing = mine && !isGoing(mine) && !mine.attended ? stillNeeding(mine) : [];
-  summary.replaceChildren(...(mine ? [`${together ? `${profileName(profileList.active)}: ` : ""}${summaryOf(mine)}`] : []), ...(needing.length && !together ? [" · ", markLink(profileList.active, needing, why)] : []));
+  summary.replaceChildren(...(mine ? [together ? t("{profile}: {summary}", { profile: profileName(profileList.active), summary: summaryOf(mine) }) : summaryOf(mine)] : []), ...(needing.length && !together ? [" · ", markLink(profileList.active, needing, why)] : []));
   renderMark("yolo");
 
   const run = mine;
   const row = (entry: YoloSite) => {
-    const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry), entry.retried && "retried"].filter(Boolean).join(" · ");
+    const time = [entry.startedAt && timeOf(entry.startedAt), durationOf(entry), entry.retried && t("retried")].filter(Boolean).join(" · ");
     // A pass's site waiting on the user right now.
     const waiting = entry.state === "running" && states.get(entry.id) === "needs-user";
     const deferred = deferredOf(entry);
     // One it left under Needs you that the user has marked done since.
     const marked = entry.state === "needs-user" && !!records.get(entry.id)?.markedDone;
-    const label = waiting ? "Needs you" : marked ? "Marked done" : entry.state === "needs-user" ? NEED_LABELS[entry.need ?? needOf(entry.reason)] : deferred ? "Waiting"
-      : entry.state === "done" && entry.account === "existing" ? "Account exists" : YOLO_LABELS[entry.state];
+    const label = waiting ? t("Needs you") : marked ? t("Marked done") : entry.state === "needs-user" ? NEED_LABELS[entry.need ?? needOf(entry.reason)] : deferred ? t("Waiting")
+      : entry.state === "done" && entry.account === "existing" ? t("Account exists") : YOLO_LABELS[entry.state];
     const children: Array<Node | string> = [
       h("span", { className: "site-name", textContent: entry.name, title: entry.name }),
       h("span", { className: `pill yolo-${waiting ? "needs-user" : marked ? "done" : entry.state}`, textContent: label }),
     ];
-    const reason = deferred?.reason ?? entry.reason;
+    const reason = localize(deferred?.reason ?? entry.reason);
     if (reason || time) children.push(h("p", { className: "yolo-reason" }, ...(time ? [h("time", { textContent: time })] : []), ...(time && reason ? [" · "] : []), reason));
     return h("li", { className: "yolo-site" }, ...children);
   };
   // Folded by default, as the site list shows each site's outcome too; a run of no sites has none to list.
   $("yolo-details").hidden = !run?.sites.length;
-  const sitesOf = run ? (run.sites.length === 1 ? "The 1 site" : `All ${run.sites.length} sites`) : "";
-  $("yolo-details-summary").textContent = run ? `${sitesOf}${together ? ` of ${profileName(profileList.active)}` : ""}` : "";
+  $("yolo-details-summary").textContent = !run ? ""
+    : together ? tn(run.sites.length, "The {n} site of {profile}", "All {n} sites of {profile}", { profile: profileName(profileList.active) })
+    : tn(run.sites.length, "The {n} site", "All {n} sites");
   // In queue order: the sites that need you are listed by what for under Needs you. Made only
   // while unfolded: a run of every sign-up has a thousand and more.
   const details = $("yolo-details") as HTMLDetailsElement;
@@ -2337,17 +2417,18 @@ function renderParts(together: YoloGroupView | null, why = ""): void {
     const going = isGoing(run);
     const count = (state: YoloState) => run.sites.filter((s) => s.state === state).length;
     const here = profile === profileList.active;
-    const label = `${profileList.profiles.find((p) => p.id === profile)?.name ?? name}${here ? " (in use)" : ""}`;
+    const named = profileList.profiles.find((p) => p.id === profile)?.name ?? name;
+    const label = here ? t("{profile} (in use)", { profile: named }) : named;
     // The profile in use's are those its ledger still has under Needs you; another's, as main read
     // its ledger, or before it has, its run's (main marks only those still needing it).
     const needing = going || run.attended ? [] : here ? stillNeeding(run) : left ?? run.sites.filter((s) => s.state === "needs-user").map((s) => s.id);
     const said = going
-      ? joinTally([`${run.parallel ?? 1} at once`, ...(count("needs-user") ? [`${count("needs-user")} ${count("needs-user") === 1 ? "needs" : "need"} you`] : []), ...(count("failed") ? [`${count("failed")} failed`] : [])])
+      ? joinTally([t("{count} at once", { count: run.parallel ?? 1 }), ...(count("needs-user") ? [YOLO_TALLY["needs-user"](count("needs-user"))] : []), ...(count("failed") ? [YOLO_TALLY.failed(count("failed"))] : [])])
       : summaryOf(run);
     return h("li", { className: "yolo-part" },
       h("p", { className: "yolo-part-head" },
         h("span", { className: "site-name", textContent: label, title: label }),
-        h("span", { className: "yolo-part-count", textContent: `${ended} of ${run.sites.length}` })),
+        h("span", { className: "yolo-part-count", textContent: t("{done} of {total}", { done: ended, total: run.sites.length }) })),
       ...(going ? [meter(ended, run.sites.length)] : []),
       h("p", { className: "yolo-reason" }, said, ...(needing.length ? [" · ", markLink(profile, needing, why)] : [])));
   }));
@@ -2397,22 +2478,23 @@ function renderPanel(): void {
   const profiles = group && group.parts.length > 1 && group.parts.some((part) => isGoing(part.run)) ? group.parts.length : 1;
   const at = yolo ? yolo.sites.findIndex((s) => s.id === site.id) : -1;
   const under = at !== -1 ? yolo?.sites[at]?.section : undefined;
-  const place = yolo && at !== -1 ? `${yolo.attended ? "Needs you pass" : "YOLO"} · ${under ? `${KIND_TITLES[under]} · ` : ""}${at + 1} of ${yolo.sites.length}` : testing === site.id ? "Test run: stops before the final button" : "";
+  const place = yolo && at !== -1 ? [yolo.attended ? t("Needs you pass") : "YOLO", ...(under ? [KIND_TITLES[under]] : []), t("{done} of {total}", { done: at + 1, total: yolo.sites.length })].join(" · ")
+    : testing === site.id ? t("Test run: stops before the final button") : "";
   $("panel-meta").textContent = [site.domain, place].filter(Boolean).join(" · ");
   for (const id of ["panel-reload", "panel-skip", "panel-continue"]) $(id).hidden = !waiting;
   $("panel-skip").title = skipTitle();
-  $("panel-continue").title = `Continues the run once you've done what it asks in the panel (${KEYS.mod}${KEYS.enter})`;
+  $("panel-continue").title = t("Continues the run once you've done what it asks in the panel ({keys})", { keys: `${KEYS.mod}${KEYS.enter}` });
   const stopAfter = $("panel-yolo-stop") as HTMLButtonElement;
   stopAfter.hidden = !yolo;
   stopAfter.disabled = !!yolo?.stopping;
   [stopAfter.textContent, stopAfter.title] = stopWords(yolo, profiles);
   const stop = $("stop");
   stop.hidden = !running;
-  stop.title = yolo ? "Stops this site at once, and ends the YOLO run" : "Stops this site at once";
+  stop.title = yolo ? t("Stops this site at once, and ends the YOLO run") : t("Stops this site at once");
   $("panel-close").hidden = running;
   // While it waits, what the run asks of the user; else its latest line, or how it last ended.
   const message = $("panel-message");
-  const text = messages.get(site.id) ?? records.get(site.id)?.reason ?? "";
+  const text = localize(messages.get(site.id) ?? records.get(site.id)?.reason ?? "");
   message.hidden = !text || state === "idle";
   message.textContent = text;
   message.title = text;
@@ -2433,17 +2515,17 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
   };
 
   // A part-to-whole bar, each part labelled in the legend under it, never by color alone.
-  const parts: Array<[Standing, string]> = [["done", "Done"], ["needs", "Needs you"], ["failed", "Failed"], ["other", "Stopped"], ["skipped", "Skipped"], ["not-run", "Not run"]];
+  const parts: Array<[Standing, string]> = [["done", t("Done")], ["needs", t("Needs you")], ["failed", t("Failed")], ["other", t("Stopped")], ["skipped", t("Skipped")], ["not-run", t("Not run")]];
   const bar = h("div", { className: "ov-bar", role: "img" });
-  bar.setAttribute("aria-label", parts.filter(([part]) => counts[part]).map(([part, name]) => `${counts[part]} ${name.toLowerCase()}`).join(", "));
-  for (const [part, name] of parts) {
+  bar.setAttribute("aria-label", parts.filter(([part]) => counts[part]).map(([part]) => STANDING_TALLY[part](counts[part])).join(", "));
+  for (const [part] of parts) {
     if (!counts[part] || part === "not-run") continue;
-    const segment = h("span", { className: `ov-part ${part}`, title: `${counts[part]} ${name.toLowerCase()}` });
+    const segment = h("span", { className: `ov-part ${part}`, title: STANDING_TALLY[part](counts[part]) });
     segment.style.flexGrow = String(counts[part]);
     bar.append(segment);
   }
   if (counts["not-run"]) {
-    const rest = h("span", { className: "ov-part not-run", title: `${counts["not-run"]} not run` });
+    const rest = h("span", { className: "ov-part not-run", title: STANDING_TALLY["not-run"](counts["not-run"]) });
     rest.style.flexGrow = String(counts["not-run"]);
     bar.append(rest);
   }
@@ -2453,18 +2535,18 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
     ...parts
       .filter(([part]) => (part !== "other" && part !== "skipped") || counts[part])
       .map(([part, name]) => {
-        const label = [h("span", { className: `ov-swatch ${part}` }), h("span", { className: "ov-label", textContent: name }), h("span", { className: "ov-count", textContent: String(counts[part]) })];
+        const label = [h("span", { className: `ov-swatch ${part}` }), h("span", { className: "ov-label", textContent: name }), h("span", { className: "ov-count", textContent: formatNumber(counts[part]) })];
         // Stopped sites have no chip of their own: they show under All.
         if (part === "other") return h("li", {}, h("span", { className: "ov-row" }, ...label));
-        return h("li", {}, action("ov-row", label, part, () => focusList(section, part as Chip), `Show the ${name.toLowerCase()} ${title.toLowerCase()} in the list`));
+        return h("li", {}, action("ov-row", label, part, () => focusList(section, part as Chip), t("Show the {section} sites under {standing} in the list", { section: title, standing: name })));
       }),
   );
 
   const note = SECTION_NOTES[section];
   const children: Array<Node | string> = [
-    h("header", { className: "ov-head" }, h("h2", { textContent: title }), h("span", { className: "ov-total", textContent: `${list.length} sites` })),
-    ...(note ? [h("p", { className: "ov-note", textContent: `${note}. They are under Sign-ups too.` })] : []),
-    h("p", { className: "ov-hero" }, h("strong", { textContent: String(counts.done) }), ` of ${list.length} done`),
+    h("header", { className: "ov-head" }, h("h2", { textContent: title }), h("span", { className: "ov-total", textContent: tn(list.length, "{n} site", "{n} sites") })),
+    ...(note ? [h("p", { className: "ov-note", textContent: t("{note}. They are under Sign-ups too.", { note }) })] : []),
+    h("p", { className: "ov-hero" }, ...tf<Node>("{done} of {total} done", { done: h("strong", { textContent: formatNumber(counts.done) }), total: list.length })),
     bar,
     legend,
   ];
@@ -2472,13 +2554,13 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
   // With more than one profile, how far each is: the one in use's as above, the others' from their ledgers.
   const marks = profileMarks();
   if (marks.length > 1) {
-    const what = sectionKind(section) === "signup" ? "with an account" : "done";
-    children.push(h("ul", { className: "ov-profiles", ariaLabel: `${title} by profile` }, ...marks.map((p) => {
+    const accounts = sectionKind(section) === "signup";
+    children.push(h("ul", { className: "ov-profiles", ariaLabel: t("{section} by profile", { section: title }) }, ...marks.map((p) => {
       const n = list.filter((s) => madeOn(p.id, s.id)).length;
-      return h("li", { title: `${p.name}: ${n} of the ${list.length} ${title.toLowerCase()} ${what}` },
-        h("span", { className: "ov-profile-name" }, p.name, ...(p.active ? [h("span", { className: "ov-in-use", textContent: "in use" })] : [])),
+      return h("li", { title: accounts ? t("{profile}: {count} of the {total} {section} with an account", { profile: p.name, count: n, total: list.length, section: title }) : t("{profile}: {count} of the {total} {section} done", { profile: p.name, count: n, total: list.length, section: title }) },
+        h("span", { className: "ov-profile-name" }, p.name, ...(p.active ? [h("span", { className: "ov-in-use", textContent: t("in use") })] : [])),
         meter(n, list.length),
-        h("span", { className: "ov-count", textContent: `${n} ${what}` }));
+        h("span", { className: "ov-count", textContent: accounts ? t("{count} with an account", { count: n }) : t("{count} done", { count: n }) }));
     })));
   }
 
@@ -2490,13 +2572,13 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
       h(
         "div",
         { className: "ov-needs" },
-        h("p", { className: "ov-needs-list" }, h("strong", { textContent: "Needs you: " }),
+        h("p", { className: "ov-needs-list" }, h("strong", { textContent: t("Needs you: ") }),
           // Each "label number" kept on one line: the list wraps only between them.
-          ...needs.flatMap(([need, n], i) => [...(i ? [" · "] : []), h("span", { className: "ov-need", textContent: `${NEED_LABELS[need].toLowerCase()} ${n}` })])),
-        action("secondary", [`Go through ${total}`], "pass", () => {
+          ...needs.flatMap(([need, n], i) => [...(i ? [" · "] : []), h("span", { className: "ov-need", textContent: `${NEED_LABELS[need].toLowerCase()} ${formatNumber(n)}` })])),
+        action("secondary", [t("Go through {count}", { count: total })], "pass", () => {
           showSites(section);
           void confirmPass(null);
-        }, why || `Runs the ${total} again one at a time, each waiting for you where it needs you`, !!why),
+        }, why || tn(total, "Runs it again, waiting for you where it needs you", "Runs the {n} again one at a time, each waiting for you where it needs you"), !!why),
       ),
     );
   }
@@ -2505,7 +2587,7 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
   const actions: HTMLElement[] = [action("secondary yolo", ["YOLO"], "yolo", () => {
     showSites(section);
     void confirmYolo();
-  }, why || `Run the ${title.toLowerCase()} one after another`, !!why || !list.length)];
+  }, why || RUN_ALL[section](list.length), !!why || !list.length)];
   if (run) {
     const going = !run.endedAt && !run.interrupted;
     const done = run.sites.filter((s) => s.state === "done").length;
@@ -2513,15 +2595,15 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
     const total = run.sites.length;
     const tried = run.sites.filter((s) => s.state !== "queued").length;
     // One plain sentence, led by where the run stands; a run with no sites says nothing.
-    const [lead, rest] = going ? ["Running", `${tried} of ${total} sites tried, ${done} done.`]
-      : run.interrupted ? [`Started ${timeOf(run.resumedAt ?? run.startedAt)}`, `${done} of ${total} done before the app closed.`]
-      : [`${left ? "Stopped" : "Finished"} ${timeOf(run.endedAt!)}`, `${done} of ${total} done${left ? `, ${left} not run yet` : ""}.`];
-    if (total) children.push(h("p", { className: "ov-yolo" }, h("strong", { textContent: `${lead}${run.test ? " (test)" : ""}: ` }), rest));
+    const [lead, rest] = going ? [t("Running"), tn(total, "{tried} of {n} site tried, {done} done.", "{tried} of {n} sites tried, {done} done.", { tried, done })]
+      : run.interrupted ? [t("Started {when}", { when: timeOf(run.resumedAt ?? run.startedAt) }), t("{done} of {total} done before the app closed.", { done, total })]
+      : [left ? t("Stopped {when}", { when: timeOf(run.endedAt!) }) : t("Finished {when}", { when: timeOf(run.endedAt!) }), left ? t("{done} of {total} done, {left} not run yet.", { done, total, left }) : t("{done} of {total} done.", { done, total })];
+    if (total) children.push(h("p", { className: "ov-yolo" }, h("strong", { textContent: run.test ? t("{status} (test): ", { status: lead }) : t("{status}: ", { status: lead }) }), rest));
     if (left && !going) {
-      actions.push(action("secondary", [`Continue the ${left} left`], "resume", () => {
+      actions.push(action("secondary", [t("Continue the {count} left", { count: left })], "resume", () => {
         showSites(section);
         void confirmResume(run);
-      }, why || `Runs the ${left} sites this YOLO run didn't get to`, !!why));
+      }, why || tn(left, "Runs the {n} site this YOLO run didn't get to", "Runs the {n} sites this YOLO run didn't get to"), !!why));
     }
   }
   children.push(h("div", { className: "ov-actions" }, ...actions));
@@ -2557,18 +2639,18 @@ function overviewCategories(): HTMLElement | null {
   const cells = (ofCategories: Category[]) => {
     const total = ofCategories.reduce((n, c) => n + count(c), 0);
     return [
-      h("td", { className: "ov-num", textContent: String(total) }),
+      h("td", { className: "ov-num", textContent: formatNumber(total) }),
       ...marks.map((p) => {
         const n = ofCategories.reduce((sum, c) => sum + count(c, p.id), 0);
-        return h("td", { className: "ov-progress", title: `${p.name}: ${n} of ${total}` }, meter(n, total), h("span", { className: "ov-count", textContent: String(n) }));
+        return h("td", { className: "ov-progress", title: t("{profile}: {done} of {total}", { profile: p.name, done: n, total }) }, meter(n, total), h("span", { className: "ov-count", textContent: formatNumber(n) }));
       }),
     ];
   };
   const row = (category: Category, indent: boolean) => {
-    const name = CATEGORIES[category].name;
+    const name = tr(CATEGORIES[category].name);
     // Shown in the section that has most of its sites: finance is the prequalifications.
     const section: SiteInfo["kind"] = tally.get(category)!.prequal * 2 > count(category) ? "prequal" : "signup";
-    const show = h("button", { className: "ov-category", type: "button", textContent: name, title: `Show the ${name.toLowerCase()} sites in the list` });
+    const show = h("button", { className: "ov-category", type: "button", textContent: name, title: t("Show the sites in {category} in the list", { category: name }) });
     show.dataset.focus = `overview:category:${category}`;
     show.addEventListener("click", () => focusList(section, "all", category));
     return h("tr", { className: indent ? "ov-member" : "" }, h("th", { scope: "row" }, show), ...cells([category]));
@@ -2580,17 +2662,18 @@ function overviewCategories(): HTMLElement | null {
       body.push(row(members[0]!, false));
       continue;
     }
-    body.push(h("tr", { className: "ov-group" }, h("th", { scope: "rowgroup", textContent: group }), ...cells(members)), ...members.map((c) => row(c, true)));
+    body.push(h("tr", { className: "ov-group" }, h("th", { scope: "rowgroup", textContent: tr(group) }), ...cells(members)), ...members.map((c) => row(c, true)));
   }
-  const what = marks.length > 1 ? "how many each profile has an account on (prequalifications: done)" : "how many have an account (prequalifications: done)";
   return h(
     "section",
     { className: "ov-section ov-categories" },
-    h("header", { className: "ov-head" }, h("h2", { textContent: "By category" }), h("span", { className: "ov-total", textContent: `${present.length} categories` })),
-    h("p", { className: "ov-note", textContent: `Each category's sites, and ${what}. Click one to show its sites in the list.` }),
+    h("header", { className: "ov-head" }, h("h2", { textContent: t("By category") }), h("span", { className: "ov-total", textContent: tn(present.length, "{n} category", "{n} categories") })),
+    h("p", { className: "ov-note", textContent: marks.length > 1
+      ? t("Each category's sites, and how many each profile has an account on (prequalifications: done). Click one to show its sites in the list.")
+      : t("Each category's sites, and how many have an account (prequalifications: done). Click one to show its sites in the list.") }),
     h("table", { className: "ov-table" },
-      h("thead", {}, h("tr", {}, h("th", { scope: "col", textContent: "Category" }), h("th", { scope: "col", className: "ov-num", textContent: "Sites" }),
-        ...marks.map((p) => h("th", { scope: "col", title: p.name }, p.name, ...(p.active && marks.length > 1 ? [h("span", { className: "ov-in-use", textContent: "in use" })] : []))))),
+      h("thead", {}, h("tr", {}, h("th", { scope: "col", textContent: t("Category") }), h("th", { scope: "col", className: "ov-num", textContent: t("Sites") }),
+        ...marks.map((p) => h("th", { scope: "col", title: p.name }, p.name, ...(p.active && marks.length > 1 ? [h("span", { className: "ov-in-use", textContent: t("in use") })] : []))))),
       h("tbody", {}, ...body)),
   );
 }
@@ -2629,7 +2712,7 @@ function setGuideHidden(hidden: boolean): void {
 /** The Account card's way back to the guide, while it is hidden. */
 function guideLink(): HTMLElement | null {
   if (!firstRun.dismissed) return null;
-  const show = h("button", { className: "link", type: "button", textContent: "Setup guide", title: "Shows the three first steps on the overview again" });
+  const show = h("button", { className: "link", type: "button", textContent: t("Setup guide"), title: t("Shows the three first steps on the overview again") });
   show.addEventListener("click", () => setGuideHidden(false));
   return h("p", { className: "account-line account-guide" }, show);
 }
@@ -2666,61 +2749,60 @@ function overviewGuide(why: string): HTMLElement | null {
     return b;
   };
   const kind = (step: FirstRunStep) => (step === next ? "primary" : "secondary");
-  const where = MAC ? "Mac" : "computer";
   const tested = firstRun.tested;
   const site = testing ? sites.find((s) => s.id === testing) : testSuggestion();
   const steps: Array<{ step: FirstRunStep; title: string; text: string; actions: HTMLElement[] }> = [
     {
       step: "profile",
-      title: "Add your profile",
-      text: done.profile ? `Saved${profile ? `: ${profile.firstName} ${profile.lastName}` : ""}. Every site is filled from it.`
-        : profileError || `Every site is filled from it, and it stays encrypted on this ${where}.`,
-      actions: done.profile ? [] : [button(kind("profile"), profileError ? "Edit your profile" : "Add your profile", "profile", () => {
+      title: t("Add your profile"),
+      text: done.profile ? (profile ? t("Saved: {name}. Every site is filled from it.", { name: `${profile.firstName} ${profile.lastName}` }) : t("Saved. Every site is filled from it."))
+        : profileError ? localize(profileError) : MAC ? t("Every site is filled from it, and it stays encrypted on this Mac.") : t("Every site is filled from it, and it stays encrypted on this computer."),
+      actions: done.profile ? [] : [button(kind("profile"), profileError ? t("Edit your profile") : t("Add your profile"), "profile", () => {
         openForm();
         document.querySelector<HTMLElement>("#profile-form input")?.focus();
       })],
     },
     {
       step: "gmail",
-      title: "Connect Gmail for codes",
-      text: done.gmail ? "Connected. Sign-ups that email a code get it read from your inbox and typed in."
-        : "Many sign-ups email a code to finish. Connected, OneProfile reads it from your inbox and types it in. About 10 minutes, once.",
-      actions: done.gmail ? [] : [button(kind("gmail"), "Set up Gmail", "gmail", () => gmailCard?.openGuide())],
+      title: t("Connect Gmail for codes"),
+      text: done.gmail ? t("Connected. Sign-ups that email a code get it read from your inbox and typed in.")
+        : t("Many sign-ups email a code to finish. Connected, OneProfile reads it from your inbox and types it in. About 10 minutes, once."),
+      actions: done.gmail ? [] : [button(kind("gmail"), t("Set up Gmail"), "gmail", () => gmailCard?.openGuide())],
     },
     {
       step: "test",
-      title: "Try a test run",
-      text: done.test && tested ? `${tested.name}: ${tested.message}`
-        : testing && site ? `Testing ${site.name}: watch the page fill in. If it asks for you, do what it says and click Continue.`
+      title: t("Try a test run"),
+      text: done.test && tested ? t("{site}: {result}", { site: tested.name, result: localize(tested.message) })
+        : testing && site ? t("Testing {site}: watch the page fill in. If it asks for you, do what it says and click Continue.", { site: site.name })
         : [
-            ...(tested && !tested.passed ? [`The test of ${tested.name} didn't get through: ${tested.message}`] : []),
-            site ? `OneProfile fills ${site.name} from your profile and stops before its final button, so nothing is sent or created.` : "No sites to test yet.",
+            ...(tested && !tested.passed ? [t("The test of {site} didn't get through: {reason}", { site: tested.name, reason: localize(tested.message) })] : []),
+            site ? t("OneProfile fills {site} from your profile and stops before its final button, so nothing is sent or created.", { site: site.name }) : t("No sites to test yet."),
           ].join(" "),
       actions: done.test || testing || !site ? [] : [
-        button(kind("test"), `Test run · ${nameParts(site.name)[0]}`, "test", () => void startTest(site), why || `Runs ${site.name} as a test, stopping before its final button`, !!why),
-        button("link", "Another site", "test-other", () => {
+        button(kind("test"), t("Test run · {site}", { site: nameParts(site.name)[0] }), "test", () => void startTest(site), why || t("Runs {site} as a test, stopping before its final button", { site: site.name }), !!why),
+        button("link", t("Another site"), "test-other", () => {
           testPick++;
           renderSites();
-        }, "Offers another site to test"),
+        }, t("Offers another site to test")),
       ],
     },
   ];
   const all = count === FIRST_RUN_STEPS.length;
-  const hide = button("link", all ? "Done" : "Hide", "hide", () => setGuideHidden(true), "Hides this guide: the Account card's Setup guide brings it back");
+  const hide = button("link", all ? t("Done") : t("Hide"), "hide", () => setGuideHidden(true), t("Hides this guide: the Account card's Setup guide brings it back"));
   const section = h(
     "section",
     { className: "ov-section ov-guide" },
     h("header", { className: "ov-head" },
-      h("h2", { id: "guide-title", tabIndex: -1, textContent: all ? "You're set up" : "Get started" }),
-      h("span", { className: "ov-total", textContent: `${count} of ${FIRST_RUN_STEPS.length} done` }),
+      h("h2", { id: "guide-title", tabIndex: -1, textContent: all ? t("You're set up") : t("Get started") }),
+      h("span", { className: "ov-total", textContent: t("{done} of {total} done", { done: count, total: FIRST_RUN_STEPS.length }) }),
       hide),
-    h("p", { className: "ov-note", textContent: all ? "Run any site from the list, or a whole section with YOLO." : "Three short steps, then run any site from the list." }),
+    h("p", { className: "ov-note", textContent: all ? t("Run any site from the list, or a whole section with YOLO.") : t("Three short steps, then run any site from the list.") }),
     h("ol", { className: "fr-steps" }, ...steps.map(({ step, title, text, actions }, i) => h(
       "li",
       { className: `fr-step${done[step] ? " done" : ""}${step === next ? " current" : ""}` },
       h("span", { className: "fr-mark", ariaHidden: "true", textContent: done[step] ? "✓" : String(i + 1) }),
       h("div", { className: "fr-body" },
-        h("h3", { className: "fr-title", textContent: title, ariaLabel: done[step] ? `${title}: done` : title }),
+        h("h3", { className: "fr-title", textContent: title, ariaLabel: done[step] ? t("{step}: done", { step: title }) : title }),
         h("p", { className: "fr-text", textContent: text }),
         ...(actions.length ? [h("div", { className: "fr-actions" }, ...actions)] : [])),
     ))),
@@ -2739,30 +2821,30 @@ function renderOverview(): void {
   const intro: HTMLElement[] = guide ? [guide] : [];
   // The guide's first step says the same while it shows.
   if (!profile && !guide) {
-    const add = h("button", { className: "primary", type: "button", textContent: profileError ? "Edit your profile" : "Add your profile" });
+    const add = h("button", { className: "primary", type: "button", textContent: profileError ? t("Edit your profile") : t("Add your profile") });
     add.dataset.focus = "overview:profile";
     add.addEventListener("click", () => {
       openForm();
       document.querySelector<HTMLElement>("#profile-form input")?.focus();
     });
-    intro.push(h("div", { className: profileError ? "ov-callout ov-callout-error" : "ov-callout" }, h("p", { textContent: profileError || `Add your profile first. Every site is filled from it, and it stays encrypted on this ${MAC ? "Mac" : "computer"}.` }), add));
+    intro.push(h("div", { className: profileError ? "ov-callout ov-callout-error" : "ov-callout" }, h("p", { textContent: profileError ? localize(profileError) : MAC ? t("Add your profile first. Every site is filled from it, and it stays encrypted on this Mac.") : t("Add your profile first. Every site is filled from it, and it stays encrypted on this computer.") }), add));
   }
   if (profile && last) {
-    const show = h("button", { className: "secondary", type: "button", textContent: "Show page" });
+    const show = h("button", { className: "secondary", type: "button", textContent: t("Show page") });
     show.dataset.focus = "overview:show";
     show.addEventListener("click", () => api.openPanel());
-    intro.push(h("div", { className: "ov-callout" }, h("p", {}, `${last.name}'s page is still open behind this overview.`), show));
+    intro.push(h("div", { className: "ov-callout" }, h("p", {}, t("{site}'s page is still open behind this overview.", { site: last.name })), show));
   }
   const runner = overviewRunner();
   overview.replaceChildren(
-    h("header", { className: "ov-title" }, h("h1", { textContent: "Overview" }), h("p", { textContent: "Run a site from the list and its page opens here. You can type into it at any time." })),
+    h("header", { className: "ov-title" }, h("h1", { textContent: t("Overview") }), h("p", { textContent: t("Run a site from the list and its page opens here. You can type into it at any time.") })),
     ...intro,
     ...(runner ? [runner] : []),
     // A card per section with sites, as its tab shows; Prequalification and Sign-ups always.
     h("div", { className: "ov-sections" }, ...SITE_SECTIONS.filter((k) => k === "prequal" || k === "signup" || sites.some((s) => inSection(s, k))).map((k) => overviewSection(k, why))),
     ...[overviewCategories()].filter((el): el is HTMLElement => !!el),
     // Each hint stays whole on its line: a narrow window wraps between hints, never inside one.
-    h("p", { className: "ov-keys" }, ...[`${KEYS.mod}F finds a site`, "↑ ↓ move through the list", `${KEYS.enter} runs the one selected`, `${KEYS.mod}${KEYS.enter} continues a run waiting on you`].flatMap((hint, i) => [...(i ? [" · "] : []), h("span", { textContent: hint })])),
+    h("p", { className: "ov-keys" }, ...[t("{keys} finds a site", { keys: `${KEYS.mod}F` }), t("↑ ↓ move through the list"), t("{key} runs the one selected", { key: KEYS.enter }), t("{keys} continues a run waiting on you", { keys: `${KEYS.mod}${KEYS.enter}` })].flatMap((hint, i) => [...(i ? [" · "] : []), h("span", { textContent: hint })])),
   );
 }
 
@@ -2801,10 +2883,10 @@ function overviewRunner(): HTMLElement | null {
   const [label, className] = draining ? ["Stopping", "yolo-stopped"] : paused ? ["Paused", "yolo-needs-user"] : running.length ? ["Running", "yolo-running"] : queued ? ["Waiting", "yolo-queued"] : ["Idle", "yolo-queued"];
   const names = (list: typeof running) => list.map((r) => `${siteName(r.site)}${profileList.profiles.length > 1 && r.profile ? ` (${r.profile})` : ""}`).join(", ");
   const now = [
-    draining ? "Stopping: the sites running end, and no new one starts."
-    : paused ? (byThisApp ? "Paused while this app is open, as both use the same browser storage: no new site starts until you quit the app." : `Paused: ${paused}.`)
+    draining ? t("Stopping: the sites running end, and no new one starts.")
+    : paused ? (byThisApp ? t("Paused while this app is open, as both use the same browser storage: no new site starts until you quit the app.") : `Paused: ${paused}.`)
     : running.length ? `Running ${running.length === 1 ? "1 site" : `${running.length} sites`}: ${names(running)}.`
-    : queued ? "" : "Nothing to run: it starts sites as builders send them.",
+    : queued ? "" : t("Nothing to run: it starts sites as builders send them."),
     ...(running.length && (paused || draining) ? [`${running.length === 1 ? "1 site is" : `${running.length} sites are`} finishing: ${names(running)}.`] : []),
     ...(queued ? [`${queued} ${queued === 1 ? "job waits" : "jobs wait"}${waiting && !paused ? ` (${waiting})` : ""}.`] : []),
   ].filter(Boolean).join(" ");
@@ -2812,12 +2894,12 @@ function overviewRunner(): HTMLElement | null {
   const children: Array<Node | string> = [
     h("header", { className: "ov-head" },
       h("h2", {}, "Background runner", h("span", { className: `pill ${className}`, textContent: label })),
-      h("span", { className: "ov-total", textContent: mode === "test" ? "Test runs" : "Creates accounts" })),
+      h("span", { className: "ov-total", textContent: mode === "test" ? t("Test runs") : t("Creates accounts") })),
     h("p", { className: "ov-runner-now", textContent: now }),
   ];
   if (recent.length) {
     children.push(
-      h("p", { className: "ov-yolo" }, h("strong", { textContent: "Last day: " }), joinTally(tally) || "nothing ended"),
+      h("p", { className: "ov-yolo" }, h("strong", { textContent: t("Last day: ") }), joinTally(tally) || t("nothing ended")),
       h("ol", { className: "yolo-list ov-runner-recent" }, ...recent.map((r) => h("li", { className: "yolo-site" },
         h("span", { className: "site-name", textContent: siteName(r.site), title: siteName(r.site) }),
         h("span", { className: `pill yolo-${r.state}`, textContent: YOLO_LABELS[r.state] }),
@@ -2844,7 +2926,7 @@ const KEYS = { mod: MAC ? "⌘" : "Ctrl+", enter: "↵" };
 
 function initKeys(): void {
   $("keys").textContent = `${KEYS.mod}F`;
-  $("site-filter").title = `${KEYS.mod}F finds a site. Up and down arrows move through the list. Enter runs the selected site. ${KEYS.mod}Enter continues a run waiting on you. Esc closes a confirmation.`;
+  $("site-filter").title = t("{find} finds a site. Up and down arrows move through the list. Enter runs the selected site. {resume} continues a run waiting on you. Esc closes a confirmation.", { find: `${KEYS.mod}F`, resume: `${KEYS.mod}Enter` });
   const filter = $("site-filter") as HTMLInputElement;
   const find = () => {
     filter.focus();
@@ -2887,22 +2969,47 @@ function initKeys(): void {
 const LOG_SHOWN = 8;
 const LOG_KEPT = 500;
 /** What Activity says before anything has happened. */
-const LOG_EMPTY = "Nothing yet. What each run does is listed here as it goes.";
+const LOG_EMPTY = t("Nothing yet. What each run does is listed here as it goes.");
+/** Where the Activity lines are kept for the sidebar's reload in another language (languagePicker), newest first. */
+const LOG_KEY = "activity";
 
-/** Newest first, the last few shown whole: no inner scroller cuts a line in half. */
-function addLog(message: string, failed = false): void {
+/** The Activity lines, as kept: a reload in another language shows them again, the main process's messages in it. */
+function keptLog(): Array<{ at: string; message: string; failed: boolean }> {
+  try {
+    const kept: unknown = JSON.parse(sessionStorage.getItem(LOG_KEY) ?? "[]");
+    return Array.isArray(kept) ? kept : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Newest first, the last few shown whole: no inner scroller cuts a line in half. The main process's messages are said in the app's language. */
+function addLog(message: string, failed = false, at = new Date()): void {
   const log = $("log");
   log.querySelector(".log-empty")?.remove();
-  const time = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  log.prepend(h("li", { className: failed ? "failed" : "" }, h("time", { textContent: time }), h("span", { textContent: message })));
+  log.prepend(h("li", { className: failed ? "failed" : "" }, h("time", { textContent: formatTime(at) }), h("span", { textContent: localize(message) })));
   while (log.childElementCount > LOG_KEPT) log.lastElementChild!.remove();
   renderLogMore();
+  sessionStorage.setItem(LOG_KEY, JSON.stringify([{ at: at.toISOString(), message, failed }, ...keptLog()].slice(0, LOG_KEPT)));
+}
+
+/** The Activity lines from before the sidebar's reload, oldest first, as they were added: the problems among them, by message. */
+function restoreLog(): Set<string> {
+  const kept = keptLog();
+  for (const { at, message, failed } of [...kept].reverse()) {
+    const log = $("log");
+    log.querySelector(".log-empty")?.remove();
+    log.prepend(h("li", { className: failed ? "failed" : "" }, h("time", { textContent: formatTime(new Date(at)) }), h("span", { textContent: localize(message) })));
+  }
+  renderLogMore();
+  return new Set(kept.filter((line) => line.failed).map((line) => line.message));
 }
 
 /** Empties the Activity log: what it said was of another profile's runs. */
 function clearLog(): void {
   $("log").classList.remove("all");
   $("log").replaceChildren(h("li", { className: "log-empty", textContent: LOG_EMPTY }));
+  sessionStorage.removeItem(LOG_KEY);
   renderLogMore();
 }
 
@@ -2910,7 +3017,7 @@ function renderLogMore(): void {
   const log = $("log");
   const more = $("log-more");
   more.hidden = log.childElementCount <= LOG_SHOWN;
-  more.textContent = log.classList.contains("all") ? "Show fewer" : `Show all ${log.childElementCount}`;
+  more.textContent = log.classList.contains("all") ? t("Show fewer") : t("Show all {count}", { count: log.childElementCount });
 }
 
 function onStatus(status: RunStatus): void {
@@ -2919,7 +3026,7 @@ function onStatus(status: RunStatus): void {
   if (status.profile && status.profile !== profileList.active) {
     if (status.state === "running" || status.state === "needs-user") elsewhere.set(status.siteId, { state: status.state, message: status.message });
     else elsewhere.delete(status.siteId);
-    addLog(`${profileName(status.profile)} · ${sites.find((s) => s.id === status.siteId)?.name ?? status.siteId}: ${status.message}`, status.state === "failed");
+    addLog(`${profileName(status.profile)} · ${sites.find((s) => s.id === status.siteId)?.name ?? status.siteId}: ${localize(status.message)}`, status.state === "failed");
     renderYolo();
     return;
   }
@@ -2942,7 +3049,7 @@ function onStatus(status: RunStatus): void {
   }
   messages.set(status.siteId, status.message);
   const site = sites.find((s) => s.id === status.siteId);
-  addLog(`${site?.name ?? status.siteId}${status.test ? " (test)" : ""}: ${status.message}`, status.state === "failed");
+  addLog(status.test ? t("{site} (test): {message}", { site: site?.name ?? status.siteId, message: localize(status.message) }) : `${site?.name ?? status.siteId}: ${localize(status.message)}`, status.state === "failed");
   const waiting = status.state === "needs-user";
   // The site's tab shows its row, waiting there with the same controls.
   if (waiting && site && !inSection(site, section)) {
@@ -2973,14 +3080,14 @@ async function orElse<T>(call: Promise<T>, fallback: T, what: string): Promise<T
   try {
     return await call;
   } catch (err) {
-    addLog(`${what} couldn't be loaded: ${cleanIpcError(err)}`, true);
+    addLog(t("{what} couldn't be loaded: {problem}", { what, problem: cleanIpcError(err) }), true);
     return fallback;
   }
 }
 
 // What goes wrong in the sidebar itself is said in Activity, not lost in the console.
-window.addEventListener("error", (event) => addLog(`Something went wrong in the sidebar: ${event.message}`, true));
-window.addEventListener("unhandledrejection", (event) => addLog(`Something went wrong in the sidebar: ${cleanIpcError(event.reason)}`, true));
+window.addEventListener("error", (event) => addLog(t("Something went wrong in the sidebar: {problem}", { problem: event.message }), true));
+window.addEventListener("unhandledrejection", (event) => addLog(t("Something went wrong in the sidebar: {problem}", { problem: cleanIpcError(event.reason) }), true));
 
 /** Whether scrollbars are drawn over the page, taking no room (macOS), for the sidebar's padding (styles.css). */
 function markOverlayScrollbars(): void {
@@ -3065,7 +3172,9 @@ async function openApp(): Promise<void> {
   initKeys();
   const theme = $("theme") as HTMLSelectElement;
   theme.addEventListener("change", () => void api.setTheme(theme.value as Theme));
+  theme.after(languagePicker(api, "theme language"));
   $("log").append(h("li", { className: "log-empty", textContent: LOG_EMPTY }));
+  const restored = restoreLog();
   $("log-more").addEventListener("click", () => {
     $("log").classList.toggle("all");
     renderLogMore();
@@ -3109,7 +3218,7 @@ async function openApp(): Promise<void> {
     // A run's page holds the panel until the run ends; any other the panel hides, as Close does.
     why: () => {
       const live = panel.siteId ? states.get(panel.siteId) : undefined;
-      return panel.open && (live === "running" || live === "needs-user") ? "Opens once the run in the site panel ends" : "";
+      return panel.open && (live === "running" || live === "needs-user") ? t("Opens once the run in the site panel ends") : "";
     },
     freeStage: () => {
       if (panel.open) api.closePanel();
@@ -3144,7 +3253,7 @@ async function openApp(): Promise<void> {
   healthCard = initHealth(api, h, $("health-card"), {
     mac: MAC,
     cleanError: cleanIpcError,
-    why: () => (!profile ? "Add your profile to run sites." : siteBusy() ? "A site is running. Wait for it to end, or stop it." : ""),
+    why: () => (!profile ? t("Add your profile to run sites.") : siteBusy() ? t("A site is running. Wait for it to end, or stop it.") : ""),
     timeOf,
     log: addLog,
     changed: () => renderSites(),
@@ -3152,15 +3261,16 @@ async function openApp(): Promise<void> {
   initUpdates(api, $("update"), { cleanError: cleanIpcError, log: addLog });
   // A save that failed or a record that couldn't be read, before the sidebar loaded and as it goes.
   api.onWarning((message) => addLog(message, true));
-  for (const message of await orElse(api.warnings(), [], "The app's warnings")) addLog(message, true);
+  // Those the Activity log kept over a reload are there already.
+  for (const message of await orElse(api.warnings(), [], t("The app's warnings"))) if (!restored.has(message)) addLog(message, true);
   let current: RunStatus | null;
   let ledger: Record<string, SiteRecord>;
   let runs: YoloRun[];
   let profiles: ProfilesView;
   [profiles, , sites, sitesSource, runs, ledger, theme.value, current, panel, maxParallel] = await Promise.all([
-    api.getProfiles(), readProfile(), orElse(api.listSites(), [], "The sites"), orElse(api.sitesStatus(), sitesSource, "Where the sites come from"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"),
-    orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.getTheme(), "system", "The theme"), orElse(api.currentRun(), null, "The run going on"), orElse(api.panel(), panel, "The panel"),
-    orElse(api.maxParallel(), maxParallel, "How many sites this computer runs at once"),
+    api.getProfiles(), readProfile(), orElse(api.listSites(), [], t("The sites")), orElse(api.sitesStatus(), sitesSource, t("Where the sites come from")), orElse(api.lastYoloRuns(), [], t("The last YOLO runs")),
+    orElse(api.siteLedger(), {}, t("The sites' outcomes")), orElse(api.getTheme(), "system", t("The theme")), orElse(api.currentRun(), null, t("The run going on")), orElse(api.panel(), panel, t("The panel")),
+    orElse(api.maxParallel(), maxParallel, t("How many sites this computer runs at once")),
   ]);
   renderParallelChoices();
   records = new Map(Object.entries(ledger));
@@ -3168,14 +3278,14 @@ async function openApp(): Promise<void> {
   // A customer build's catalog, as it loads, changes or can no longer be used: the list as it is now.
   api.onSites((view) => {
     sitesSource = view;
-    void orElse(api.listSites(), [], "The sites").then((list) => {
+    void orElse(api.listSites(), [], t("The sites")).then((list) => {
       sites = list;
       indexSites();
       renderSites();
     });
   });
   profileList = profiles;
-  await orElse(loadProgress(), undefined, "The other profiles' progress");
+  await orElse(loadProgress(), undefined, t("The other profiles' progress"));
   // A command-line run or the background runner may have recorded outcomes meanwhile, of this
   // profile or another: read again as the window comes to the front, and while the runner works.
   window.addEventListener("focus", () => void Promise.all([loadLedger(), loadProgress()]).then(renderSites).catch(() => undefined));
@@ -3184,8 +3294,8 @@ async function openApp(): Promise<void> {
     if (document.visibilityState === "visible") void loadRunner();
   }, 10_000);
   showRuns(runs);
-  group = await orElse(api.yoloGroup(), null, "The YOLO run of several profiles");
-  profileLimit = await orElse(api.profileLimit(), NO_PROFILE_LIMIT, "Your plan's limit on profiles");
+  group = await orElse(api.yoloGroup(), null, t("The YOLO run of several profiles"));
+  profileLimit = await orElse(api.profileLimit(), NO_PROFILE_LIMIT, t("Your plan's limit on profiles"));
   api.onProfileLimit((limit) => {
     profileLimit = limit;
     switcher?.render();
@@ -3205,13 +3315,13 @@ async function openApp(): Promise<void> {
     clearLog();
     let ledger: Record<string, SiteRecord>;
     let runs: YoloRun[];
-    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes"), orElse(api.lastYoloRuns(), [], "The last YOLO runs"), api.panel(), gmail.refresh(), inbox.refresh()]);
+    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, t("The sites' outcomes")), orElse(api.lastYoloRuns(), [], t("The last YOLO runs")), api.panel(), gmail.refresh(), inbox.refresh()]);
     records = new Map(Object.entries(ledger));
     showRuns(runs);
     elsewhere.clear();
     closeMark();
     pastGroups.clear();
-    group = await orElse(api.yoloGroup(), null, "The YOLO run of several profiles");
+    group = await orElse(api.yoloGroup(), null, t("The YOLO run of several profiles"));
     renderSummary();
     renderSites();
   };
@@ -3219,7 +3329,7 @@ async function openApp(): Promise<void> {
   // its runs, their lines and the Activity log left as they are.
   const reloaded = async () => {
     let ledger: Record<string, SiteRecord>;
-    [, ledger] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, "The sites' outcomes")]);
+    [, ledger] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, t("The sites' outcomes"))]);
     records = new Map(Object.entries(ledger));
     renderSummary();
     renderSites();
@@ -3229,7 +3339,7 @@ async function openApp(): Promise<void> {
     limit: () => profileLimit,
     refreshLimit: () => void api.refreshProfileLimit().catch(() => undefined),
     changed,
-    why: () => (isBusy() ? "A site is running. Wait for it to end, or stop it, to change profiles." : ""),
+    why: () => (isBusy() ? t("A site is running. Wait for it to end, or stop it, to change profiles.") : ""),
     switched,
     reloaded,
     log: addLog,
@@ -3244,7 +3354,7 @@ async function openApp(): Promise<void> {
       await switched();
       await changed(view);
       const name = view.profiles.find((p) => p.id === view.active)?.name;
-      if (name) addLog(`The scheduled run switched to the profile ${name}.`);
+      if (name) addLog(t("The scheduled run switched to the profile {profile}.", { profile: name }));
     })();
   });
   initSchedule(api, h, $("schedule-card"), {
@@ -3268,6 +3378,7 @@ async function openApp(): Promise<void> {
 // The sign-in screen first: the app behind it loads once an account may use it. The notice over
 // both. Update required covers them too: a version the backend no longer serves can't sign in, but
 // can update. Report a problem opens over any of them.
+translatePage(document.body);
 markOverlayScrollbars();
 const report = initReport(api, h, $("report") as HTMLDialogElement, cleanIpcError);
 $("report-open").addEventListener("click", (event) => report.open(event.currentTarget as HTMLElement));

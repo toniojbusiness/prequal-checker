@@ -1,3 +1,4 @@
+import { msg } from "./i18n";
 import { EVERYTHING, type SiteSection, type YoloPlan, type YoloRun, type YoloSite } from "./types";
 
 /**
@@ -80,19 +81,19 @@ export function yoloProgress(run: YoloRun, now: number): YoloProgress {
   };
 }
 
-/** "2.4 sites a minute", or "1 site every 3 min" below one a minute. */
+/** "2.4 sites a minute", or "1 site every 3 min" below one a minute: in English (the phone is told it too), shown with localize. */
 export function rateText(perMinute: number): string {
-  if (perMinute >= 1) return `${perMinute >= 10 ? Math.round(perMinute) : Math.round(perMinute * 10) / 10} sites a minute`;
+  if (perMinute >= 1) return msg("{rate} sites a minute", { rate: perMinute >= 10 ? Math.round(perMinute) : Math.round(perMinute * 10) / 10 });
   const every = Math.round(10 / perMinute) / 10;
-  return `1 site every ${every} min`;
+  return msg("1 site every {minutes} min", { minutes: every });
 }
 
 /** "about 35 min left", "about 2 h 10 min left", "under a minute left". */
 export function leftText(ms: number): string {
   const minutes = Math.round(ms / 60_000);
-  if (minutes < 1) return "under a minute left";
-  if (minutes < 60) return `about ${minutes} min left`;
+  if (minutes < 1) return msg("under a minute left");
+  if (minutes < 60) return msg("about {minutes} min left", { minutes });
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return `about ${hours} h${rest ? ` ${rest} min` : ""} left`;
+  return rest ? msg("about {hours} h {minutes} min left", { hours, minutes: rest }) : msg("about {hours} h left", { hours });
 }

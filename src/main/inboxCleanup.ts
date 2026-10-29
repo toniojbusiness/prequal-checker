@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { randomBytes } from "node:crypto";
 import { renameSync } from "node:fs";
 import path from "node:path";
@@ -78,7 +79,7 @@ export interface Attempt {
 }
 
 /** A sender whose email unsubscribes only by sending one: the Gmail access is read-only, so it can't, and the user can in a click. */
-export const MAIL_ONLY: Attempt = { state: "needs-you", why: "It unsubscribes only by email. In Gmail, open one of its emails and click Unsubscribe by its name." };
+export const MAIL_ONLY: Attempt = { state: "needs-you", why: msg("It unsubscribes only by email. In Gmail, open one of its emails and click Unsubscribe by its name.") };
 
 /**
  * How an email says to unsubscribe from its sender: the https address in its List-Unsubscribe
@@ -242,7 +243,7 @@ export class InboxCleanup {
       const aside = `${file}.unreadable-${Date.now()}`;
       try {
         renameSync(file, aside);
-        this.host.warn(`The inbox cleanup's record couldn't be read, so it is off now (the old one is kept as ${path.basename(aside)} in the profile's folder). Turn it on again.`);
+        this.host.warn(msg("The inbox cleanup's record couldn't be read, so it is off now (the old one is kept as {file} in the profile's folder). Turn it on again.", { file: path.basename(aside) }));
       } catch (renameErr) {
         console.error("Could not set the unreadable inbox cleanup aside", renameErr);
       }
@@ -256,7 +257,7 @@ export class InboxCleanup {
     } catch (err) {
       if (vaultUnavailable(err)) throw err;
       console.error("Could not save the inbox cleanup", err);
-      this.host.warn(`The inbox cleanup's record couldn't be saved: ${whyNotSaved(err)}.`);
+      this.host.warn(msg("The inbox cleanup's record couldn't be saved: {@why}.", { why: whyNotSaved(err) }));
     }
   }
 
@@ -312,14 +313,14 @@ export class InboxCleanup {
    * resolves once it ends.
    */
   async start(by: CleanupSummary["by"]): Promise<{ done: Promise<void> }> {
-    if (this.going) throw new Error("An inbox cleanup is running already.");
+    if (this.going) throw new Error(msg("An inbox cleanup is running already."));
     const file = this.host.file();
     const data = this.load(file);
-    if (!data.on) throw new Error("Turn on Inbox cleanup first.");
+    if (!data.on) throw new Error(msg("Turn on Inbox cleanup first."));
     const address = await this.host.account();
-    if (!address) throw new Error("Connect Gmail first: the cleanup reads your inbox for the sites' emails.");
+    if (!address) throw new Error(msg("Connect Gmail first: the cleanup reads your inbox for the sites' emails."));
     const sites = await this.host.sites();
-    if (this.going) throw new Error("An inbox cleanup is running already.");
+    if (this.going) throw new Error(msg("An inbox cleanup is running already."));
     const entry = (data.accounts[saltedKey(data.salt, address)] ??= { senders: {} });
     const summary: CleanupSummary = { by, startedAt: new Date(this.host.deps.now()).toISOString(), checked: 0, sites: sites.length, unsubscribed: 0, needsYou: 0, failed: 0 };
     const stop = new AbortController();
@@ -355,7 +356,7 @@ export class InboxCleanup {
   }
 
   /** Ends the cleanup going on, saying `why` on its summary. */
-  stop(why = "You stopped it."): void {
+  stop(why = msg("You stopped it.")): void {
     if (!this.going || this.going.stop.signal.aborted) return;
     this.going.stop.abort(new Error(why));
     void this.publish();

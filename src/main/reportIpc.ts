@@ -1,3 +1,4 @@
+import { msg } from "../shared/i18n";
 import { randomUUID } from "node:crypto";
 import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
 import type { ReportApp, ReportPreview } from "../shared/types";
@@ -39,7 +40,7 @@ export function registerReportIpc(
   ipcMain.handle("report:send", async (event, id: unknown): Promise<string> => {
     fromSidebar(event);
     const body = typeof id === "string" ? prepared.get(id) : undefined;
-    if (!body) throw new Error("The report changed: look at what is sent again, then send it.");
+    if (!body) throw new Error(msg("The report changed: look at what is sent again, then send it."));
     const said = await deps.send(body);
     prepared.clear();
     return said;

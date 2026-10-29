@@ -1,3 +1,4 @@
+import { formatDate, msg, msgn } from "../../shared/i18n";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -97,12 +98,12 @@ export class DeviceService {
     } catch (err) {
       if (err instanceof ApiError && err.code === "swap_limit_reached") {
         const allowed = this.view.limits?.swapsPer30Days ?? 2;
-        throw new Error(`You've removed ${allowed} computer${allowed === 1 ? "" : "s"} in the last 30 days, the most your plan allows. You can remove another on ${day(err.details.nextSwapAt)}.`);
+        throw new Error(msgn(allowed, "You've removed {n} computer in the last 30 days, the most your plan allows. You can remove another on {@day}.", "You've removed {n} computers in the last 30 days, the most your plan allows. You can remove another on {@day}.", { day: day(err.details.nextSwapAt) }));
       }
       if (!(err instanceof ApiError && err.code === "device_not_found")) throw new Error(problemOf(err));
     }
     const next = this.view.state === "limit" ? await this.registerAndList() : await this.listed(this.view);
-    return this.set({ ...next, notice: `Removed ${row?.label || "the computer"}. It's signed out of OneProfile.` });
+    return this.set({ ...next, notice: row?.label ? msg("Removed {computer}. It's signed out of OneProfile.", { computer: row.label }) : msg("Removed the computer. It's signed out of OneProfile.") });
   }
 
   /** Forgets what was known: signed out, or this computer removed. */
@@ -128,7 +129,7 @@ export class DeviceService {
   private async registerAndList(): Promise<DevicesView> {
     try {
       const answer = await this.registerHere();
-      if (answer?.device?.status !== "ACTIVE") throw new ApiError("invalid-response", "POST /devices/register answered no active device");
+      if (answer?.device?.status !== "ACTIVE") throw new ApiError("invalid-response", msg("POST /devices/register answered no active device"));
       // Added by this registration (new, or taken by this sign-in): when it became active is when it was last seen.
       const added = typeof answer.device.verifiedAt === "string" && answer.device.verifiedAt === answer.device.lastSeenAt;
       return this.set(await this.listed({ state: "active", notice: added ? "This computer is added to your account." : null }));
@@ -169,7 +170,7 @@ export class DeviceService {
       // Its sign-in is over: the Backend signs it out here.
       if (err.code === "device_removed") return UNKNOWN_DEVICES;
     }
-    return { ...UNKNOWN_DEVICES, problem: "OneProfile's server couldn't be reached to check this computer. It's asked again the next time." };
+    return { ...UNKNOWN_DEVICES, problem: msg("OneProfile's server couldn't be reached to check this computer. It's asked again the next time.") };
   }
 
   private set(view: DevicesView): DevicesView {
@@ -193,14 +194,14 @@ function rowOf(device: Device): DeviceRow[] {
 
 /** A request's refusal, in words, where no more particular words fit. */
 export function problemOf(err: unknown): string {
-  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return "Can't reach OneProfile's server. Check your internet connection and try again.";
-  if (err instanceof ApiError && err.code === "device_removed") return "This computer was removed from your account.";
-  return "That didn't work. Try again in a moment.";
+  if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) return msg("Can't reach OneProfile's server. Check your internet connection and try again.");
+  if (err instanceof ApiError && err.code === "device_removed") return msg("This computer was removed from your account.");
+  return msg("That didn't work. Try again in a moment.");
 }
 
 function day(value: unknown): string {
   const at = typeof value === "string" ? new Date(value) : null;
-  return at && !Number.isNaN(at.getTime()) ? at.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "a later day";
+  return at && !Number.isNaN(at.getTime()) ? formatDate(at, { month: "short", day: "numeric" }) : msg("a later day");
 }
 
 /** This computer's name, as its owner named it: macOS's Computer Name ("Sam's MacBook Pro"), or its host name. */
