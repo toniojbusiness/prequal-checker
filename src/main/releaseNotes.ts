@@ -19,6 +19,15 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "1.3.8",
+    date: "2026-10-29",
+    notes: [
+      "Change your account's email from the Account card: we send a code to the new address, and your billing email follows.",
+      "Clearer, safer quotes: a test run now stops before any credit check, consumer report or insurance score notice or consent, wherever it sits on the page, and before the button that shows your quote.",
+      "Deleting your account no longer mentions profiles when it had none on this computer.",
+    ],
+  },
+  {
     version: "1.3.7",
     date: "2026-10-22",
     notes: [
