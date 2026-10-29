@@ -8,9 +8,9 @@ const QUESTIONS: SiteQuestion[] = [{ id: "zip", ask: [/\btxtzip\b/], controls: [
 
 /**
  * The Window Store (blinds, shades and window coverings, Wrightwood, California), on its own
- * ASP.NET site. Its sign-up page is "Create an Account": email, first and last name, ZIP code, the
- * password twice (at least 6 characters), a trade-professional box (left unticked) and a terms box
- * (ticked); "Create Account" makes the account.
+ * ASP.NET site. Its sign-up page is "Create an Account": email, first and last name, ZIP code, a
+ * phone, the password (at least 6 characters; asked once since October 2026), a trade-professional
+ * box (left unticked) and a terms box (ticked); "Create Account" makes the account.
  */
 export default {
   kind: "signup",
@@ -21,7 +21,7 @@ export default {
   category: "retail-home",
   async fill(ctx) {
     const form = "form#ctl01";
-    await ctx.cdp.waitFor(`${form} input#txtPasswordVerify`, 30_000);
+    await ctx.cdp.waitFor(`${form} input#txtPassword`, 30_000);
     const run = withPasswordRule(ctx, /^.{6,}$/, "The Window Store takes only passwords of 6 or more characters");
     // One page, so there is never a button to advance with.
     return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, form, questions: QUESTIONS, maxSteps: 2 });

@@ -23,7 +23,7 @@ export default {
   id: "bank-of-america",
   name: "Bank of America",
   startUrl: "https://secure.bankofamerica.com/apply-now-services/cards-prequal/initialize-prequal?requesttype=CCAPQ&appflow=USA&locale=en_US&lobchannelcode=BPCSHL",
-  allowedDomains: ["bankofamerica.com"],
+  allowedDomains: ["bankofamerica.com", "bac-assets.com"],
   // The first page's "No credit score impact" box: "A soft credit check is all we need."
   softPullPhrases: ["no credit score impact", "a soft credit check is all we need"],
   async fill(ctx) {
