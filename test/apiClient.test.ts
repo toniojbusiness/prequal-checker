@@ -782,7 +782,7 @@ test("a charged run's first site waits on the backend: refunded meanwhile, or no
     started = await start();
     seen = [];
     answers = [json(503, {}), json(503, {}), json(503, {})];
-    await assert.rejects(started.begin(), /within 24 hours it starts without another charge, and a run whose first site never starts is refunded/);
+    await assert.rejects(started.begin(), / Start it again\. Within 24 hours it starts without another charge\. A run whose first site never starts is refunded\.$/);
     assert.equal(seen.length, 3, "said again, the same run");
     started = await start();
     seen = [];

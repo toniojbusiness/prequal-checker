@@ -89,7 +89,7 @@ void app.whenReady().then(async () => {
       await menuItem(page, "Back up to OneProfile");
       await page.until(`!${PANEL}.hidden && !!document.querySelector("input[name=backupPassphrase]")`, "the backup's form");
       const text = await panelText(page);
-      assert.match(text, /no one can read them without it, OneProfile included/);
+      assert.match(text, /no one can read them without it, not even OneProfile\./);
       assert.match(text, /If you forget this passphrase, your backup can't be restored\. Not by you, and not by OneProfile/);
       assert.ok(await page.js<boolean>(`[...${PANEL}.querySelectorAll("button")].find((b) => b.textContent === "Turn on backup").disabled`), "Turn on waits for the agreement");
       await page.js(`document.querySelector("input[name=backupAgree]").click()`);
@@ -184,7 +184,7 @@ void app.whenReady().then(async () => {
       assert.match(kept[1]!, /^Sam \(.+\)$/);
       assert.equal((await profile(page))?.city, "Ogdenville", "this computer's changes stay in Sam");
       const banner = await page.js<string>(`document.getElementById("profile-conflicts").innerText`);
-      assert.match(banner, /Sam was changed on two computers before they synced, so both versions are kept: Sam \(.+\) has the changes made on/);
+      assert.match(banner, /Sam was changed on two computers before they synced, so both versions are kept\. Sam \(.+\) has the changes made on/);
       assert.match(await page.js<string>(`document.getElementById("log").innerText`), /“Sam” was changed on this computer and on .+ before they synced/);
       await page.js(`document.getElementById("profile-conflicts").scrollIntoView({ block: "center" })`);
       await page.shot("9-conflict");

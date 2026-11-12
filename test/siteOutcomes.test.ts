@@ -213,6 +213,8 @@ test("outcomes go together after the batch's wait, 50 a request, a test run's ap
   assert.deepEqual([customers.test, customers.outcomes.length, customers.outcomes[0]], [false, 3, { siteId: "site-0", catalog: CATALOG, kind: "made", reason: "Account created for you" }]);
   assert.deepEqual([tests.test, tests.outcomes], [true, [{ siteId: "site-test", catalog: null, kind: "failed", category: "network", reason: "net::ERR_NAME_NOT_RESOLVED" }]]);
 
+  // Both requests are seen before the send that made them has ended; it ends first, so what comes next waits on nothing.
+  await outcomes.flush();
   seen = [];
   // The 50th sends at once; the 5 after it go with the next flush (the app quitting, or their batch's wait).
   for (let i = 0; i < OUTCOMES_PER_REQUEST + 5; i++) outcomes.add("site-many", CATALOG, false, { kind: "made" });
