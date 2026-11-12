@@ -33,6 +33,9 @@ const EMAIL_SAYS = [
   // The platforms'.
   "There is already an account with this email address. If you are sure that it is your email address, click here to get your password.",
   "An account is already registered with your email address. Please log in.",
+  // WooCommerce's now, the address in it: 129 WooCommerce sign-ups under Needs you in the 2026-11-12 run.
+  "An account is already registered with sam.sample@example.com. Please log in or use a different email address.",
+  "Error: An account is already registered with <email>. Please log in or use a different email address.",
   "An account with the given email already exists.",
   "Sorry, that email address is already used!",
   "The email address is already in use by another account.",
@@ -41,6 +44,14 @@ const EMAIL_SAYS = [
   "You already have an account with us. Sign in to continue.",
   "It seems you already have an account",
   "We found an existing account",
+  // Auth0's (every Aspenware ski store under Needs you in the 2026-11-12 run, each made on 2026-11-10).
+  "The user already exists.",
+  // Zen Cart's.
+  "Our system already has a record of that email address - please try logging in with that email address.",
+  // Other sentences that give the address back as taken.
+  "Email <email> is already in use, please sign in.",
+  "sam.sample@example.com is already on file. Sign in or reset your password.",
+  "<email> already exists in our records",
 ];
 
 /** Words on sign-up forms that don't say so: the sign-in links, and a username someone else has. */
@@ -54,9 +65,15 @@ const NOT_SAID = [
   "The username samsample is already taken. Please choose a different username.",
   "The selected username is already taken.",
   "This username already exists",
+  "An account is already registered with that username. Please choose another.",
+  "The username provided is in use already.",
   "Please enter a valid email address.",
   "Create an account with your email address",
   "Sign-up sent.",
+  "If <email> is already on file with us, sign in instead.",
+  "Is <email> already on file? Sign in",
+  "When your email is already on file, we send you a link.",
+  "Members whose email is already on file can sign in below.",
 ];
 
 test("the sites' words that the email has an account already are read so, and a create form's links aren't", () => {

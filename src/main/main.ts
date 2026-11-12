@@ -31,7 +31,7 @@ import { BUILD, HEALTH_EMAIL } from "./buildMode";
 import { enterCode, followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapters/emailed";
 import { accountExistsSaid } from "./adapters/accountExists";
 import { antiSpamSkip, cleantalkListedBy } from "./adapters/antiSpam";
-import { beforeContinue, fillOrSignedIn, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
+import { beforeContinue, fillOrSignedIn, GLOBAL_BLOCKER_PROBE, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
 import { reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
 import { accountResult, CodeQuotas, countsAccounts, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
@@ -1771,7 +1771,13 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     else if (signal.aborted) status("cancelled", msg("Stopped"));
     else {
       if (typeof code === "string" && NETWORK_BLOCKS.has(code)) wall = msg("blocked the connection ({code})", { code });
-      status("failed", err instanceof Error ? err.message : String(err));
+      // A wait that ran out on a bot check's page (Newspack's "Confirm you are human", which comes
+      // up only after its page has loaded) ended at the bot check: a wall, as a hand-off to one is.
+      const check = wall ? "" : await readPage(contents, GLOBAL_BLOCKER_PROBE, 2000, "");
+      if (check && needOf(check) === "bot-check" && (!arrived || PAGE_WALL.test(check))) {
+        wall = msg("showed a bot check");
+        status("failed", msg("The site showed {@check}, so the run stopped there.", { check }));
+      } else status("failed", err instanceof Error ? err.message : String(err));
     }
   } finally {
     if (testRun) {

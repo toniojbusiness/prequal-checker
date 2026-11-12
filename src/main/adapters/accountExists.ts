@@ -15,9 +15,10 @@
  * ALREADY TAKEN.", Schiller's "We already have an account on file for that email address" and
  * AllYouPlay's "Looks like you have an account in the system already"; and the platforms'
  * ("There is already an account with this email address.", "An account is already registered
- * with your email address.", "An account with the given email already exists.", "Sorry, that
- * email address is already used!"). An address in the words is the address itself, or <email>
- * once redacted.
+ * with your email address.", WooCommerce's current "An account is already registered with
+ * <address>. Please log in or use a different email address.", "An account with the given email
+ * already exists.", "Sorry, that email address is already used!"). An address in the words is the
+ * address itself, or <email> once redacted.
  *
  * Never a create form's "Already have an account? Sign in" link, nor "Do you already have an
  * account with us?", nor a username someone else took ("The username sam is already taken").
@@ -41,12 +42,20 @@ export const EMAIL_HAS_ACCOUNT = new RegExp([
   String.raw`\be-?mail( address)? has already been (taken|registered|used)\b`,
   String.raw`\balready an account (associated with|registered (with|to|under)|with|for) (this|that|your|the) e-?mail\b`,
   String.raw`\ban account is already registered (with|to|under|for) (this|that|your|the) e-?mail\b`,
+  String.raw`\ban account is already registered (with|to|under|for) (?:"?[^\s"@]+@[^\s"]+?"?|"?<email>"?)`,
   String.raw`\bwe already have an account (on file )?(for|with) (this|that|your|the) e-?mail\b`,
   String.raw`\b(a )?user already exists with (this|that|the|the given) (username (and|or) )?e-?mail\b`,
   String.raw`\be-?mail( address)? already exists\b`,
   String.raw`\b(customer|user|member|account) with (the same|this|that) e-?mail( address)? already exists\b`,
   String.raw`\b(customer|user|member|account) (with (the )?e-?mail( address)? )?(?:"?[^\s"@]+@[^\s"]+?"?|"?<email>"?) already exists\b`,
   String.raw`\balready associated with this (studio|location|club|gym|store)\b`,
+  // Auth0's sign-up pages' ("email-in-use"; Aspenware's ski stores and every other Auth0 tenant).
+  String.raw`\bthe user already exists\b`,
+  // Zen Cart's.
+  String.raw`\balready has a record of (that|this|your) e-?mail( address)?\b`,
+  // Any other sentence that gives the address back as already registered, taken or in use: a
+  // page's own copy never holds it. Not one that says what to do if it is, nor one that asks.
+  String.raw`(?<!\b(if|whether|when|unless)\b[^.!?]{0,30})(<email>|[^\s"@<>]+@[^\s"<>]+)[^.!?]{0,40}\balready\b[^.!?]{0,20}\b(registered|exists|in use|taken|used|associated|on file)\b(?![^.!]*\?)`,
 ].join("|"), "i");
 
 /**

@@ -4831,6 +4831,16 @@ export const MESSAGES: Catalog = {
     pt: "mostrou uma página de acesso negado",
     ru: "показал страницу «Доступ запрещён»",
   },
+  "The site showed {@check}, so the run stopped there.": {
+    es: "El sitio mostró {@check}, así que la ejecución se detuvo ahí.",
+    zh: "网站显示了{@check}，因此运行在此停止。",
+    vi: "Trang đã hiện {@check}, nên lượt chạy dừng ở đó.",
+    tl: "Nagpakita ang site ng {@check}, kaya huminto roon ang run.",
+    ko: "사이트가 {@check}을(를) 표시해 실행이 거기서 멈췄습니다.",
+    fr: "Le site a affiché {@check}, donc le lancement s’est arrêté là.",
+    pt: "O site mostrou {@check}, então a execução parou ali.",
+    ru: "Сайт показал {@check}, поэтому запуск остановился на этом.",
+  },
   "The site showed an Access Denied page.": {
     es: "El sitio mostró una página de acceso denegado.",
     zh: "网站显示了拒绝访问页面。",
