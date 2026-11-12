@@ -133,7 +133,7 @@ test("a profile connected to another address's Gmail says so, and a code not fou
   const read = await readFor(bea, site("two"));
   assert.ok("missing" in read);
   // Not "No email from ...": the code quota doesn't learn Shopify sent none (main.ts watchedReader), nor does the run look again.
-  assert.equal(read.missing, "No code from two reached the Gmail connected to this profile, which isn't the address the profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.");
+  assert.equal(read.missing, "No code from two reached this profile's Gmail. The connected Gmail isn't the address this profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.");
   assert.doesNotMatch(read.missing, /^No email from /);
 
   // The user says Bea's address forwards to Ann's Gmail: no longer another inbox, and read as Bea's own.
@@ -169,7 +169,7 @@ test("a connection Google ended after testing mode's 7 days: the run says Reconn
   forgetGmail();
   google.deliver(ANN, SHOPIFY, "Your code", "Your verification code is 111111");
   const read = await readFor(ann, site("one"));
-  assert.deepEqual(read, { missing: "Google ended this profile's Gmail connection (it does 7 days after connecting, for an app in testing mode), so your email wasn't read. Click Reconnect Gmail on the Gmail codes card." });
+  assert.deepEqual(read, { missing: "Google ended this profile's Gmail connection, so your email wasn't read. Google does this 7 days after connecting, for an app in testing mode. Click Reconnect Gmail on the Gmail codes card." });
   const ended = await gmailStatus();
   assert.deepEqual([ended.connected, ended.ended, ended.account], [false, true, ANN]);
   assert.deepEqual(await readFor(ann, site("one")), read, "the next run says it too");

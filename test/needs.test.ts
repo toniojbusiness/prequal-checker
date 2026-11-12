@@ -18,7 +18,7 @@ const REASONS: Array<[string, Need]> = [
   ["The site is asking for a verification code. Complete it in the panel, then click Continue in the sidebar.", "code"],
   ["Levi's emailed you a verification code. Enter it in the panel and click its Continue, then click Continue here.", "code"],
   ["The site didn't take the code from your email. The site is asking for a verification code. Complete it in the panel, then click Continue in the sidebar.", "code"],
-  ["Sign-up sent, but this site emails a code to finish the account and Gmail isn't connected to read it, so it may not be finished. Check your email, and sign in on the site to finish it.", "code"],
+  ["Sign-up sent, but it may not be finished. This site emails a code to finish the account, and Gmail isn't connected to read it. Check your email, then sign in on the site to finish.", "code"],
   ["Sign-up sent, but it may not be finished. No email from the site reached Gmail. Open the link in that email yourself to finish the account.", "code"],
   ["It needs Birthday month and Gender filled in. Then click Continue in the sidebar.", "question"],
   ["Please choose your Title (Dr., Miss, Mr., Mrs., Ms. or Mstr.) at the top of the form, then click Continue.", "question"],
@@ -29,7 +29,7 @@ const REASONS: Array<[string, Need]> = [
   ["The site didn't move on. Fix anything it highlighted, then click Continue in the sidebar.", "review"],
   ["A pop-up is covering the form. Close it in the panel, then click Continue in the sidebar.", "review"],
   ["The site wants you to sign in or create an account. Do that in the panel, then click Continue in the sidebar.", "review"],
-  ["Filled up to its final step. Review it in the panel and submit it yourself if it looks right; to go on to the next site, click Continue.", "review"],
+  ["Filled up to its final step. Review it in the panel and submit it yourself if it looks right. To go on to the next site, click Continue.", "review"],
 ];
 
 for (const [reason, need] of REASONS) {
@@ -42,7 +42,7 @@ for (const [reason, need] of REASONS) {
 
 test("a pass's final step, parked by Skip, says to run it again", () => {
   assert.equal(
-    parkedReason("Filled up to its final step. Review it in the panel and submit it yourself if it looks right; to go on to the next site, click Continue."),
+    parkedReason("Filled up to its final step. Review it in the panel and submit it yourself if it looks right. To go on to the next site, click Continue."),
     "Filled up to its final step. Review it in the panel and submit it yourself if it looks right. Run it again to get back to this step.",
   );
 });

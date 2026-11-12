@@ -89,7 +89,7 @@ export function initReport(api: Api, h: H, dialog: HTMLDialogElement, cleanError
         ...fact(t("Account"), preview.account ?? t("Not signed in: sent with this computer's installation id"), preview.account ? "" : "muted"),
       ),
       h("div", { className: "report-logs" }, ...logs),
-      h("p", { className: "field-hint", textContent: t("Your profiles' details, email addresses, codes and long numbers, keys and tokens, and links' details are taken out first, as shown here.") }),
+      h("p", { className: "field-hint", textContent: t("Before sending, the app takes out your profiles' details, email addresses, codes, long numbers, keys, tokens and link details, as shown here.") }),
     );
     send.disabled = sending;
   }

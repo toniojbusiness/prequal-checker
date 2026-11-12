@@ -1003,7 +1003,7 @@ const OUTCOME_MESSAGE: Record<FillOutcome, string> = {
   "results-page": mark("Your results are showing in the panel. Nothing on that page was clicked."),
   "unrecognized-page": mark("Stopped on a page with no questions I recognise. Take a look in the panel."),
   submitted: mark("Sign-up sent. If the site asks for a verification code or shows an error, finish it in the panel."),
-  "existing-account": mark("Account already exists: this email has one here, so there is nothing to create. Sign in in the panel if you want to."),
+  "existing-account": mark("Account already exists: this email already has one here. Sign in in the panel if you want to."),
   "review-before-submit": mark("Form filled up to the final step but not submitted. Review it in the panel, and submit it yourself if it looks right."),
 };
 
@@ -1442,7 +1442,7 @@ function blockPageShowing(contents: WebContents): Promise<boolean> {
 
 /** What a pass over Needs you shows a prequalification's user before its next site: the form, or the results. */
 const PASS_REVIEW: Partial<Record<FillOutcome, string>> = {
-  "final-step": mark("Filled up to its final step. Review it in the panel and submit it yourself if it looks right; to go on to the next site, click Continue."),
+  "final-step": mark("Filled up to its final step. Review it in the panel and submit it yourself if it looks right. To go on to the next site, click Continue."),
   "results-page": mark("Your results are showing in the panel. Nothing on that page was clicked. To go on to the next site, click Continue."),
 };
 
@@ -1957,7 +1957,7 @@ function recordOutcome(adapter: Adapter, profile: Profile, ran: RunResult, mode:
     const quota = quotas.state(platform, profile.email);
     if (!quota.open) {
       const clock = new Date(quota.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-      const waits = msg("{platform} didn't make the account, as it makes one address only so many new accounts, so it runs again once {platform} makes this address new accounts again, about {time}.", { platform: platform.name, time: clock });
+      const waits = msg("{platform} didn't make the account, because it limits how many new accounts one address gets. It runs again when {platform} allows this address new accounts, about {time}.", { platform: platform.name, time: clock });
       return { state: "queued", reason: waits, deferred: { until: new Date(quota.until).toISOString(), reason: waits } };
     }
   }
@@ -2214,7 +2214,7 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
       if (prequal?.sent) return ["done", message];
       if (emailed === "link unread") return ["needs-user", message.startsWith("Sign-up sent. ") ? msg("Sign-up sent, but it may not be finished. {@rest}", { rest: message.slice("Sign-up sent. ".length) }) : message];
       if (emailed === "code unread") {
-        return ["needs-user", msg("Sign-up sent, but this site emails a code to finish the account and Gmail isn't connected to read it, so it may not be finished. Check your email, and sign in on the site to finish it.")];
+        return ["needs-user", msg("Sign-up sent, but it may not be finished. This site emails a code to finish the account, and Gmail isn't connected to read it. Check your email, then sign in on the site to finish.")];
       }
       if (adapter.kind === "quote") return ["done", msg("Quote asked for; nothing was bought or applied for.")];
       return ["done", emailed === "link opened" ? msg("Sign-up sent, and the link it emailed you was opened.") : YOLO_MESSAGE.submitted];
@@ -4734,7 +4734,7 @@ async function snapshotInboxCleanup(both: (name: string) => Promise<void>): Prom
   await js(`document.querySelector("#inbox-card .inbox-sites").open = true`);
   await js(`document.getElementById("inbox-card").scrollIntoView({ block: "start" })`);
   await both("inbox-done-sites");
-  ui.send("inbox:status", { ...off, on: true, last: { ...last, by: "you", checked: 17, unsubscribed: 2, needsYou: 0, failed: 0, note: "Google ended this profile's Gmail connection (it does 7 days after connecting, for an app in testing mode), so your email wasn't read. Click Reconnect Gmail on the Gmail codes card." }, sites: sites.slice(0, 2) });
+  ui.send("inbox:status", { ...off, on: true, last: { ...last, by: "you", checked: 17, unsubscribed: 2, needsYou: 0, failed: 0, note: "Google ended this profile's Gmail connection, so your email wasn't read. Google does this 7 days after connecting, for an app in testing mode. Click Reconnect Gmail on the Gmail codes card." }, sites: sites.slice(0, 2) });
   await top();
   await both("inbox-stopped");
   ui.send("inbox:status", { ...off, on: true, connected: false });

@@ -86,7 +86,7 @@ export function initPhone(api: Api, h: H, card: HTMLElement, options: { cleanErr
               "ol",
               { className: "phone-steps" },
               h("li", {}, ...tf<Node>("On your phone, scan the QR code with the camera, or open {address}.", { address: h("strong", { textContent: host }) })),
-              h("li", { textContent: t("On an iPhone, tap Share, then Add to Home Screen, and open OneProfile from there (it can then tell you when a YOLO run finishes).") }),
+              h("li", { textContent: t("On an iPhone, tap Share, then Add to Home Screen, and open OneProfile from there. It can then tell you when a YOLO run finishes.") }),
               h("li", { textContent: t("Sign in with your OneProfile account, and enter the code if it asks.") }),
             ),
           ]),
@@ -149,7 +149,7 @@ export function initPhone(api: Api, h: H, card: HTMLElement, options: { cleanErr
     }
     const parts: Array<HTMLElement | null> = [];
     if (!view.pairs.length && !view.pairing) {
-      parts.push(h("p", { className: "phone-intro", textContent: t("Watch and start runs from your phone, type a code a site emailed you, and see your results, while this computer does the work. Your profiles stay here: the phone never gets them.") }));
+      parts.push(h("p", { className: "phone-intro", textContent: t("Watch and start runs from your phone, type a code a site emailed you, and see your results. This computer does the work. Your profiles stay here, and the phone never gets them.") }));
     }
     parts.push(pairingPart());
     if (view.pairs.length) {

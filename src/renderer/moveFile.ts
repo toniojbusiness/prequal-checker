@@ -95,11 +95,11 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
     const go = h("button", { className: "primary", type: "submit", textContent: t("Export…") });
     const form = h("form", { className: "move-form", noValidate: true },
       h("h3", { className: "move-title", textContent: t("Export your profiles") }),
-      h("p", { className: "move-text", textContent: tn(profiles.length, "One file with your profile ({names}): details, passwords, saved site passwords, Site questions answers and which sites have accounts. Gmail isn't in it: connect it again on the new computer.", "One file with your {n} profiles ({names}): details, passwords, saved site passwords, Site questions answers and which sites have accounts. Gmail isn't in it: connect it again on the new computer.", { names: names(profiles.map((p) => p.name)) }) }),
+      h("p", { className: "move-text", textContent: tn(profiles.length, "One file with your profile ({names}): its details, passwords, saved site passwords, Site questions answers and which sites have accounts. Gmail isn't in it, so connect Gmail again on the new computer.", "One file with your {n} profiles ({names}): their details, passwords, saved site passwords, Site questions answers and which sites have accounts. Gmail isn't in it, so connect Gmail again on the new computer.", { names: names(profiles.map((p) => p.name)) }) }),
       first.field,
       strength,
       again.field,
-      h("p", { className: "field-hint", textContent: t("At least {count} characters. It isn't saved anywhere, and without it the file can't be opened: keep it somewhere safe, apart from the file.", { count: PASSPHRASE_MIN }) }),
+      h("p", { className: "field-hint", textContent: t("At least {count} characters. It isn't saved anywhere, and the file can't be opened without it. Keep it somewhere safe, apart from the file.", { count: PASSPHRASE_MIN }) }),
       error,
       h("div", { className: "form-actions" }, cancelButton(), go),
     );
@@ -130,7 +130,7 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
             return;
           }
           close();
-          opts.log(tn(saved.count, "Exported your profile to \"{file}\". Carry it to the new computer, and import it there with the passphrase.", "Exported your {n} profiles to \"{file}\". Carry it to the new computer, and import it there with the passphrase.", { file: saved.file }));
+          opts.log(tn(saved.count, "Exported your profile to \"{file}\". Copy the file to the new computer and import it there with the passphrase.", "Exported your {n} profiles to \"{file}\". Copy the file to the new computer and import it there with the passphrase.", { file: saved.file }));
         },
         (err) => {
           go.disabled = false;

@@ -3649,6 +3649,18 @@ kbd {
   --edge: var(--border);
 }
 
+.yolo-question {
+  display: block;
+  font-weight: 600;
+}
+
+.yolo-details {
+  display: block;
+  margin-top: 6px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
 /* The confirmation's profiles: one a line, its sites counted, and where several run at once, its share of Sites at once. */
 .yolo-profiles {
   display: grid;

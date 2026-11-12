@@ -178,7 +178,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     const adds = [
       item([h("span", { className: "menu-check" }), label(t("New blank profile"))], () => ask({ kind: "add", copy: false }), { disabled: !!why || !!full, title: why || full || t("Adds an empty profile and switches to it") }),
       item([h("span", { className: "menu-check" }), label(t("New copy of {profile}", { profile: current.name }))], () => ask({ kind: "add", copy: true }), {
-        disabled: !!why || !!full, title: why || full || t("Adds a profile with this one's details, passwords and Site questions answers (not its site outcomes, YOLO history or Gmail connection), and switches to it"),
+        disabled: !!why || !!full, title: why || full || t("Adds a profile with this one's details, passwords and Site questions answers, and switches to it. Its site outcomes, YOLO history and Gmail connection aren't copied."),
       }),
     ];
     const note = full ? [h("p", { className: "menu-note", id: "profile-limit-note", textContent: full })] : [];
@@ -297,8 +297,8 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     });
     confirm.replaceChildren(
       h("p", {}, ...(navigator.userAgent.includes("Mac")
-        ? tf<Node>("Delete the profile {profile}? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this Mac, and its Gmail access is revoked. Accounts it made on sites stay.", { profile: h("strong", { textContent: current.name }) })
-        : tf<Node>("Delete the profile {profile}? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this computer, and its Gmail access is revoked. Accounts it made on sites stay.", { profile: h("strong", { textContent: current.name }) }))),
+        ? tf<Node>("Delete the profile {profile}? This removes its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history from this Mac. Its Gmail access is revoked. Accounts it made on sites stay.", { profile: h("strong", { textContent: current.name }) })
+        : tf<Node>("Delete the profile {profile}? This removes its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history from this computer. Its Gmail access is revoked. Accounts it made on sites stay.", { profile: h("strong", { textContent: current.name }) }))),
       h("div", { className: "banner-actions" }, back, go),
     );
   }
@@ -308,7 +308,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     switcher.hidden = editing;
     button.disabled = !!asking || mover.open() || backup.open();
     card.querySelector("#profile-switch-name")!.textContent = current.name;
-    button.title = t("{profile}: the profile every run uses. Click to switch, add, rename or delete profiles.", { profile: current.name });
+    button.title = t("{profile} is the profile every run uses. Click to switch, add, rename or delete profiles.", { profile: current.name });
     const count = card.querySelector<HTMLElement>("#profile-switch-count")!;
     const limit = opts.limit();
     const counted = profilesCount(limit, view.saved.length);

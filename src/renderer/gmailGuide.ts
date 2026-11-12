@@ -30,7 +30,7 @@ export const GUIDE_STEPS: readonly GuideStep[] = [
     todo: [
       mark("It takes about 10 minutes, once, and costs nothing."),
       mark("You make one Google Cloud app of your own, so no other company's app ever gets into your mail."),
-      mark("One app serves all your profiles: you add each profile's Gmail to it as a test user, then each profile connects its own Gmail."),
+      mark("One app serves all your profiles. Add each profile's Gmail to it as a test user, then connect each profile's own Gmail."),
       mark("Sign in to Google Cloud with one Google account, and keep using it for every step here."),
       mark("OneProfile can only read mail. It can't send, change or delete anything."),
     ],
@@ -157,7 +157,7 @@ export const GUIDE_TROUBLESHOOTING: ReadonlyArray<{ problem: string; fix: string
   },
   {
     problem: mark("Codes don't arrive"),
-    fix: mark("Check that the card lists this profile's own Gmail. OneProfile looks in Spam too and waits 45 seconds for each code; a YOLO run looks once more at its end for codes that came later."),
+    fix: mark("Check that the card lists this profile's own Gmail. OneProfile looks in Spam too and waits 45 seconds for each code. At its end, a YOLO run looks once more for codes that came later."),
   },
   {
     problem: mark("It worked, then stopped about a week later"),
