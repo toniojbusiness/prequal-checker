@@ -122,7 +122,7 @@ export function initInboxCleanup(api: Api, h: H, card: HTMLElement, options: {
     const last = view.last;
     const summary = $("inbox-summary");
     if (!view.on) {
-      summary.textContent = t("Unsubscribes you from the marketing email of the sites OneProfile signed you up for, by each sender's own unsubscribe. Account, order, receipt and security email is never unsubscribed from, and no email is changed or deleted.");
+      summary.textContent = t("Unsubscribes you from the marketing email of the sites OneProfile signed you up for, using each sender's own unsubscribe. It never unsubscribes from account, order, receipt or security email. No email is changed or deleted.");
     } else if (going && last) {
       const parts = counts(last);
       const since = options.timeOf(last.startedAt);
@@ -136,7 +136,7 @@ export function initInboxCleanup(api: Api, h: H, card: HTMLElement, options: {
       if (last.note) summary.append(h("span", { className: "inbox-note", textContent: localize(last.note) }));
     } else {
       summary.textContent = view.connected
-        ? t("Clean up now looks at the sites OneProfile made an account on for this profile, and unsubscribes once from each sender of their marketing email.")
+        ? t("Clean up now checks the sites where OneProfile made an account for this profile. It unsubscribes once from each sender of their marketing email.")
         : t("Connect Gmail above to clean up: the cleanup reads your inbox for the sites' emails.");
     }
     const body: HTMLElement[] = [];

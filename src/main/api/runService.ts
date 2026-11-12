@@ -192,7 +192,7 @@ export class RunService {
       this.options.billed?.();
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === "run_refunded") throw new Error(msg("This run stopped before its first site: its payment was refunded, as it hadn't started. Start it again."));
-      throw new Error(msg("This run stopped before its first site: {@why} Start it again: within 24 hours it starts without another charge, and a run whose first site never starts is refunded.", { why: problemOf(failure) }));
+      throw new Error(msg("This run stopped before its first site: {@why} Start it again. Within 24 hours it starts without another charge. A run whose first site never starts is refunded.", { why: problemOf(failure) }));
     }
   }
 

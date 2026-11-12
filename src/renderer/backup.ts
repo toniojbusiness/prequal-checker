@@ -130,7 +130,7 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
     go.disabled = true;
     const form = h("form", { className: "move-form", noValidate: true },
       h("h3", { className: "move-title", textContent: t("Back up your profiles") }),
-      h("p", { className: "move-text", textContent: t("Your profiles are backed up to OneProfile, encrypted on this computer with a passphrase you choose, so no one can read them without it, OneProfile included. They stay in sync on your account's computers, and a new computer gets them back once you sign in and type the passphrase.") }),
+      h("p", { className: "move-text", textContent: t("Your profiles are backed up to OneProfile. They are encrypted on this computer with a passphrase you choose, so no one can read them without it, not even OneProfile. They stay in sync on your account's computers. On a new computer, sign in and type the passphrase to get them back.") }),
       first.field,
       strength,
       again.field,
@@ -268,7 +268,7 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
     });
     show(h("div", { className: "move-form" },
       h("h3", { className: "move-title", textContent: t("Forgot the passphrase?") }),
-      h("p", { className: "move-text", textContent: t("Without it, no one can open your backup, OneProfile included. You can delete it and start a new one from this computer's profiles: the profiles on your other computers stay on them, and they back up again once the new passphrase is typed there.") }),
+      h("p", { className: "move-text", textContent: t("Without it, no one can open your backup, not even OneProfile. You can delete it and start a new one from this computer's profiles. Profiles on your other computers stay there. They back up again once you type the new passphrase on them.") }),
       error,
       h("div", { className: "form-actions" }, button(t("Back"), "secondary", openUnlock), go),
     ));
@@ -298,7 +298,7 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
         (next) => {
           close();
           take(next);
-          opts.log(t("This computer no longer backs up. Your backup stays for your other computers: restore it here again with its passphrase."));
+          opts.log(t("This computer no longer backs up. Your backup stays for your other computers. To use it here again, restore it with its passphrase."));
         },
         (err) => fail(error, err),
       );
@@ -307,7 +307,7 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
     show(h("div", { className: "move-form" },
       h("h3", { className: "move-title", textContent: t("Backup") }),
       h("p", { className: `move-text${state?.problem ? " backup-problem" : ""}`, textContent: status }),
-      h("p", { className: "move-text", textContent: t("Your profiles are encrypted on this computer with your backup passphrase before they're backed up: OneProfile can't read them. Changes are backed up as you make them, and your account's other computers keep in sync.") }),
+      h("p", { className: "move-text", textContent: t("Your profiles are encrypted on this computer with your backup passphrase before they're backed up, so OneProfile can't read them. Changes are backed up as you make them. Your account's other computers stay in sync.") }),
       error,
       h("div", { className: "backup-actions" }, now, button(t("Restore an earlier backup…"), "secondary", openVersions)),
       h("div", { className: "backup-links" }, stop, remove),
@@ -334,7 +334,7 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
     });
     show(h("div", { className: "move-form" },
       h("h3", { className: "move-title", textContent: t("Delete your backup?") }),
-      h("p", { className: "move-text", textContent: t("It is deleted from OneProfile's servers for good, every earlier version too, and none of your computers backs up until backup is turned on again. The profiles on your computers stay on them.") }),
+      h("p", { className: "move-text", textContent: t("It is deleted from OneProfile's servers for good, with every earlier version. None of your computers backs up until you turn backup on again. The profiles on your computers stay there.") }),
       error,
       h("div", { className: "form-actions" }, button(t("Cancel"), "secondary", openSettings), go),
     ));
@@ -477,7 +477,7 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
     open: () => showing,
     close,
     menuItem() {
-      if (view.state === "off") return { text: t("Back up to OneProfile…"), open: openTurnOn, title: t("Backs up your profiles, encrypted with a passphrase you choose, and keeps them in sync on your account's computers") };
+      if (view.state === "off") return { text: t("Back up to OneProfile…"), open: openTurnOn, title: t("Backs up your profiles, encrypted with a passphrase you choose. Keeps them in sync on your account's computers.") };
       if (view.state === "available" || view.state === "locked") return { text: t("Restore from your backup…"), open: openUnlock, title: t("Brings your account's backed-up profiles to this computer, with the backup's passphrase") };
       if (view.state === "on") return { text: t("Backup…"), open: openSettings, title: t("Back up now, restore an earlier backup, or stop backing up") };
       return null;

@@ -296,22 +296,22 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
       );
     } else if (status.connected) {
       body.replaceChildren(
-        note(t("Connected as {account}, read-only. A run reads only the site's own email from the last few minutes, for its code or link.", { account: status.account ?? t("your Google account") })),
+        note(t("Connected as {account}, read-only. A run reads only the site's own email from the last few minutes, to find its code or link.", { account: status.account ?? t("your Google account") })),
         actions(edit, button("secondary", t("Disconnect"), act(() => api.disconnectGmail()))),
         ...failed,
       );
     } else if (status.clientId) {
       body.replaceChildren(
         note(status.address
-          ? t("Connect this profile's Gmail, {address}, so sign-ups can type the codes they email it. Add it as a test user of your app first. Google asks again every 7 days.", { address: status.address })
-          : t("Connect this profile's Gmail, so sign-ups can type the codes they email it. Add it as a test user of your app first. Google asks again every 7 days.")),
+          ? t("Connect this profile's Gmail, {address} so sign-ups can type the codes they email it. First add it as a test user of your app. Google asks you to connect again every 7 days.", { address: status.address })
+          : t("Connect this profile's Gmail so sign-ups can type the codes they email it. First add it as a test user of your app. Google asks you to connect again every 7 days.")),
         actions(edit, button("primary", t("Connect"), act(() => api.connectGmail()))),
         ...failed,
         guideLink(),
       );
     } else {
       body.replaceChildren(
-        note(t("Sign-ups can type the codes they email you, read from your Gmail. The guide walks you through it in about 10 minutes.")),
+        note(t("Connect Gmail so sign-ups can type the codes sites email you. The guide takes about 10 minutes.")),
         actions(button("primary", t("Set up"), () => openGuide())),
         ...failed,
       );

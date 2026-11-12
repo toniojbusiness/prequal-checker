@@ -121,7 +121,7 @@ const SECTIONS: Array<{ title: string; fields: FieldSpec[] }> = [
       },
       {
         key: "accountPasswordLongSpecial", label: t("Long password with a special character (optional, 15+ characters, one of !@#$%^&*)"), type: "password", wide: true, autocomplete: "new-password",
-        hint: t("For sites that turn your main password down: a sign-up uses the first of the four that fits the site's rule, and the site's row says which."),
+        hint: t("For sites that reject your main password. A sign-up uses the first of these four that fits the site's rules, and the site's row says which one."),
       },
     ],
   },
@@ -483,7 +483,7 @@ function renderSummary(): void {
   const open = profile?.siteQuestions.filter((q) => !q.answer).length ?? 0;
   badge.hidden = !open;
   badge.textContent = tn(open, "{n} site question", "{n} site questions");
-  badge.title = tn(open, "A question a site asked that your profile can't answer. Answer it once and later runs fill it in.", "{n} questions sites asked that your profile can't answer. Answer them once and later runs fill them in.");
+  badge.title = tn(open, "A site asked a question your profile can't answer. Answer it once and later runs fill it in.", "Sites asked {n} questions your profile can't answer. Answer them once and later runs fill them in.");
   if (!profile) {
     summary.replaceChildren(profileError
       ? h("p", { className: "form-error profile-error", role: "alert", textContent: localize(profileError) })
@@ -692,7 +692,7 @@ function renderSavedAnswers(answers: SavedAnswer[]): { nodes: HTMLElement[]; cur
             const question = answer.question.charAt(0).toUpperCase() + answer.question.slice(1);
             return h("li", {}, h("span", { className: "saved-question", textContent: question }), h("span", { className: "saved-answer", textContent: answer.answer }), remove);
           })
-        : [h("li", { className: "saved-empty", textContent: t("None yet. When you answer a site's question that your profile has no field for, your choice is saved here and used next time.") })]),
+        : [h("li", { className: "saved-empty", textContent: t("None yet. When you answer a site's question that your profile has no field for, your answer is saved here and used next time.") })]),
     );
   };
   render();
@@ -999,7 +999,7 @@ function renderFinishedToggle(listed: SiteInfo[]): void {
   row.hidden = !done || chip !== "all" || !!filterText() || newOnly;
   ($("show-finished") as HTMLInputElement).checked = showFinished;
   $("show-finished-label").textContent = t("Show finished ({count})", { count: done });
-  row.title = showFinished ? t("Lists the done sites too") : tn(done, "{n} done site is left out of the list: tick to list them", "{n} done sites are left out of the list: tick to list them");
+  row.title = showFinished ? t("Lists the done sites too") : tn(done, "{n} done site is hidden. Tick to show it.", "{n} done sites are hidden. Tick to show them.");
 }
 
 /**
@@ -1537,12 +1537,12 @@ function renderNeeds(): void {
   // With none left but those marked done, nothing to go through or mark.
   all.hidden = !total;
   all.disabled = !!why || !total;
-  all.title = why || tn(total, "Runs it again, waiting for you where it needs you", "Runs the {n} again one at a time, each waiting for you where it needs you");
+  all.title = why || tn(total, "Runs it again. It stops where it needs you.", "Runs the {n} again, one at a time. Each stops where it needs you.");
   all.onclick = () => void confirmPass(null);
   const markAll = $("needs-mark-all") as HTMLButtonElement;
   markAll.hidden = !total;
   markAll.disabled = !!why || !total;
-  markAll.title = why || tn(total, "Marks it as done, so YOLO runs leave it out; it can be taken back later", "Marks the {n} as done, so YOLO runs leave them out; each can be taken back later");
+  markAll.title = why || tn(total, "Marks it as done. YOLO runs skip it. You can take it back later.", "Marks the {n} as done. YOLO runs skip them. You can take each back later.");
   markAll.onclick = () => askMark("needs", profileList.active, groups.flatMap(([, list]) => list.map((site) => site.id)));
   renderMark("needs");
   renderMarked(marked);
@@ -1552,7 +1552,7 @@ function renderNeeds(): void {
       // Questions the profile can't answer wait under Profile > Site questions, to answer once.
       const asked = need === "question" ? (profile?.siteQuestions ?? []).filter((q) => !q.answer && list.some((s) => s.id === q.site)).length : 0;
       if (asked) {
-        const answer = h("button", { className: "link", type: "button", textContent: t("Answer in profile"), title: tn(asked, "{n} of their questions is under Profile > Site questions: answered there, later runs fill it in", "{n} of their questions are under Profile > Site questions: answered there, later runs fill them in") });
+        const answer = h("button", { className: "link", type: "button", textContent: t("Answer in profile"), title: tn(asked, "{n} of their questions is under Profile > Site questions. Answer it there and later runs fill it in.", "{n} of their questions are under Profile > Site questions. Answer them there and later runs fill them in.") });
         answer.addEventListener("click", () => openForm("site-questions"));
         head.append(answer);
       }
@@ -1567,7 +1567,7 @@ function renderNeeds(): void {
       const open = needsOpen.has(need) || list.length <= NEEDS_SHOWN + 1;
       const rows = (open ? list : list.slice(0, NEEDS_SHOWN)).map((site) => {
         const reason = localize(records.get(site.id)?.reason ?? "");
-        const run = h("button", { className: "secondary", type: "button", textContent: t("Run"), disabled: !!why, title: why || t("Runs it again, waiting for you where it needs you") });
+        const run = h("button", { className: "secondary", type: "button", textContent: t("Run"), disabled: !!why, title: why || t("Runs it again. It stops where it needs you.") });
         run.dataset.focus = `needs-run:${site.id}`;
         run.addEventListener("click", () => void runOne(site.id));
         return h(
@@ -1646,7 +1646,7 @@ async function confirmPass(need: Need | null): Promise<void> {
   const what = KIND_COUNTS[section](count);
   const parts = [
     need ? t("Go through the {what} under {group}, one at a time?", { what, group: NEED_LABELS[need] }) : tn(count, "Go through the {what} that needs you, one at a time?", "Go through the {what} that need you, one at a time?", { what }),
-    t("Each runs again and waits for you where it needs you: do what it asks in the panel and click Continue, or Skip to set it aside again."),
+    t("Each runs again and stops where it needs you. Do what it asks in the panel, then click Continue. Or click Skip to set it aside again."),
     sectionKind(section) === "signup"
       ? test ? t("Each stops on its create button once it is past that.") : t("Each creates a real account once it is past that.")
       : section === "quote"
@@ -1654,7 +1654,9 @@ async function confirmPass(need: Need | null): Promise<void> {
       : t("Each waits on its final step for you to review and submit it, then the next one starts."),
   ];
   const message = $("pass-confirm-message");
-  message.replaceChildren(parts.join(" "));
+  // What the run does first, on a line of its own; then how it goes, smaller.
+  const [question, ...details] = parts;
+  message.replaceChildren(h("span", { className: "yolo-question", textContent: question }), ...(details.length ? [h("span", { className: "yolo-details", textContent: details.join(" ") })] : []));
   if (test) message.append(h("strong", { className: "test-note", textContent: t("Test mode: every run stops before its final button, so nothing is submitted or created.") }));
   ($("pass-go") as HTMLButtonElement).textContent = t("Go through {count}", { count });
   renderNeeds();
@@ -1751,8 +1753,8 @@ function renderMark(card: "needs" | "yolo"): void {
     undo.dataset.focus = `${card}-mark-undo`;
     undo.addEventListener("click", () => void applyMark(false));
     banner.replaceChildren(h("p", { textContent: other
-      ? tn(n, "{profile}'s {n} site marked done by you. YOLO runs leave it out.", "{profile}'s {n} sites marked done by you. YOLO runs leave them out.", { profile: other })
-      : tn(n, "{n} site marked done by you. YOLO runs leave it out.", "{n} sites marked done by you. YOLO runs leave them out.") }), h("div", { className: "banner-actions" }, undo));
+      ? tn(n, "Marked {profile}'s {n} site done. YOLO runs will skip it.", "Marked {profile}'s {n} sites done. YOLO runs will skip them.", { profile: other })
+      : tn(n, "Marked {n} site done. YOLO runs will skip it.", "Marked {n} sites done. YOLO runs will skip them.") }), h("div", { className: "banner-actions" }, undo));
     return;
   }
   const n = ids.length;
@@ -1763,8 +1765,8 @@ function renderMark(card: "needs" | "yolo"): void {
   go.addEventListener("click", () => void applyMark(true));
   banner.replaceChildren(
     h("p", { textContent: other
-      ? tn(n, "Mark {profile}'s {n} site under Needs you as done? YOLO runs leave it out from now on, and what it needed is kept: Undo takes it back now, or later from Marked done by you, under Needs you with {profile} in use.", "Mark {profile}'s {n} sites under Needs you as done? YOLO runs leave them out from now on, and what each needed is kept: Undo takes them back now, or one at a time later from Marked done by you, under Needs you with {profile} in use.", { profile: other })
-      : tn(n, "Mark the {n} site under Needs you as done? YOLO runs leave it out from now on, and what it needed is kept: Undo takes it back now, or later from Marked done by you, under Needs you.", "Mark the {n} sites under Needs you as done? YOLO runs leave them out from now on, and what each needed is kept: Undo takes them back now, or one at a time later from Marked done by you, under Needs you.") }),
+      ? tn(n, "Mark {profile}'s {n} site under Needs you as done? YOLO runs will skip it. Why it needed you is kept. To take it back, click Undo now, or later use Marked done by you under Needs you, with {profile} in use.", "Mark {profile}'s {n} sites under Needs you as done? YOLO runs will skip them. Why each needed you is kept. To take them back, click Undo now, or later take them back one at a time from Marked done by you under Needs you, with {profile} in use.", { profile: other })
+      : tn(n, "Mark the {n} site under Needs you as done? YOLO runs will skip it. Why it needed you is kept. To take it back, click Undo now, or later use Marked done by you under Needs you.", "Mark the {n} sites under Needs you as done? YOLO runs will skip them. Why each needed you is kept. To take them back, click Undo now, or later take them back one at a time from Marked done by you under Needs you.") }),
     h("div", { className: "banner-actions" }, cancel, go),
   );
 }
@@ -2004,7 +2006,7 @@ function renderProfilePicks(): void {
   }));
   const used = ticked.reduce((n, id) => n + (shares.get(id) ?? 1), 0);
   $("yolo-profiles-note").hidden = !several;
-  $("yolo-profiles-note").textContent = t("{used} of {most} at once on this computer, from its memory and processor, shared by the profiles", { used, most: maxParallel });
+  $("yolo-profiles-note").textContent = t("{used} of this computer's {most} at once, shared by the profiles", { used, most: maxParallel });
 }
 
 /**
@@ -2018,8 +2020,8 @@ function whatEach(kind: SiteInfo["kind"], test: boolean, noun = ""): string {
   }
   if (test) return noun ? t("Each {kind} is filled up to its final step and never submitted.", { kind: noun }) : t("Each is filled up to its final step and never submitted.");
   return noun
-    ? t("Each {kind} is filled up to its final step and submitted if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.", { kind: noun })
-    : t("Each is filled up to its final step and submitted if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.");
+    ? t("Each {kind} is filled up to its final step. It is submitted only if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.", { kind: noun })
+    : t("Each is filled up to its final step. It is submitted only if that page says checking won't affect your credit score and doesn't mention a hard inquiry. Any other waits for you to review and submit it.");
 }
 
 function renderConfirm(): void {
@@ -2067,7 +2069,7 @@ function renderConfirm(): void {
   if (sections.length > 1 && !several) {
     parts.push(t("In this order: {list}.", { list: formatList(sections.map(({ section, n }) => (section === "signup" && other ? tn(n, "{n} other sign-up", "{n} other sign-ups") : KIND_COUNTS[section](n)))) }));
   }
-  if (plan.trialOnly) parts.push(t("Your free trial covers sign-ups and simple sign-ups, so it runs only those. Prequalifications and quotes need a plan."));
+  if (plan.trialOnly) parts.push(t("Your free trial covers sign-ups and simple sign-ups, so this run takes only those. Prequalifications and quotes need a plan."));
   if (count) {
     const kinds = everything ? sections.map((s) => sectionKind(s.section)) : [sectionKind(planned)];
     if (!everything) parts.push(whatEach(kinds[0]!, test));
@@ -2077,19 +2079,19 @@ function renderConfirm(): void {
       if (rest.length) parts.push(whatEach(sectionKind(rest[0]!.section), test, formatList(rest.map((s) => KIND_ONE[s.section]))));
     }
     if (kinds.includes("signup") && ticked.includes(active) && !profile?.hasAccountPassword) parts.push(t("You have no account password saved, so most will need you."));
-    parts.push(t("A site that needs you is set aside under Needs you, with why, and the next one starts."));
+    parts.push(t("If a site needs you, it goes under Needs you with the reason, and the next site starts."));
     if (several) {
-      parts.push(t("Each profile's run is its own, with its own email's codes and, on OneProfile Run, its own charge; never the same site twice at once."));
-      parts.push(ticked.includes(active) ? t("{profile}'s first site shows in the panel, the others unseen beside it.", { profile: profileName(active) }) : t("They run unseen, beside the panel."));
+      parts.push(t("Each profile runs on its own, with its own email's codes. On OneProfile Run, each is charged on its own. The same site never runs twice at once."));
+      parts.push(ticked.includes(active) ? t("{profile}'s first site shows in the panel. The others run unseen beside it.", { profile: profileName(active) }) : t("They run unseen, beside the panel."));
     } else if (lead !== active) parts.push(t("Its sites run beside the panel, unseen, in its own browser storage."));
-    else if (parallel > 1) parts.push(t("The first shows in the panel; the others run beside it, unseen, and never the same site twice at once."));
+    else if (parallel > 1) parts.push(t("The first shows in the panel, and the others run unseen beside it. The same site never runs twice at once."));
     // Sites whose platform won't send your address another code yet go last, once it does.
     const waiting = resume || several ? [] : plan.waiting ?? [];
     const allWait = waiting.reduce((n, w) => n + w.count, 0) === count;
     for (const { platform, count: n, until } of waiting) {
       parts.push(allWait
-        ? tn(n, "{n} {platform} site waits for {platform} to send your address codes again (about {time}).", "{n} {platform} sites wait for {platform} to send your address codes again (about {time}).", { platform, time: timeOf(until) })
-        : tn(n, "{n} {platform} site waits for {platform} to send your address codes again (about {time}), and the others run first.", "{n} {platform} sites wait for {platform} to send your address codes again (about {time}), and the others run first.", { platform, time: timeOf(until) }));
+        ? tn(n, "{n} {platform} site waits until {platform} sends your address codes again, about {time}.", "{n} {platform} sites wait until {platform} sends your address codes again, about {time}.", { platform, time: timeOf(until) })
+        : tn(n, "{n} {platform} site waits until {platform} sends your address codes again, about {time}. The others run first.", "{n} {platform} sites wait until {platform} sends your address codes again, about {time}. The others run first.", { platform, time: timeOf(until) }));
     }
   }
   // The pick between the section shown and every section, each with its sites, for a new run.
@@ -2103,7 +2105,8 @@ function renderConfirm(): void {
     ($("yolo-scope-everything") as HTMLInputElement).disabled = !sum(picks.everything);
   }
   const message = $("yolo-confirm-message");
-  message.replaceChildren(parts.join(" "));
+  const [question, ...details] = parts;
+  message.replaceChildren(h("span", { className: "yolo-question", textContent: question }), ...(details.length ? [h("span", { className: "yolo-details", textContent: details.join(" ") })] : []));
   if (test) message.append(h("strong", { className: "test-note", textContent: t("Test mode: every run stops before its final button, so nothing is submitted or created.") }));
   $("yolo-include").hidden = resume || !done;
   $("yolo-parallel-row").hidden = count < 2 || several;
@@ -2333,7 +2336,7 @@ function stillNeeding(run: YoloRun): string[] {
 /** A run's Mark them done, after its summary: asks to mark `ids` of `profile` done (renderMark), from the YOLO card. */
 function markLink(profile: string, ids: string[], why: string): HTMLButtonElement {
   const n = ids.length;
-  const link = h("button", { className: "link", type: "button", textContent: n === 1 ? t("Mark it done") : t("Mark them done"), disabled: !!why, title: why || tn(n, "Marks the {n} site it left under Needs you as done, so YOLO runs leave it out", "Marks the {n} sites it left under Needs you as done, so YOLO runs leave them out") });
+  const link = h("button", { className: "link", type: "button", textContent: n === 1 ? t("Mark it done") : t("Mark them done"), disabled: !!why, title: why || tn(n, "Marks the {n} site it left under Needs you as done. YOLO runs will skip it.", "Marks the {n} sites it left under Needs you as done. YOLO runs will skip them.") });
   link.dataset.focus = `yolo-mark:${profile}`;
   link.addEventListener("click", () => askMark("yolo", profile, ids));
   return link;
@@ -2601,7 +2604,7 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
         action("secondary", [t("Go through {count}", { count: total })], "pass", () => {
           showSites(section);
           void confirmPass(null);
-        }, why || tn(total, "Runs it again, waiting for you where it needs you", "Runs the {n} again one at a time, each waiting for you where it needs you"), !!why),
+        }, why || tn(total, "Runs it again. It stops where it needs you.", "Runs the {n} again, one at a time. Each stops where it needs you."), !!why),
       ),
     );
   }
@@ -2692,8 +2695,8 @@ function overviewCategories(): HTMLElement | null {
     { className: "ov-section ov-categories" },
     h("header", { className: "ov-head" }, h("h2", { textContent: t("By category") }), h("span", { className: "ov-total", textContent: tn(present.length, "{n} category", "{n} categories") })),
     h("p", { className: "ov-note", textContent: marks.length > 1
-      ? t("Each category's sites, and how many each profile has an account on (prequalifications: done). Click one to show its sites in the list.")
-      : t("Each category's sites, and how many have an account (prequalifications: done). Click one to show its sites in the list.") }),
+      ? t("Each category's sites, and how many each profile has an account on (for prequalifications: how many are done). Click a category to show its sites in the list.")
+      : t("Each category's sites, and how many have an account (for prequalifications: how many are done). Click a category to show its sites in the list.") }),
     // Many profiles' columns scroll sideways inside the card, the categories' names kept in sight.
     h("div", { className: "ov-table-scroll" }, h("table", { className: "ov-table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col", textContent: t("Category") }), h("th", { scope: "col", className: "ov-num", textContent: t("Sites") }),
@@ -2790,7 +2793,7 @@ function overviewGuide(why: string): HTMLElement | null {
       step: "gmail",
       title: t("Connect Gmail for codes"),
       text: done.gmail ? t("Connected. Sign-ups that email a code get it read from your inbox and typed in.")
-        : t("Many sign-ups email a code to finish. Connected, OneProfile reads it from your inbox and types it in. About 10 minutes, once."),
+        : t("Many sign-ups email you a code to finish. With Gmail connected, OneProfile finds the code and types it in. Setup takes about 10 minutes, once."),
       actions: done.gmail ? [] : [button(kind("gmail"), t("Set up Gmail"), "gmail", () => gmailCard?.openGuide())],
     },
     {
@@ -2908,7 +2911,7 @@ function overviewRunner(): HTMLElement | null {
   const names = (list: typeof running) => list.map((r) => `${siteName(r.site)}${profileList.profiles.length > 1 && r.profile ? ` (${r.profile})` : ""}`).join(", ");
   const now = [
     draining ? t("Stopping: the sites running end, and no new one starts.")
-    : paused ? (byThisApp ? t("Paused while this app is open, as both use the same browser storage: no new site starts until you quit the app.") : `Paused: ${paused}.`)
+    : paused ? (byThisApp ? t("Paused while this app is open, because both use the same browser storage. No new site starts until you quit the app.") : `Paused: ${paused}.`)
     : running.length ? `Running ${running.length === 1 ? "1 site" : `${running.length} sites`}: ${names(running)}.`
     : queued ? "" : t("Nothing to run: it starts sites as builders send them."),
     ...(running.length && (paused || draining) ? [`${running.length === 1 ? "1 site is" : `${running.length} sites are`} finishing: ${names(running)}.`] : []),

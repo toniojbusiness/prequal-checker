@@ -57,7 +57,7 @@ interface Stored {
 
 /** A run's words where the profile's Gmail can't be read: never connected, or ended by Google. */
 const NOT_CONNECTED = msg("Gmail isn't connected for this profile, so your email wasn't read. Connect it on the Gmail codes card.");
-const ENDED = msg("Google ended this profile's Gmail connection (it does 7 days after connecting, for an app in testing mode), so your email wasn't read. Click Reconnect Gmail on the Gmail codes card.");
+const ENDED = msg("Google ended this profile's Gmail connection, so your email wasn't read. Google does this 7 days after connecting, for an app in testing mode. Click Reconnect Gmail on the Gmail codes card.");
 
 /**
  * The inbox an address's mail reaches, as a key for comparing two: any case, a "+tag" dropped (Gmail
@@ -532,8 +532,8 @@ export function gmailReader(adapter: Adapter, run: { signal: AbortSignal; starte
       const site = adapter.name;
       if (connection.mismatch) {
         return { missing: what === "link"
-          ? msg("No link from {site} reached the Gmail connected to this profile, which isn't the address the profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.", { site })
-          : msg("No code from {site} reached the Gmail connected to this profile, which isn't the address the profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.", { site }) };
+          ? msg("No link from {site} reached this profile's Gmail. The connected Gmail isn't the address this profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.", { site })
+          : msg("No code from {site} reached this profile's Gmail. The connected Gmail isn't the address this profile signs up with, so the site's email went to another inbox. Connect this profile's own Gmail on the Gmail codes card.", { site }) };
       }
       if (run.fromStart) return { missing: what === "link" ? msg("No email from {site} with a link has reached your Gmail since the sign-up was sent.", { site }) : msg("No email from {site} with a code has reached your Gmail since the sign-up was sent.", { site }) };
       return { missing: what === "link" ? msg("No email from {site} with a link reached your Gmail in {@wait}.", { site, wait: waitWords(waitMs) }) : msg("No email from {site} with a code reached your Gmail in {@wait}.", { site, wait: waitWords(waitMs) }) };

@@ -6,7 +6,7 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
 
 /** The note beside a Sites at once choice: its most is this computer's, `max`. */
 export function parallelNote(max: number): string {
-  return t("Up to {count} on this computer, from its memory and processor", { count: max });
+  return t("This computer can run up to {count} at once.", { count: max });
 }
 
 /** The time a new schedule is set for: overnight. */
@@ -148,7 +148,7 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
         ? t("Next run {when}: {what}.", { when: whenOf(view.next), what: whatOf(schedule) })
         : t("Ran once at {time}: {what}. Edit it to run again.", { time: clockOf(schedule.time), what: whatOf(schedule) });
     } else {
-      next.textContent = t("No YOLO run is scheduled. Schedule one for when you're away, overnight say, and OneProfile starts it then if it's open.");
+      next.textContent = t("No YOLO run is scheduled. Schedule one for when you're away, such as overnight. OneProfile starts it then, if the app is open.");
     }
 
     const shown = $("schedule-last");
@@ -193,7 +193,7 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
       h("option", { value: "daily", textContent: t("Every day") }),
       h("option", { value: "once", textContent: t("Once") }));
     repeat.value = schedule?.repeat ?? "daily";
-    const parallel = h("select", { className: "theme", name: "scheduleParallel", title: t("How many sites each YOLO run takes at the same time: the first shows in the panel, the others run beside it, unseen.") },
+    const parallel = h("select", { className: "theme", name: "scheduleParallel", title: t("How many sites each YOLO run runs at the same time. The first shows in the panel, and the others run unseen beside it.") },
       ...Array.from({ length: options.maxParallel() }, (_, i) => h("option", { value: String(i + 1), textContent: String(i + 1) })));
     parallel.value = String(schedule?.parallel ?? 1);
     // With several profiles picked: theirs at the same time, sharing Sites at once, or one after another.
@@ -236,8 +236,8 @@ export function initSchedule(api: Api, h: H, card: HTMLElement, options: {
       h(
         "ul",
         { className: "confirm-list schedule-rules" },
-        h("li", { textContent: t("Each section runs as a YOLO run you start would, of its sites not done yet, one profile after another, or with several profiles at the same time, all of theirs at once. Your plan's rules apply: on OneProfile Run, each profile's run is charged as it starts.") }),
-        h("li", { textContent: t("Sites that failed are run once more, 15 minutes after. A bot check, or a site that needs you, stays as it is.") }),
+        h("li", { textContent: t("Each section runs like a YOLO run you start, with its sites not done yet. Profiles run one after another, or at the same time if you choose several. Your plan's rules apply. On OneProfile Run, each profile's run is charged when it starts.") }),
+        h("li", { textContent: t("Sites that failed run once more, 15 minutes later. A bot check or a site that needs you stays as it is.") }),
         h("li", { textContent: t("OneProfile must be open at that time; it keeps the computer awake while it runs.") }),
       ),
       ...(login ? [login] : []),

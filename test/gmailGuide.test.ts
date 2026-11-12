@@ -72,7 +72,7 @@ test("the guide says one Google account, one app for every profile's Gmail, each
   const welcome = GUIDE_STEPS[stepIndex("welcome")]!.todo.join(" ");
   assert.match(welcome, /one Google account/);
   assert.match(welcome, /One app serves all your profiles/);
-  assert.match(welcome, /each profile connects its own Gmail/);
+  assert.match(welcome, /then connect each profile's own Gmail/);
   assert.match(GUIDE_STEPS[stepIndex("testUsers")]!.title, /each profile's Gmail/);
   assert.match(GUIDE_STEPS[stepIndex("done")]!.todo.join(" "), /7 days after connecting.*Reconnect Gmail/);
   assert.match(GUIDE_TROUBLESHOOTING[0]!.fix, /isn't a test user/);

@@ -44,7 +44,7 @@ function profilePath(): string {
  */
 export class UnreadableProfile extends Error {
   constructor(cause: unknown) {
-    super(msg("Your saved profile couldn't be read: its file is damaged, or was saved on another computer. Nothing was changed. Click Edit and save your details to start it again; the old file is then kept beside it."), { cause });
+    super(msg("Your saved profile couldn't be read: its file is damaged, or was saved on another computer. Nothing was changed. Click Edit and save your details to start it again. The old file is kept beside it."), { cause });
   }
 }
 
