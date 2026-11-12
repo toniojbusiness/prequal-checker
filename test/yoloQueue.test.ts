@@ -26,8 +26,9 @@ function newRun(sites: Adapter[]): YoloRun {
 interface Ran { id: string; start: number; end: number; lane: number }
 
 /** Deps whose sites take `ms` each (or as `outcome` says), with `lanes` lanes; `ran` records each run. */
-function deps(sites: Adapter[], over: Partial<QueueDeps<number>> & { ms?: number; outcome?: (a: Adapter) => Settled | Promise<Settled> } = {}) {
-  const t0 = Date.now();
+function deps(sites: Adapter[], over: Partial<QueueDeps<number>> & { ms?: number; outcome?: (a: Adapter) => Settled | Promise<Settled>; t0?: number } = {}) {
+  // Queues compared with each other share one start, or a millisecond between their deps reads as an overlap.
+  const t0 = over.t0 ?? Date.now();
   const ran: Ran[] = [];
   let now = 0;
   let most = 0;
@@ -435,6 +436,26 @@ test("the next step holds back a site only for those running, and marks one its 
   assert.ok("wait" in step && step.wait === "codes" && step.reason === "Shopify is out");
 });
 
+test("the next step counts a platform's sites running in other profiles' queues too, for a limit per computer, and says its sites wait for this computer", async () => {
+  const brand = site("brand", undefined, "koala");
+  const theirs = site("their-brand", undefined, "koala");
+  const asked: Array<[number, number]> = [];
+  // Koala has made 3 on this computer: one more may start, unless one runs already anywhere on it.
+  const quota = (_a: Adapter, pending: number, pendingHere: number): QuotaState => {
+    asked.push([pending, pendingHere]);
+    return 3 + pendingHere < 4 ? { open: true } : { open: false, until: Date.now() + 60_000, reason: "Koala is out", accounts: true, computer: true };
+  };
+  const d = { adapter: (id: string) => [brand, theirs].find((s) => s.id === id)!, platformOf, quota };
+  assert.deepEqual(await nextStep(newRun([brand]), [], d, new Map(), [theirs]), { wait: "running" }, "held back by the other profile's Koala run");
+  assert.deepEqual(asked, [[0, 0], [0, 1]]);
+  const step = await nextStep(newRun([brand]), [], d, new Map(), []);
+  assert.ok("start" in step && step.start.id === "brand");
+  const closed = newRun([brand]);
+  const shut = (): QuotaState => ({ open: false, until: Date.now() + 60_000, reason: "Koala is out", accounts: true, computer: true });
+  await nextStep(closed, [], { ...d, quota: shut });
+  assert.match(closed.sites[0]!.deferred?.reason ?? "", /^Waits for koala to make new accounts on this computer again, about /);
+});
+
 test("a site that says stop (the free trial's sign-ups used) isn't run: the queue starts no other, those running finish, and the rest stay queued for Continue", async () => {
   const sites = ["a", "b", "c", "d", "e", "f"].map((id) => site(id));
   const run = newRun(sites);
@@ -460,7 +481,8 @@ test("several profiles' queues at once never run the same site twice at once in 
   const group = new QueueGroup();
   const runs = [newRun(sites), newRun(sites)];
   // Each queue's sites, as its own deps see them, timed from the same start.
-  const both = [deps(sites, { lanes: [0, 1], group, inbox: "sam@example.com" }), deps(sites, { lanes: [2, 3], group, inbox: "jr@example.com" })];
+  const t0 = Date.now();
+  const both = [deps(sites, { lanes: [0, 1], group, inbox: "sam@example.com", t0 }), deps(sites, { lanes: [2, 3], group, inbox: "jr@example.com", t0 })];
   await Promise.all(runs.map((run, i) => runQueue(run, both[i]!)));
   const ran = both.flatMap((d) => d.ran);
   assert.equal(ran.length, 8, "every site once for each profile");
@@ -499,7 +521,8 @@ test("two sites that may get the same email wait for each other across queues of
   const sites = [site("x", ["codes@mail.example"]), site("y", ["codes@mail.example"])];
   const run = async (inboxes: [string, string]) => {
     const group = new QueueGroup();
-    const both = inboxes.map((inbox, i) => deps([sites[i]!], { lanes: [i], group, inbox, ms: 60 }));
+    const t0 = Date.now();
+    const both = inboxes.map((inbox, i) => deps([sites[i]!], { lanes: [i], group, inbox, ms: 60, t0 }));
     await Promise.all(both.map((d, i) => runQueue(newRun([sites[i]!]), d)));
     return overlap(both[0]!.ran[0]!, both[1]!.ran[0]!);
   };

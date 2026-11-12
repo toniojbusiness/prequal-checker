@@ -52,3 +52,11 @@ test("a delivery box already ticked, disabled or missing is left alone", () => {
   assert.deepEqual(tick({ type: "checkbox", checked: false, disabled: true, shown: true }), { ticked: false, clicks: 0 });
   assert.deepEqual(tick(null), { ticked: false, clicks: 0 });
 });
+
+test("the delivery box is ticked by its id wherever it shows, labelled or not, and the credit box is not taken for it", () => {
+  const box: FieldInfo = { control: "checkbox", inputType: "checkbox", label: "Electronic Delivery Consent checkbox", question: "", haystack: "electronic delivery consent checkbox | prequalelectronicdeliveryconsent" };
+  assert.equal(classify(box, QUESTIONS)?.id, "paperless");
+  const unlabelled: FieldInfo = { ...box, label: "", haystack: "prequalelectronicdeliveryconsent" };
+  assert.equal(classify(unlabelled, QUESTIONS)?.id, "paperless");
+  assert.equal(classify({ ...box, label: "Credit inquiry authorization checkbox", haystack: "credit inquiry authorization checkbox | creditinquiryauthorization" }, QUESTIONS)?.id, "creditReportConsent");
+});

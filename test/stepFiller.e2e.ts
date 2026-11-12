@@ -13,6 +13,7 @@ import royalCaribbean from "../src/main/sites/royal-caribbean-signup";
 import target from "../src/main/sites/target-signup";
 import type { Adapter, PrequalAdapter } from "../src/main/adapters/types";
 import wellsFargo from "../src/main/sites/wells-fargo";
+import { FORM_RULES as BARCLAYS_FORM, QUESTIONS as BARCLAYS_QUESTIONS } from "../src/main/sites/families/barclays";
 import { clickButton, clickPastCovers, fillSteps, PERSONAL_FIELDS, scanPage, type PageField, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
 import { classify } from "../src/main/adapters/questions";
 import { clickLink } from "../src/main/adapters/kit/links";
@@ -3671,6 +3672,50 @@ app.whenReady().then(async () => {
     assert.equal(await fillSteps(ctx, PREQUAL), "final-step");
     const after = await cdp.evaluate<Record<string, unknown>>(READ_PREQUAL);
     assert.deepEqual([after.inc, after.submitted], ["85000", false]);
+  });
+
+  // Barclays' storefront form in its older layout (test/prequal-barclays.html): Submit waits on the
+  // electronic delivery box, folded away out of sight, and says so only under it.
+  const barclays = (mode = "") => `${prequalFixture("barclays")}${mode}`;
+  const agreeing = { ...testProfile, agreeToTerms: "yes" as const };
+  const READ_BARCLAYS = `({ submitted: window.submitted, text: document.body.innerText.trim() })`;
+
+  await check("YOLO prequal (Barclays): ticks the delivery box while its section is folded away, submits, and reads the result", async () => {
+    const reports: SubmitReport[] = [];
+    await cdp.goto(barclays());
+    assert.equal(await fillSteps({ ...submitting(reports), profile: agreeing }, BARCLAYS_FORM), "submitted");
+    assert.deepEqual(reports.map((r) => (r.sent ? r.outcome.result : r.decision.why)), ["approved"]);
+    assert.equal((await cdp.evaluate<{ submitted: boolean }>(READ_BARCLAYS)).submitted, true);
+  });
+
+  await check("YOLO prequal (Barclays): ticks the delivery box its section shows only once the credit box is ticked", async () => {
+    const reports: SubmitReport[] = [];
+    await cdp.goto(barclays("?opens"));
+    assert.equal(await fillSteps({ ...submitting(reports), profile: agreeing }, BARCLAYS_FORM), "submitted");
+    assert.deepEqual(reports.map((r) => (r.sent ? r.outcome.result : r.decision.why)), ["approved"]);
+  });
+
+  await check("a prequal Submit that stays put names the boxes the site flags, their errors read even out of sight", async () => {
+    // As on 2026-11-12's catalog: the delivery box ticked only while it showed, and no question for it.
+    const shownOnly: StepRules = {
+      ...BARCLAYS_FORM,
+      questions: BARCLAYS_QUESTIONS.filter((q) => q.id !== "paperless"),
+      beforePage: async ({ cdp: page }) => {
+        await page.evaluate(`(b => b && b.getClientRects().length && !b.checked && b.click())(document.getElementById("preQualElectronicDeliveryConsent"))`);
+      },
+    };
+    const reasons: string[] = [];
+    await cdp.goto(barclays());
+    const stopped = { ...submitting([]), profile: agreeing, handOff: async (reason: string) => {
+      reasons.push(reason);
+      throw new Error("stopped");
+    } };
+    await assert.rejects(fillSteps(stopped, shownOnly), /stopped/);
+    assert.deepEqual(reasons, [
+      "The site didn't move on from \"Submit\". For \"Electronic Delivery Consent checkbox\" it says: Error: Please check the box to agree to the given acknowledgement. Fix anything it highlighted and click \"Submit\" in the panel yourself, then click Continue in the sidebar.",
+    ]);
+    assert.equal(needOf(reasons[0]!), "review");
+    assert.equal((await cdp.evaluate<{ submitted: boolean }>(READ_BARCLAYS)).submitted, false);
   });
 
   await check("a page that requires the date of birth and SSN a profile has none of names them, and asks for them to be added in the profile", async () => {

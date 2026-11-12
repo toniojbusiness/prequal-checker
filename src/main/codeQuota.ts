@@ -20,6 +20,12 @@ export interface CodeRequest {
   at: number;
   site: string;
   result: CodeResult;
+  /**
+   * A refusal ("missing") the site's own words said was its platform's limit (Koala's "Too many
+   * attempts", AdapterContext.platformRefused): it closes the platform even below the limit
+   * (siteMissed), as the platform said so.
+   */
+  platform?: true;
 }
 
 /**
@@ -40,6 +46,12 @@ export interface CodeLimit {
    * clicks its create button counting as one (BigCommerce's).
    */
   counts?: "codes" | "accounts";
+  /**
+   * Whose codes or new accounts it limits: each email address's (the default), or those of every
+   * address on one computer together (Koala's, which refused two profiles' sign-ups once 5 were
+   * made between them), so one count is kept for the computer.
+   */
+  per?: "address" | "computer";
 }
 
 const MINUTE = 60_000;
@@ -53,10 +65,27 @@ const HOUR = 60 * MINUTE;
  * Paced at 4: on 2026-10-12, two batches of 5 stores for one address (each a code within two
  * minutes) had the 5th code typed and answered with Shopify's "Page temporarily unavailable",
  * its account not made, and both went through as the first of the next window.
+ *
+ * Koala (Chowly's restaurant ordering and loyalty platform, families/koala.ts) makes one computer
+ * 5 new accounts across its brands, then answers "Too many attempts, please wait about an hour":
+ * the first 5 brands of every YOLO run of them were made (2026-11-03, -10 and -12), the 6th and
+ * on refused, and a run of two profiles made 5 between them, each brand once. It let 5 more
+ * through 15 to 40 minutes after a refusal on some days and none for 2 hours on 2026-11-12, as
+ * a run tried a brand every 30 s. So it is paced at 4 per computer per 60 minutes, and left an
+ * hour after it says so (its words close it at once: AdapterContext.platformRefused), doubling
+ * while it keeps saying it.
+ *
+ * CampusHub (PrismRBS's college stores, families/campushub.ts) has no count limit: 67 accounts
+ * in 85 minutes on 2026-11-10 and 25 in 18 minutes on 2026-11-12. But it turns every store's
+ * create down for hours at a time, from one computer: on 2026-11-12 from 05:14 to 06:50 UTC, and
+ * all of a 2-hour run on 2026-11-03. So it isn't paced, and two refusals in a row (one may be the
+ * store's own) leave it 2 hours, doubling while it refuses.
  */
 export const KNOWN_LIMITS: Record<string, Omit<CodeLimit, "source">> = {
   shopify: { codes: 4, windowMs: 65 * MINUTE, pauseMs: 3 * HOUR },
   bigcommerce: { codes: 4, windowMs: 60 * MINUTE, pauseMs: HOUR, counts: "accounts" },
+  koala: { codes: 4, windowMs: 60 * MINUTE, pauseMs: HOUR, counts: "accounts", per: "computer" },
+  campushub: { codes: Infinity, windowMs: 60 * MINUTE, pauseMs: HOUR, counts: "accounts", per: "computer" },
 };
 
 /**
@@ -104,7 +133,7 @@ const KEEP_MS = 7 * 24 * HOUR;
 /** Whether a run may ask the platform for a code for this address now, and if not, until when and why. */
 export type QuotaState =
   | { open: true }
-  | { open: false; until: number; reason: string; accounts?: true; cause?: string };
+  | { open: false; until: number; reason: string; accounts?: true; computer?: true; cause?: string };
 
 /** "3:10 PM", for a reason the sidebar and a command-line run show. */
 function clock(ms: number): string {
@@ -116,7 +145,8 @@ function clock(ms: number): string {
  * (`requests`, oldest first), its limit if one is known or learned, and `pending`: codes asked
  * for right now, whose result isn't in yet. Closed after a code that never came, for the pause
  * (unless the site, not the platform, missed it: siteMissed), and while the window already holds
- * the limit's codes, until the oldest of them leaves it.
+ * the limit's codes, until the oldest of them leaves it. For a limit per computer, `requests` and
+ * `pending` are every address's on it.
  */
 export function quotaState(platform: Platform, requests: readonly CodeRequest[], limit: CodeLimit | undefined, now: number, pending = 0): QuotaState {
   let misses = 0;
@@ -126,13 +156,16 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
     const until = requests.at(-1)!.at + pause;
     if (now < until) {
       const params = { platform: platform.name, time: clock(requests.at(-1)!.at), count: misses };
-      const cause = limit?.counts === "accounts"
+      const cause = limit?.counts === "accounts" && limit.per === "computer"
+        ? misses > 1 ? msg("{platform} stopped making new accounts on this computer at {time} ({count} times in a row)", params) : msg("{platform} stopped making new accounts on this computer at {time}", params)
+        : limit?.counts === "accounts"
         ? misses > 1 ? msg("{platform} stopped making this address new accounts at {time} ({count} times in a row)", params) : msg("{platform} stopped making this address new accounts at {time}", params)
         : misses > 1 ? msg("{platform} stopped sending this address codes at {time} ({count} times in a row)", params) : msg("{platform} stopped sending this address codes at {time}", params);
       return {
         open: false,
         until,
         ...(limit?.counts === "accounts" ? { accounts: true as const } : {}),
+        ...(limit?.per === "computer" ? { computer: true as const } : {}),
         reason: msg("{@cause}, so its sites wait until {time}.", { cause, time: clock(until) }),
         cause,
       };
@@ -145,7 +178,9 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
   const until = (recent[0]?.at ?? now) + limit.windowMs;
   const per = limit.windowMs % HOUR === 0 ? msg("{hours} h", { hours: limit.windowMs / HOUR }) : msg("{minutes} min", { minutes: Math.round(limit.windowMs / MINUTE) });
   const params = { platform: platform.name, per, had: recent.length + pending };
-  const cause = limit.counts === "accounts"
+  const cause = limit.counts === "accounts" && limit.per === "computer"
+    ? msgn(limit.codes, "{platform} makes one computer about {n} new account per {@per}, and this one has had {had}", "{platform} makes one computer about {n} new accounts per {@per}, and this one has had {had}", params)
+    : limit.counts === "accounts"
     ? msgn(limit.codes, "{platform} makes one address about {n} new account per {@per}, and this one has had {had}", "{platform} makes one address about {n} new accounts per {@per}, and this one has had {had}", params)
     : limit.source === "learned"
     ? msgn(limit.codes, "{platform} sends one address about {n} code per {@per} (learned when it stopped sending them), and this one has had {had}", "{platform} sends one address about {n} codes per {@per} (learned when it stopped sending them), and this one has had {had}", params)
@@ -154,6 +189,7 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
     open: false,
     until: Math.max(until, now + MINUTE),
     ...(limit.counts === "accounts" ? { accounts: true as const } : {}),
+    ...(limit.per === "computer" ? { computer: true as const } : {}),
     reason: msg("{@cause}, so its sites wait until {time}.", { cause, time: clock(Math.max(until, now + MINUTE)) }),
     cause,
   };
@@ -164,11 +200,11 @@ export function quotaState(platform: Platform, requests: readonly CodeRequest[],
  * failure rather than the platform stopping: where the platform's limit is known and the window
  * before it held fewer codes than that, as when American Freight's code never came minutes after
  * Allbirds' did, on Shopify, which sends an address 5. A second code in a row that never comes is
- * the platform's, whatever the count.
+ * the platform's, whatever the count, and so is one the site said was (CodeRequest.platform).
  */
 function siteMissed(requests: readonly CodeRequest[], limit: CodeLimit | undefined): boolean {
   const miss = requests.at(-1);
-  if (limit?.source !== "known" || !miss || miss.result !== "missing" || requests.at(-2)?.result === "missing") return false;
+  if (limit?.source !== "known" || !miss || miss.result !== "missing" || miss.platform || requests.at(-2)?.result === "missing") return false;
   return requests.filter((r) => r !== miss && r.at > miss.at - limit.windowMs && r.at <= miss.at).length < limit.codes;
 }
 
@@ -186,7 +222,10 @@ export function learnLimit(before: readonly CodeRequest[], miss: CodeRequest, le
   return { codes, windowMs: LEARN_WINDOW_MS, pauseMs: PAUSE_MS, source: "learned", learnedAt: new Date(miss.at).toISOString() };
 }
 
-/** The saved record: per platform, its learned limit and each address's requests, by salted hash. */
+/** Where the record keeps the requests of a platform whose limit is per computer (CodeLimit.per), in place of an address's hash. */
+const COMPUTER = "computer";
+
+/** The saved record: per platform, its learned limit and each address's requests, by salted hash (or COMPUTER's). */
 export interface QuotaFile {
   salt: string;
   platforms: Record<string, { learned?: CodeLimit; addresses: Record<string, CodeRequest[]> }>;
@@ -219,9 +258,10 @@ export function quotaKind(emails: readonly string[]): Kind<QuotaFile> {
 
 /**
  * The emailed codes runs asked each platform for, per email address, kept across restarts and
- * across profiles in one file (the address only as a salted hash), so a run can leave a platform
- * whose sites would ask for more codes than it sends one address (quotaState), and come back to
- * them once it sends codes again. Read again on every call, and changed with its lock held, as
+ * across profiles in one file (the address only as a salted hash; a platform whose limit is per
+ * computer, every address's together), so a run can leave a platform whose sites would ask for
+ * more codes than it sends one address (quotaState), and come back to them once it sends codes
+ * again. Read again on every call, and changed with its lock held, as
  * runs in other processes (a spool runner, a command-line sweep) write it too. `warn` hears what
  * couldn't be read or saved, in words for the user.
  */
@@ -268,8 +308,9 @@ export class CodeQuotas {
     }
   }
 
-  private keyOf(data: QuotaFile, email: string): string {
-    return saltedKey(data.salt, email);
+  /** Where `email`'s requests are kept: under its salted hash, or under COMPUTER for a limit per computer. */
+  private keyOf(data: QuotaFile, email: string, limit?: CodeLimit): string {
+    return limit?.per === "computer" ? COMPUTER : saltedKey(data.salt, email);
   }
 
   /** The platform's limit: known ahead, else learned. */
@@ -278,13 +319,17 @@ export class CodeQuotas {
     return known ? { ...known, source: "known" } : this.read().platforms[platform.id]?.learned;
   }
 
-  /** Whether a run may ask the platform for a code for `email` now (quotaState); `pending` codes are being asked for. */
-  state(platform: Platform, email: string, now = Date.now(), pending = 0): QuotaState {
+  /**
+   * Whether a run may ask the platform for a code for `email` now (quotaState): `pending` codes are
+   * being asked for with this address, and `pendingHere` with any on this computer, for a limit per
+   * computer (`pending` where unsaid).
+   */
+  state(platform: Platform, email: string, now = Date.now(), pending = 0, pendingHere = pending): QuotaState {
     const data = this.read(email);
     const known = KNOWN_LIMITS[platform.id];
     const entry = data.platforms[platform.id];
     const limit = known ? { ...known, source: "known" as const } : entry?.learned;
-    return quotaState(platform, entry?.addresses[this.keyOf(data, email)] ?? [], limit, now, pending);
+    return quotaState(platform, entry?.addresses[this.keyOf(data, email, limit)] ?? [], limit, now, limit?.per === "computer" ? pendingHere : pending);
   }
 
   /**
@@ -299,7 +344,8 @@ export class CodeQuotas {
   private add(platform: Platform, email: string, request: CodeRequest): CodeLimit | undefined {
     const data = this.read(email);
     const entry = (data.platforms[platform.id] ??= { addresses: {} });
-    const key = this.keyOf(data, email);
+    const known = KNOWN_LIMITS[platform.id];
+    const key = this.keyOf(data, email, known && { ...known, source: "known" });
     const before = (entry.addresses[key] ?? []).filter((r) => r.at > request.at - KEEP_MS);
     let learned: CodeLimit | undefined;
     if (request.result === "missing" && !KNOWN_LIMITS[platform.id]) {

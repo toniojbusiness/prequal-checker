@@ -1,5 +1,5 @@
 import { msg, msgn } from "../../shared/i18n";
-import type { PasswordVariant, PrequalOutcome, SiteQuestionEntry } from "../../shared/types";
+import { needOf, type PasswordVariant, type PrequalOutcome, type SiteQuestionEntry } from "../../shared/types";
 import { DEEP, type Cdp } from "../cdp";
 import { EMAIL_HAS_ACCOUNT } from "./accountExists";
 import { CLEANTALK_MIN_MS, CLEANTALK_ON_PAGE, cleantalkSkip } from "./antiSpam";
@@ -122,6 +122,13 @@ export interface StepRules {
    * onboarding, "Nice to meet you! What's your name?"). Read once the create button is clicked.
    */
   madeText?: RegExp;
+  /**
+   * Sign-ups only: hears the site turn its create button down (the page stayed and nothing says
+   * the account was made), with what it said (its message, or its reply's; "" for nothing), before
+   * the page is handed to the user: a platform's limit on new accounts counted
+   * (kit/accountLimit.ts). It may throw, to end the run there.
+   */
+  createRefused?(said: string): void;
   /**
    * Sign-ups only: CSS selector for what the site shows in place of its next step when the email
    * has an account, where no wording or button tells the two apart (Tory Burch's "Welcome back"
@@ -2061,6 +2068,47 @@ function drawnInto(before: PageScan, after: PageScan, redact: (s: string) => str
   return [...new Set(said)].slice(0, 4);
 }
 
+/**
+ * Page-side: the boxes the page flags as wrong (aria-invalid), shown or not, each with its name
+ * and what the page ties to it as its error (aria-errormessage, aria-describedby), read whether it
+ * shows or not: a box inside a folded section can hold up its form without a word on screen.
+ */
+const FLAGGED = `(() => {
+  ${DEEP}
+  const words = n => (n?.textContent || "").trim().replace(/\\s+/g, " ");
+  const out = [];
+  for (const el of deepAll('input, select, textarea, [role="checkbox"], [role="radio"], [role="combobox"], [role="textbox"]')) {
+    if (el.getAttribute("aria-invalid") !== "true" || el.type === "hidden") continue;
+    const name = words(el.labels?.[0]) || (el.getAttribute("aria-label") ?? "").trim() || el.name || el.id;
+    const said = [...new Set([el.getAttribute("aria-errormessage"), el.getAttribute("aria-describedby")].join(" ").split(/\\s+/).filter(Boolean))]
+      .map(id => words(byId(el, id))).filter(Boolean).join(" ");
+    if (name && said && !out.some(o => o.name === name)) out.push({ name, said });
+  }
+  return out.slice(0, 4);
+})()`;
+
+/**
+ * What the site says on the boxes it flags once a click left its page where it was (FLAGGED), as
+ * sentences for a hand-off: ' For "Email" it says: ...' each. Barclays' storefront draws its
+ * errors under each box, tied to it by aria-describedby, with no alert to read them by, and its
+ * electronic delivery box can sit unticked in a folded section, so nothing on screen says why.
+ * Not one whose words would file the hand-off under another need (needOf: a "Zip code" box's
+ * error read as an emailed code), as the run's own words say what it needs.
+ */
+async function flaggedSays(ctx: AdapterContext, redact: (s: string) => string): Promise<string> {
+  try {
+    const flagged = await ctx.cdp.evaluate<Array<{ name: string; said: string }>>(FLAGGED);
+    const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n).replace(/\s+\S*$/, "")} (...)`);
+    return flagged.map(({ name, said }) => {
+      const text = cut(redact(said), 200);
+      return ` ${msg("For \"{field}\" it says: {said}", { field: cut(redact(name), 100).replace(/[\s.*]+$/, ""), said: `${text}${/[.!?)]$/.test(text) ? "" : "."}` })}`;
+    }).filter((sentence) => needOf(sentence) === "review").join("");
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    return "";
+  }
+}
+
 /** What the site says about a box it refused, cut short and with profile values taken out. */
 async function siteMessage(ctx: AdapterContext, field: PageField, redact: (s: string) => string): Promise<string> {
   try {
@@ -2866,6 +2914,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           ctx = withUsername(ctx, suggested);
           continue;
         }
+        // The site's code hears it first: a platform's limit counted (kit/accountLimit.ts), which may end the run here.
+        rules.createRefused?.([alert, answer.said].filter(Boolean).join(" "));
         const said = itSaid(alert, answer.said);
         await handOff(msg("The site hasn't created the account yet.{@said}{@refusals} Fix anything it highlighted and click \"{button}\" in the panel yourself, then click Continue in the sidebar.", { said, refusals: refusals.join(""), button: create.text }));
       }
@@ -3003,7 +3053,7 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
         continue;
       }
       const alert = await newAlerts(ctx, alertsBefore, redact);
-      const said = itSaid(alert, answer.said);
+      const said = itSaid(alert, answer.said) + (await flaggedSays(ctx, redact));
       await handOff(msg("The site didn't move on.{@said}{@missing} Fix anything it highlighted, then click Continue in the sidebar.", { said, missing }));
       handedOff = scan.signature;
     }
@@ -3105,7 +3155,7 @@ async function submitPrequal(
     const answer = await repliesSince(ctx, sentAt, redact);
     if (answer.line) ctx.log(msg("The site answered \"{button}\" with {@line}", { button: submit.text, line: answer.line }));
     const alert = await newAlerts(ctx, alertsBefore, redact);
-    const said = itSaid(alert, answer.said);
+    const said = itSaid(alert, answer.said) + (await flaggedSays(ctx, redact));
     await ctx.handOff(msg("The site didn't move on from \"{button}\".{@said} Fix anything it highlighted and click \"{button}\" in the panel yourself, then click Continue in the sidebar.", { button: submit.text, said }));
   }
   const deadline = Date.now() + 30_000;

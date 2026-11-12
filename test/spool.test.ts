@@ -112,6 +112,18 @@ test("counts the codes being asked for an address by its profile's running sites
   assert.deepEqual(seen, [0, 1]);
 });
 
+test("a platform limited per computer counts its jobs running for every profile's address", () => {
+  const seen: Array<[string, number, number]> = [];
+  const quota = (_p: unknown, email: string, pending: number, pendingHere: number): QuotaState => {
+    seen.push([email, pending, pendingHere]);
+    return pendingHere >= 1 ? { open: false, until: 9e12, reason: "Koala makes one at a time here", computer: true } : { open: true };
+  };
+  const running = entry("alpha", "Sr", "t1", { platform: "koala" });
+  const jr = entry("bravo", "Jr", "t1", { platform: "koala" });
+  assert.deepEqual(nextJob([jr], [running], new Pace(), RULES, 60_000, quota), { wait: "bravo: koala codes are being asked for this address" });
+  assert.deepEqual(seen, [["jr@example.com", 0, 0], ["jr@example.com", 0, 1]]);
+});
+
 test("after a bot wall no job starts for 6 s, the same after every wall in a row", () => {
   const pace = new Pace();
   const a = entry("alpha");
