@@ -1,7 +1,7 @@
 ---
 title: Privacy Policy
-version: 2026-12
-effective: 2026-10-29
+version: 2027-01
+effective: 2026-11-12
 status: final
 ---
 
@@ -59,7 +59,7 @@ How the app uses Gmail:
 
 ## 3. Information you send to third-party sites
 
-When you run a site, the app fills in that site's form with the parts of your profile it asks for and submits it from your computer, as you instructed. That information goes directly to the site (a store, card issuer or lender), not through us, and the site's own privacy policy governs what it does with it. Read the policy of each site you use. Inbox cleanup's unsubscribe requests also go from your computer directly to each email's sender (section 2).
+When you run a site, the app fills in that site's form with the parts of your profile it asks for and submits it from your computer (or, for a hard pull application, leaves it for you to submit), as you instructed. That information goes directly to the site (a store, card issuer or lender), not through us, and the site's own privacy policy governs what it does with it. Read the policy of each site you use. Inbox cleanup's unsubscribe requests also go from your computer directly to each email's sender (section 2).
 
 ## 4. Information our servers hold
 
@@ -86,9 +86,9 @@ To run your account and keep each plan to its limits, our servers (on Amazon Web
 
 We get this information from you (your email address and the names you choose), from the app on your computer (the rest), from Stripe (your subscription's status), and from us (any tester access we give you).
 
-**Site outcomes.** Once you accept this version of the policy (2026-12), after each site of a run, the app tells us how it ended, so we can see which sites stopped working and fix them. Until you accept it, nothing is sent.
+**Site outcomes.** Once you accept the 2026-12 version of this policy or a later one, after each site of a run, the app tells us how it ended, so we can see which sites stopped working and fix them. Until you accept it, nothing is sent.
 
-- **What is sent, for each site:** the site's id in the app (such as `acme-signup`), the version of the app's site list it ran from, the app's version and your computer's platform (macOS, Windows or Linux), whether it was a test run, and how it ended: an account made, an account already there, left out, failed, or waiting on you. For one that made no account, also a category in a word (such as "timeout" or "page-changed") and the reason the app gave, in one line of at most 200 characters.
+- **What is sent, for each site:** the site's id in the app (such as `acme-signup`), the version of the app's site list it ran from, the app's version and your computer's platform (macOS, Windows or Linux), whether it was a test run, and how it ended: an account made, an account already there, a hard pull application filled for you to submit, left out, failed, or waiting on you. For one that made no account, also a category in a word (such as "timeout" or "page-changed") and the reason the app gave, in one line of at most 200 characters.
 - **What is taken out first, on your computer:** before a reason is sent, the app takes out your profiles' details and everything else saved on your computer for them, email addresses, codes and long numbers, passwords, keys and tokens, whatever a site's page said or a value typed, every link's path and query (leaving only the site's address), and your computer's user folder. Our servers check it again, taking out any email address, link's path or query, quoted text or long number left in it.
 - **What is never sent:** your name, email address, date of birth, Social Security number or any other profile value, which profile or person ran, the accounts made or their passwords, codes, email, or a page's contents.
 - **What we keep:** each outcome is added into its site's totals for the day (how many runs of each kind and category), with a few of that day's latest reasons, each with the app version, platform and site list it came from. They are kept with no account, profile, run, IP address or installation, and deleted about 30 days after their day. The request carries your sign-in, as every request does, which we use only to count how many outcomes your account sent that day, to keep them to a reasonable number; that count is kept a day (deleted within 2 days).

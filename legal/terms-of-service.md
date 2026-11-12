@@ -1,7 +1,7 @@
 ---
 title: Terms of Service
-version: 2026-12
-effective: 2026-10-29
+version: 2027-01
+effective: 2026-11-12
 status: final
 ---
 
@@ -11,7 +11,7 @@ By ticking "I agree to the Terms of Service and Privacy Policy" when you create 
 
 ## 1. What OneProfile is
 
-OneProfile is an app you install on your own computer. You enter a profile (a person's name, date of birth, Social Security number, address, income, driver's license and similar details) once, and the app uses it to fill in sign-up forms and prequalification checks on third-party websites (stores, card issuers, lenders and other businesses that are not us, "Third-Party Sites"), in a browser window inside the app.
+OneProfile is an app you install on your own computer. You enter a profile (a person's name, date of birth, Social Security number, address, income, driver's license and similar details) once, and the app uses it to fill in sign-up forms, prequalification checks and credit applications on third-party websites (stores, card issuers, lenders and other businesses that are not us, "Third-Party Sites"), in a browser window inside the app.
 
 - **It runs on your computer.** The app stores your profile, the passwords it creates or you save for Third-Party Sites, your Gmail connection and your results on your computer, encrypted with your operating system's key. They are not sent to our servers, unless you turn on backup, which sends your profiles encrypted on your computer with a passphrase only you know, so we can't read them. The app does tell us how each site's run ended, with your details taken out and nothing that names you, so we can fix sites that stop working, unless you turn off Help improve sites. Our servers handle your account, your subscription, your devices, any backup and those site outcomes, as the Privacy Policy explains.
 - **It acts on your instructions.** Each run, whether of one site or many in a row, happens because you start it. When you run a site, the app sends that site the parts of your profile its form asks for, from your computer, as you would by typing them yourself. You are the one submitting each form, through the app. Likewise, if you turn on Inbox cleanup, the app unsubscribes you from the marketing email of the sites it signed you up for when you click **Clean up now** or, if you choose, after each scheduled run; each unsubscribe is your own request, sent from your computer to the email's sender.
@@ -49,7 +49,7 @@ Prices are in US dollars and do not include any sales tax, which we add where it
 
 ## 5. The free trial
 
-A new account can try OneProfile free for 30 sign-ups, once. The trial covers the app's sign-ups and simple sign-ups, for any number of profiles; prequalifications and quotes need a plan. Each sign-up uses one of the 30 when it starts, and our servers count them: running the same site again for the same profile doesn't use another. Each account gets one trial, and each computer can be used for one trial, whichever account it is signed in to. The trial starts when you first sign in, and ends once its 30 sign-ups are used (sign-ups already running then can finish). We don't ask for payment details for the trial, and it doesn't turn into a paid plan by itself: to keep using the Service afterwards, subscribe to a plan.
+A new account can try OneProfile free for 30 sign-ups, once. The trial covers the app's sign-ups and simple sign-ups, for any number of profiles; prequalifications, hard pull applications and quotes need a plan. Each sign-up uses one of the 30 when it starts, and our servers count them: running the same site again for the same profile doesn't use another. Each account gets one trial, and each computer can be used for one trial, whichever account it is signed in to. The trial starts when you first sign in, and ends once its 30 sign-ups are used (sign-ups already running then can finish). We don't ask for payment details for the trial, and it doesn't turn into a paid plan by itself: to keep using the Service afterwards, subscribe to a plan.
 
 ## 6. Billing, renewal and cancellation
 
@@ -77,6 +77,7 @@ A new account can try OneProfile free for 30 sign-ups, once. The trial covers th
 
 - **Sign-ups.** We don't guarantee that any sign-up succeeds, that a Third-Party Site accepts the account, or that any offer, reward, discount or account feature will be available to you.
 - **Prequalifications are soft-pull only.** The app submits a prequalification only where the Third-Party Site's own page says checking won't affect your credit score (a "soft" inquiry), and never where the page mentions a hard inquiry. It doesn't submit full credit applications. We rely on what each site says about its own check; we can't verify how a site or a credit bureau actually treats it, and we aren't responsible if a site's statement is wrong. If you go on to apply for credit yourself, the lender will usually make a hard inquiry.
+- **Hard pull applications are never submitted by the app.** In the Hard pull section the app fills a Third-Party Site's credit application from your profile up to the step that sends it, or the step that asks for your Social Security number, and stops there; you review and submit it yourself. Submitting it is a hard inquiry, which can lower your credit score.
 - **A prequalification is not an approval.** We don't guarantee that you will prequalify, be approved, or be offered any rate, limit or terms.
 - **Inbox cleanup.** We don't guarantee that a sender honors an unsubscribe or stops emailing you, and some senders are left for you to unsubscribe from yourself. The app can't undo an unsubscribe: to get a sender's email again, subscribe again on its site.
 - **Your profile.** You are responsible for keeping your profile accurate, complete and current. The app submits what you entered. Entering false information on a credit or account form can be a crime.

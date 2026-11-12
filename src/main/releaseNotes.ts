@@ -30,6 +30,7 @@ export const RELEASE_NOTES: readonly ReleaseNotes[] = [
       mark("With many profiles, the YOLO confirmation now fits the window and scrolls, so you can always reach Sites at once and start the run."),
       mark("Clearer, more direct wording across the app."),
       mark("Prequalification fixes: Barclays and Breeze fill again. Three that may be hard credit checks were removed."),
+      mark("We updated the Terms of Service and Privacy Policy to say what the Hard pull section does. You agree to them once, the next time you open OneProfile."),
     ],
   },
   {
