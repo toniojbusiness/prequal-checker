@@ -180,7 +180,7 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
       if (status.connecting) row = actions(button("secondary", t("Cancel"), () => api.cancelGmailConnect()));
       else if (!status.connected) row = actions(close, back, button("primary", t("Connect"), act(() => api.connectGmail())));
       else if (status.mismatch) {
-        parts.push(warn(...tf<Node>("Connected to {account}, which isn't the address this profile signs up with. Its codes aren't found there.", { account: strong(status.account ?? "") })));
+        parts.push(warn(...tf<Node>("Connected to {account}, but this profile signs up with another address. Its codes don't arrive there.", { account: strong(status.account ?? "") })));
         row = actions(button("link", t("Its mail forwards here"), act(() => api.gmailForwards())), button("primary", t("Connect another"), act(() => api.connectGmail())));
       }
     } else if (step.id === "done") {
@@ -290,7 +290,7 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
       );
     } else if (status.mismatch) {
       body.replaceChildren(
-        warn(...tf<Node>("This profile signs up as {address}, but its Gmail is {account}. Sites email the address it signs up with, so their codes aren't found here.", { address: strong(status.address), account: strong(status.account ?? "") })),
+        warn(...tf<Node>("This profile signs up as {address}, but its Gmail is {account}. Sites send codes to the address it signs up with, so they don't arrive here.", { address: strong(status.address), account: strong(status.account ?? "") })),
         actions(button("link", t("Its mail forwards here"), act(() => api.gmailForwards())), button("primary", t("Connect another"), act(() => api.connectGmail()))),
         ...failed,
       );

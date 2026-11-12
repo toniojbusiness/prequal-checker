@@ -139,6 +139,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     opts.refreshLimit();
     renderMenu();
     menu.hidden = false;
+    fitMenu();
     button.setAttribute("aria-expanded", "true");
     (menu.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items()[0])?.focus();
   }
@@ -203,7 +204,16 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
     ];
     const backed = backup.menuItem();
     if (backed) move.push(item([h("span", { className: "menu-check" }), label(backed.text)], () => moveTo(backed.open), { title: backed.title }));
-    menu.replaceChildren(...choices, sep, ...actions, moveSep, ...move);
+    // The profiles scroll in their own list where there are many, so the actions below stay in reach.
+    const list = h("div", { className: "menu-choices" }, ...choices);
+    list.setAttribute("role", "none");
+    menu.replaceChildren(list, sep, ...actions, moveSep, ...move);
+  }
+
+  /** The menu ends inside the window however many profiles it lists: its list of them gives way, scrolling. */
+  function fitMenu(): void {
+    if (menu.hidden) return;
+    menu.style.maxHeight = `${Math.max(160, window.innerHeight - menu.getBoundingClientRect().top - 12)}px`;
   }
 
   /** A name for a new profile that no other has: "Profile 2", or for a copy "Sam copy". */
@@ -286,9 +296,9 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
       });
     });
     confirm.replaceChildren(
-      h("p", {}, ...tf<Node>(navigator.userAgent.includes("Mac")
-        ? t("Delete the profile {profile}? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this Mac, and its Gmail access is revoked. Accounts it made on sites stay.")
-        : t("Delete the profile {profile}? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this computer, and its Gmail access is revoked. Accounts it made on sites stay."), { profile: h("strong", { textContent: current.name }) })),
+      h("p", {}, ...(navigator.userAgent.includes("Mac")
+        ? tf<Node>("Delete the profile {profile}? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this Mac, and its Gmail access is revoked. Accounts it made on sites stay.", { profile: h("strong", { textContent: current.name }) })
+        : tf<Node>("Delete the profile {profile}? Its details, passwords, Site questions, Gmail connection, site outcomes and YOLO history are removed from this computer, and its Gmail access is revoked. Accounts it made on sites stay.", { profile: h("strong", { textContent: current.name }) }))),
       h("div", { className: "banner-actions" }, back, go),
     );
   }
@@ -341,6 +351,7 @@ export function initProfiles(api: Api, h: H, card: HTMLElement, view: ProfilesVi
       closeMenu(false);
     }
   });
+  window.addEventListener("resize", fitMenu);
   // A click anywhere else closes the menu, as a native one does.
   document.addEventListener("mousedown", (event) => {
     if (!switcher.contains(event.target as Node)) closeMenu(false);

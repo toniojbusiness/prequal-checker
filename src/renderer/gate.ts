@@ -66,7 +66,8 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     render(true);
   };
   /** A line under a form, with the link that goes to another: "New to OneProfile? Create account". */
-  const other = (text: string, link: string, next: Form) => h("p", { className: "gate-switch" }, ...tf<Node>(text, { link: button("link", link, switchTo(next)) }));
+  const other = (parts: Array<string | Node>) => h("p", { className: "gate-switch" }, ...parts);
+  const goTo = (link: string, next: Form) => ({ link: button("link", link, switchTo(next)) });
 
   /**
    * A form that sends `send`'s request: its button busy meanwhile, a problem shown in it. `check`
@@ -130,7 +131,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
       })),
       submit: t("Sign in"),
       busy: t("Signing in…"),
-      after: [other(t("New to OneProfile? {link}"), t("Create account"), "sign-up")],
+      after: [other(tf<Node>("New to OneProfile? {link}", goTo(t("Create account"), "sign-up")))],
       check: (el) => (!emailOf(el) ? t("Enter your email address.") : !valueOf(el, "password") ? t("Enter your password.") : null),
       send: (el) => api.signIn(email, valueOf(el, "password")),
       // A wrong password is typed again, from empty.
@@ -153,7 +154,7 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
       fields: [field(t("Email"), emailInput()), field(t("Password"), passwordInput(true), tr(PASSWORD_POLICY)), field(t("Referral code (optional)"), code, t("From a friend's OneProfile referral link.")), label],
       submit: t("Create account"),
       busy: t("Creating account…"),
-      after: [other(t("Already have an account? {link}"), t("Sign in"), "sign-in")],
+      after: [other(tf<Node>("Already have an account? {link}", goTo(t("Sign in"), "sign-in")))],
       check: (el) => (!emailOf(el) ? t("Enter your email address.") : (passwordProblem(valueOf(el, "password")) ?? codeProblem() ?? (box.checked ? null : t("Tick the box to agree to the Terms of Service and Privacy Policy.")))),
       send: (el) => api.signUp(email, valueOf(el, "password"), box.checked, referral.trim()),
       done: (next) => {

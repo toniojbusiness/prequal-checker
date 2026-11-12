@@ -119,29 +119,32 @@
           <p class="site-legend" id="site-legend" hidden></p>
         </div>
         <p class="sites-note" id="sites-note" hidden>Add your profile to run sites.</p>
-        <div class="banner confirm" id="yolo-confirm" hidden>
-          <!-- A new run's pick: the section shown, or every section's sites in one run (renderConfirm). -->
-          <div class="choices yolo-scope" id="yolo-scope" role="radiogroup" aria-label="Sites to run">
-            <label class="choice-option" title="Runs this section's sites">
-              <input type="radio" name="yolo-scope" id="yolo-scope-section" value="section" checked />
-              <span id="yolo-scope-section-label"></span>
-            </label>
-            <label class="choice-option" title="Runs every section's sites in one run, section by section">
-              <input type="radio" name="yolo-scope" id="yolo-scope-everything" value="everything" />
-              <span id="yolo-scope-everything-label">Everything</span>
+        <!-- A new run's confirmation: what it runs, scrolling inside it, then Sites at once, Cancel and Start, always in sight. -->
+        <div class="banner confirm yolo-confirm" id="yolo-confirm" hidden>
+          <div class="yolo-confirm-body">
+            <!-- A new run's pick: the section shown, or every section's sites in one run (renderConfirm). -->
+            <div class="choices yolo-scope" id="yolo-scope" role="radiogroup" aria-label="Sites to run">
+              <label class="choice-option" title="Runs this section's sites">
+                <input type="radio" name="yolo-scope" id="yolo-scope-section" value="section" checked />
+                <span id="yolo-scope-section-label"></span>
+              </label>
+              <label class="choice-option" title="Runs every section's sites in one run, section by section">
+                <input type="radio" name="yolo-scope" id="yolo-scope-everything" value="everything" />
+                <span id="yolo-scope-everything-label">Everything</span>
+              </label>
+            </div>
+            <!-- With several saved profiles: those it runs at once, each with its sites and its share of Sites at once (renderProfilePicks). -->
+            <fieldset class="yolo-profiles" id="yolo-profiles" hidden>
+              <legend>Profiles</legend>
+              <div class="yolo-profile-list" id="yolo-profile-list"></div>
+              <p class="parallel-note" id="yolo-profiles-note"></p>
+            </fieldset>
+            <p id="yolo-confirm-message"></p>
+            <label class="include-done" id="yolo-include" hidden>
+              <input type="checkbox" id="yolo-include-done" />
+              <span id="yolo-include-label"></span>
             </label>
           </div>
-          <!-- With several saved profiles: those it runs at once, each with its sites and its share of Sites at once (renderProfilePicks). -->
-          <fieldset class="yolo-profiles" id="yolo-profiles" hidden>
-            <legend>Profiles</legend>
-            <div class="yolo-profile-list" id="yolo-profile-list"></div>
-            <p class="parallel-note" id="yolo-profiles-note"></p>
-          </fieldset>
-          <p id="yolo-confirm-message"></p>
-          <label class="include-done" id="yolo-include" hidden>
-            <input type="checkbox" id="yolo-include-done" />
-            <span id="yolo-include-label"></span>
-          </label>
           <label class="parallel" id="yolo-parallel-row">
             <span>Sites at once</span>
             <select class="theme" id="yolo-parallel" title="How many sites the run takes at the same time: the first shows in the panel, the others run beside it, unseen. Never the same site twice at once.">
