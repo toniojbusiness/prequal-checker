@@ -494,7 +494,7 @@ userData folder.
 
    A prequalification uses `satisfies PrequalAdapter`, has no `kind`, and lists its
    `softPullPhrases`. See `discover.ts` (simple), `chase.ts` (one page), `carnival.ts` (iframe
-   and cookie banner) and `upgrade-loan.ts` (a step handed to the user, `ctx.handOff`). For sign-ups, see `sephora-signup.ts`
+   and cookie banner) and `credit-one.ts` (a step handed to the user, `ctx.handOff`). For sign-ups, see `sephora-signup.ts`
    (dialog, email first), `royal-caribbean-signup.ts` (sign-in page link to the form) and
    `target-signup.ts` (email-first page shared by sign-in and sign-up).
 3. Build and typecheck:

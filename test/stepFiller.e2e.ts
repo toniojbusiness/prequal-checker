@@ -12,10 +12,10 @@ import merrick from "../src/main/sites/merrick";
 import royalCaribbean from "../src/main/sites/royal-caribbean-signup";
 import target from "../src/main/sites/target-signup";
 import type { Adapter, PrequalAdapter } from "../src/main/adapters/types";
-import upgradeLoan from "../src/main/sites/upgrade-loan";
 import usBank from "../src/main/sites/us-bank";
 import wellsFargo from "../src/main/sites/wells-fargo";
-import { clickButton, clickPastCovers, fillSteps, PERSONAL_FIELDS, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
+import { clickButton, clickPastCovers, fillSteps, PERSONAL_FIELDS, scanPage, type PageField, type PageShape, type StepRules } from "../src/main/adapters/stepFiller";
+import { classify } from "../src/main/adapters/questions";
 import { clickLink } from "../src/main/adapters/kit/links";
 import { closeOfferPopup } from "../src/main/adapters/kit/overlays";
 import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
@@ -34,6 +34,49 @@ import garnetHill from "../src/main/sites/garnethill-signup";
 import { testProfile } from "./profile";
 import { keepInBackground } from "../src/main/background";
 import { check, finish } from "./e2eChecks";
+
+/** The loan amount and purpose boxes on the first page, once it has rendered (none if it never does). */
+async function loanChoices(cdp: Cdp, timeoutMs = 15_000): Promise<PageField[]> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const fields = (await scanPage(cdp)).fields.filter((f) => ["loanAmount", "loanPurpose"].includes(classify(f)?.id ?? ""));
+    if (fields.length) return fields;
+    await cdp.sleep(300);
+  }
+  return [];
+}
+
+// Upgrade's personal loan "check your rate" funnel, kept here as a fixture of the engine's split
+// phone boxes, address lookup and hand-offs since the site was removed (2026-11: its footnote "When
+// your loan is funded, we perform a hard inquiry" keeps a YOLO run from ever submitting it). Its
+// funnel (with the amount and purpose already in the address) had three steps:
+// 1. "Let's get started with some basic information": loan amount and purpose, name, home
+//    address (a Google lookup), date of birth, and the phone number in three boxes; Continue.
+// 2. Annual income, and optional additional income; Continue.
+// 3. "Last step before you get your rate": create an account (email and password), tick the
+//    agreements, and "Check Your Rate", the soft pull, which the run never clicks.
+// The amount and purpose are the user's choice for each application, so the run asks for them.
+const upgradeLoan = {
+  id: "upgrade-loan",
+  name: "Upgrade Personal Loan",
+  startUrl: "https://www.upgrade.com/funnel/personal-information-1",
+  allowedDomains: ["upgrade.com"],
+  // Page 1 shows the first (curly quote) under Continue and the second in its footnote.
+  softPullPhrases: ["won’t impact your credit score", "won't impact your credit score"],
+  async fill(ctx) {
+    const choices = await loanChoices(ctx.cdp);
+    // The profile's amount and purpose go in as the page is filled; without them, the user picks.
+    if (choices.some((f) => !f.value) && (!ctx.profile.loanAmount || !ctx.profile.loanPurpose)) {
+      await ctx.handOff("Enter the loan amount and purpose you want in the panel, then click Continue in the sidebar.");
+    }
+    return fillSteps(ctx, {
+      next: /^continue$/i,
+      // The final step's button. Should another step ever show one, the run stops there too.
+      submit: /^check your rate$/i,
+      maxSteps: 6,
+    });
+  },
+} satisfies PrequalAdapter;
 
 // Never in front of what the user is doing, nor in the Dock (background.ts).
 keepInBackground();
