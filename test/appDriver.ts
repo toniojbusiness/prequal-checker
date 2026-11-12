@@ -9,6 +9,7 @@ import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { productName } from "../package.json";
 import { dataFolderName } from "../src/main/dataFolder";
+import { guardLaunch, hiddenArgs, hiddenEnv } from "../scripts/hiddenLaunch.mts";
 import { POOL_ID } from "./fakeCognito";
 
 const root = path.join(__dirname, "..");
@@ -124,6 +125,23 @@ export class Page {
   }
 }
 
+/**
+ * Starts the app in `home` as scripts/hidden-launch.mjs does (scripts/hiddenLaunch.mts): in the
+ * background whatever this run's environment says, with a mock keychain, and watched on a Mac, where
+ * a window of it that can be seen, or the app in front, kills it at once and says so in its output.
+ */
+async function hiddenSpawn(built: string, home: string, args: string[], said: (text: string) => void): Promise<ChildProcess> {
+  const guard = guardLaunch((what) => said(`\nHIDDEN LAUNCH GUARD FIRED, the app was killed: ${what}\n`));
+  await guard.ready;
+  const env = hiddenEnv({ ...process.env, HOME: home, CFFIXED_USER_HOME: home, PQ_UPDATES: "0" });
+  const child = spawn(process.execPath, hiddenArgs(built, args), { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  if (child.pid !== undefined) guard.watch(child.pid);
+  child.once("exit", () => guard.stop());
+  child.stdout!.on("data", (d) => said(String(d)));
+  child.stderr!.on("data", (d) => said(String(d)));
+  return child;
+}
+
 /** The app, launched with its own home folder: its userData, auth.json and profiles are that folder's alone. */
 export class App {
   private constructor(
@@ -135,11 +153,8 @@ export class App {
   ) {}
 
   static async launch(built: string, home: string, { inspect = false } = {}): Promise<App> {
-    const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home, PQ_UPDATES: "0" };
-    const child = spawn(process.execPath, [built, "--use-mock-keychain", "--remote-debugging-port=0", ...(inspect ? ["--inspect=0"] : [])], { env, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
-    child.stdout!.on("data", (d) => (output += d));
-    child.stderr!.on("data", (d) => (output += d));
+    const child = await hiddenSpawn(built, home, ["--remote-debugging-port=0", ...(inspect ? ["--inspect=0"] : [])], (said) => (output += said));
     for (let waited = 0; !/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.test(output); waited += 100) {
       if (child.exitCode !== null || waited > 30_000) throw new Error(`The app didn't start:\n${output}`);
       await sleep(100);
@@ -169,11 +184,8 @@ export class App {
 
 /** A command-line run of the app in `home`, as a worker's: its exit code and what it printed. */
 export async function commandLine(built: string, home: string, args: string[], limitMs = 60_000): Promise<{ code: number | null; output: string }> {
-  const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home, PQ_UPDATES: "0" };
-  const child = spawn(process.execPath, [built, "--use-mock-keychain", ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
-  child.stdout!.on("data", (d) => (output += d));
-  child.stderr!.on("data", (d) => (output += d));
+  const child = await hiddenSpawn(built, home, args, (said) => (output += said));
   const code = await Promise.race([new Promise<number | null>((resolve) => child.once("exit", resolve)), sleep(limitMs).then(() => "timed out" as const)]);
   if (code === "timed out") {
     child.kill("SIGKILL");

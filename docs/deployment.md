@@ -762,8 +762,8 @@ from anywhere else: no font, script, analytics or pixel. A release shows on the 
 within a minute (the feeds' caching).
 
 **The pictures** (`site/images/`) are the app with the made-up John and Jane Doe, never anyone's
-real profile: the ad pictures, `npx electron . --use-mock-keychain --snapshot <dir> --ad-shots` after
-`npm run build` (a snapshot keeps a userData of its own), each picture's text beside it to check.
+real profile: the ad pictures, `node scripts/hidden-launch.mjs -- --snapshot <dir> --ad-shots` after
+`npm run build` (a snapshot keeps a userData of its own; docs/hidden-launch.md), each picture's text beside it to check.
 Only pictures whose text names no bank or card issuer and no bot check are used: `hero-light` and
 `hero-dark` are `04-sites-simple-light` and `-dark` at 1600 wide, `yolo` and `quotes` the sidebar
 of `06-yolo-start` and `05-sites-quote` (692 wide, from 200 and 420 down, 1180 tall), as WebP:

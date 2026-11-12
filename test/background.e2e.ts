@@ -8,6 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { guardLaunch, hiddenArgs } from "../scripts/hiddenLaunch.mts";
 import { keepInBackground, showInBackground } from "../src/main/background";
 import { check, finish } from "./e2eChecks";
 
@@ -96,9 +97,15 @@ app.whenReady().then(async () => {
       const shots = path.join(dir, "shots");
       // Not PQ_BACKGROUND from this run: the flag alone puts it in the background. A mock keychain,
       // as the other tests' launches: the Keychain's key is no part of this, and a real one can ask.
+      // Watched as every e2e launch is (scripts/hiddenLaunch.mts): a window of it a person could see kills it.
       const env = { ...process.env };
       delete env.PQ_BACKGROUND;
-      const child = spawn(process.execPath, [built, "--use-mock-keychain", "--snapshot", shots], { env, stdio: ["ignore", "pipe", "pipe"] });
+      let seen: string | null = null;
+      const guard = guardLaunch((what) => (seen = what));
+      await guard.ready;
+      const child = spawn(process.execPath, hiddenArgs(built, ["--snapshot", shots]), { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+      guard.watch(child.pid!);
+      child.once("exit", () => guard.stop());
       let output = "";
       child.stdout.on("data", (d) => (output += d));
       child.stderr.on("data", (d) => (output += d));
@@ -114,6 +121,7 @@ app.whenReady().then(async () => {
         fronts.add(frontPid());
         await sleep(100);
       }
+      assert.equal(seen, null, "no window of it could be seen");
       assert.equal(ended, 0, output);
       // The user may change apps meanwhile: neither this test nor the app is ever the one in front.
       assert.ok(!fronts.has(child.pid!) && !fronts.has(process.pid), "the app never came in front");
