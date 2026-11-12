@@ -1,6 +1,16 @@
 import type { Catalog } from "../i18n";
 
 export const RELEASE_NOTES: Catalog = {
+  "We updated the Terms of Service and Privacy Policy to say what the Hard pull section does. You agree to them once, the next time you open OneProfile.": {
+    es: "Actualizamos los Términos del servicio y la Política de privacidad para explicar qué hace la sección Consulta dura. Los aceptas una sola vez, la próxima vez que abras OneProfile.",
+    zh: "我们更新了服务条款和隐私政策，说明“硬查询”栏目的作用。您只需在下次打开 OneProfile 时同意一次。",
+    vi: "Chúng tôi đã cập nhật Điều khoản dịch vụ và Chính sách quyền riêng tư để nói rõ mục Kiểm tra cứng làm gì. Bạn chỉ cần đồng ý một lần, vào lần tới bạn mở OneProfile.",
+    tl: "In-update namin ang Mga Tuntunin ng Serbisyo at Patakaran sa Privacy para sabihin kung ano ang ginagawa ng seksyong Hard pull. Isang beses mo lang itong sasang-ayunan, sa susunod mong pagbukas ng OneProfile.",
+    ko: "하드 조회 섹션이 하는 일을 설명하도록 서비스 약관과 개인정보처리방침을 업데이트했습니다. 다음에 OneProfile을 열 때 한 번만 동의하면 됩니다.",
+    fr: "Nous avons mis à jour les Conditions d’utilisation et la Politique de confidentialité pour expliquer ce que fait la section Vérif. approf. Vous les acceptez une seule fois, la prochaine fois que vous ouvrez OneProfile.",
+    pt: "Atualizamos os Termos de Serviço e a Política de Privacidade para explicar o que a seção Consulta rígida faz. Você aceita uma vez só, na próxima vez que abrir o OneProfile.",
+    ru: "Мы обновили Условия использования и Политику конфиденциальности: теперь в них сказано, что делает раздел «Жёст. запрос». Согласиться нужно один раз, при следующем запуске OneProfile.",
+  },
   "New Hard pull section: banks' and stores' own credit applications. The app fills each one, and you submit it yourself. Each one you submit is a hard credit check.": {
     es: "Nueva sección Consulta dura: las propias solicitudes de crédito de bancos y tiendas. La app llena cada una, y tú la envías. Cada una que envíes es una consulta dura de crédito.",
     zh: "新增“硬查询”栏目：银行和商店自己的信用申请。应用会填写每一份，由您自己提交。您提交的每一份都会产生一次硬查询。",

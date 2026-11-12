@@ -1198,6 +1198,14 @@ export interface ImproveSitesView {
 }
 
 /**
+ * A change to the terms of service and privacy policy that the screen asking for a new version
+ * says (config/terms.json): "site-outcomes", the app tells OneProfile how each site's run ended
+ * (privacy policy, "Site outcomes"); "hard-pull", the Hard pull section, whose credit applications
+ * the app fills and the user submits (terms, sections 5 and 8; privacy policy, section 3).
+ */
+export type TermsChange = "site-outcomes" | "hard-pull";
+
+/**
  * The OneProfile account, for the sidebar's Account card (src/main/api/authService.ts): who is signed
  * in and where a sign-up, sign-in or password reset is. Never a token, a password or a code.
  */
@@ -1212,10 +1220,10 @@ export interface AuthView {
   terms: "accepted" | "required" | "unknown" | null;
   /**
    * With terms asked for, what changed since the version the account last accepted, which the
-   * screen asking for them says: "site-outcomes", the app now tells OneProfile how each site's run
-   * ended (privacy policy, "Site outcomes"). Absent for a first acceptance or another change.
+   * screen asking for them says, oldest first (src/main/api/terms.ts termsChanges). Absent for a
+   * first acceptance or another change.
    */
-  termsChange?: "site-outcomes";
+  termsChanges?: TermsChange[];
   /** The email the last flow was for, to fill the sign-in form with. */
   lastEmail: string | null;
   /** Something the user should know that no request of theirs answered: a password changed, a sign-in that ended. */

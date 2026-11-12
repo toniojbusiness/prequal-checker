@@ -24,6 +24,7 @@ const MAIN = { email: "sam@example.com", password: "Correct-Horse-9-Battery" };
 const SECOND = { email: "alex@example.com", password: "Another-Horse-7-Staple" };
 const ENDED = { email: "pat@example.com", password: "Third-Horse-5-Battery" };
 const NEW = { email: "new@example.com", password: "Correct-Horse-9-Battery" };
+const EARLIER = { email: "kim@example.com", password: "Fourth-Horse-3-Staple" };
 
 /** A made-up profile, saved through the app as its editor saves it; what must never show signed out. */
 const PROFILE = {
@@ -60,6 +61,8 @@ void app.whenReady().then(async () => {
   fake.addUser(SECOND.email, SECOND.password).termsAccepted = TERMS_VERSION;
   const ended = fake.addUser(ENDED.email, ENDED.password);
   ended.termsAccepted = TERMS_VERSION;
+  // Accepted the version before Hard pull's (config/terms.json hardPull), which agreed to site outcomes already.
+  fake.addUser(EARLIER.email, EARLIER.password).termsAccepted = "2026-12";
   ended.account = { ...TRIAL_ACCOUNT, state: "EXPIRED", access: { allowed: false, reason: "trial_ended" }, trial: { ...TRIAL_ACCOUNT.trial, signupsUsed: 30, signupsLeft: 0 } };
   const dir = mkdtempSync(path.join(tmpdir(), "prequal-signin-gate-"));
   const home = path.join(dir, "home");
@@ -260,6 +263,26 @@ void app.whenReady().then(async () => {
       await page.until(`document.body.innerText.includes("Choose a plan to go on") && document.body.innerText.includes("Your free trial is over") && document.body.innerText.includes("OneProfile Pro")`, "the plan step");
       await nothingShown(page, "the plan step");
       await page.shot("9-plan-step");
+      await click(page, "Sign out");
+      await page.until(`!!document.querySelector("input[name=password]")?.getClientRects().length`, "the sign-in screen");
+    });
+
+    await check("an account that accepted the terms before Hard pull is asked once, told what changed, and nothing of the app shows until it agrees", async () => {
+      const { page } = open!;
+      await signIn(page, EARLIER);
+      await page.until(`document.querySelector(".gate-title")?.textContent === "We updated the Terms of Service and Privacy Policy"`, "the updated terms' screen");
+      const said = await page.text();
+      assert.match(said, /What's new: the Hard pull section\. The app fills a bank's or store's credit application and stops before it is sent\. You review it and submit it yourself\. Each one you submit is a hard credit check\./);
+      assert.doesNotMatch(said, /how each site's run ended/, "site outcomes were agreed to with 2026-12: not said again");
+      await nothingShown(page, "the updated terms' screen");
+      await page.shot("9b-updated-terms");
+      await fill(page, { agree: "on" }, "Continue");
+      await page.until(SIGNED_IN, "the app, once agreed");
+      assert.equal(fake.users.get(EARLIER.email)?.termsAccepted, TERMS_VERSION);
+      await click(page, "Sign out");
+      await page.until(`!!document.querySelector("input[name=password]")?.getClientRects().length`, "the sign-in screen");
+      await signIn(page, EARLIER);
+      await page.until(SIGNED_IN, "the app, not asked again");
       await click(page, "Sign out");
       await page.until(`!!document.querySelector("input[name=password]")?.getClientRects().length`, "the sign-in screen");
     });

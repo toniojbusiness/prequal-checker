@@ -27,14 +27,15 @@ const docs = legal(`(l) => l.renderAll()`) as Doc[];
 const terms = docs.find((d) => d.name === "terms-of-service")!;
 const privacy = docs.find((d) => d.name === "privacy-policy")!;
 
-test("both documents are version 2026-12, the version the sign-up records, final and effective 2026-10-29", () => {
+test("both documents are version 2027-01, the version the sign-up records, final and effective 2026-11-12", () => {
   assert.deepEqual(docs.map((d) => d.name), ["terms-of-service", "privacy-policy"]);
   for (const doc of docs) {
-    assert.equal(doc.meta.version, "2026-12");
+    assert.equal(doc.meta.version, "2027-01");
+    assert.equal(doc.meta.version, termsConfig.version, "the version the backend asks every account for");
     assert.equal(doc.meta.status, "final");
-    assert.equal(doc.meta.effective, "2026-10-29");
+    assert.equal(doc.meta.effective, "2026-11-12");
     assert.doesNotMatch(doc.html, /Draft for review|\(draft\)/);
-    assert.match(doc.html, /Version 2026-12\. Effective 2026-10-29/);
+    assert.match(doc.html, /Version 2027-01\. Effective 2026-11-12/);
   }
 });
 
@@ -47,8 +48,10 @@ test("no placeholder is left", () => {
 
 test("the privacy policy says what site outcomes send and keep, from which version, and how to turn them off, as the app and backend do", () => {
   const text = privacy.html.replace(/<[^>]+>/g, "");
-  assert.equal(termsConfig.siteOutcomes, privacy.meta.version, "the version that first says it is the one the app and backend wait for");
-  assert.match(text, /Once you accept this version of the policy \(2026-12\)/);
+  // The version that first says it, which the app and backend wait for; a later one says it too.
+  assert.equal(termsConfig.siteOutcomes, "2026-12");
+  assert.ok(privacy.meta.version >= termsConfig.siteOutcomes);
+  assert.match(text, /Once you accept the 2026-12 version of this policy or a later one/);
   assert.match(text, new RegExp(`one line of at most ${REASON_LENGTH} characters`));
   // backend/src/lib/siteOutcomes.ts' OUTCOME_DAYS.
   assert.match(text, /deleted about 30 days after their day/);
@@ -56,6 +59,22 @@ test("the privacy policy says what site outcomes send and keep, from which versi
   assert.match(text, /Until you accept it, nothing is sent/);
   const termsText = docs.find((d) => d.name === "terms-of-service")!.html.replace(/<[^>]+>/g, "");
   assert.match(termsText, /unless you turn off Help improve sites/);
+});
+
+test("from 2027-01, both documents say what the Hard pull section does: the app fills a credit application, never submits it, and the user's submit is a hard inquiry", () => {
+  assert.equal(termsConfig.hardPull, "2027-01", "the version that first says it, whose acceptance screen tells an account of an earlier one");
+  assert.ok(terms.meta.version >= termsConfig.hardPull && privacy.meta.version >= termsConfig.hardPull);
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#39;/g, "'");
+  const termsText = plain(terms.html);
+  // Section 5: the free trial doesn't cover them (a paid plan's, as plan.ts says).
+  assert.match(termsText, /prequalifications, hard pull applications and quotes need a plan/);
+  // Section 8, beside the soft-pull rule.
+  assert.match(termsText, /Hard pull applications are never submitted by the app\. In the Hard pull section the app fills a Third-Party Site's credit application from your profile up to the step that sends it, or the step that asks for your Social Security number, and stops there; you review and submit it yourself\. Submitting it is a hard inquiry, which can lower your credit score\./);
+  assert.match(termsText, /It doesn't submit full credit applications\./);
+  const privacyText = plain(privacy.html);
+  assert.match(privacyText, /submits it from your computer \(or, for a hard pull application, leaves it for you to submit\), as you instructed/);
+  // The outcome kinds sent (backend/src/lib/siteOutcomes.ts OUTCOME_KINDS, "ready" among them).
+  assert.match(privacyText, /an account made, an account already there, a hard pull application filled for you to submit, left out, failed, or waiting on you/);
 });
 
 test("a page loads nothing from anywhere: no script, stylesheet, image or font, and its one style pinned by its CSP", () => {

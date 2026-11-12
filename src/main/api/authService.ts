@@ -10,7 +10,7 @@ import type { BackendConfig } from "./config";
 import type { EmailChanged, EmailCodeSent, Me, TermsAccepted } from "./contract";
 import { referralCodeOf } from "./rewardsService";
 import { cognitoTimestamp, deviceSecret, SrpSession } from "../../shared/srp";
-import { agreesToOutcomes, documentUrl, TERMS } from "./terms";
+import { documentUrl, TERMS, termsChanges } from "./terms";
 
 /**
  * Signing in to the OneProfile account, with Cognito's user pool (docs/aws-architecture.md,
@@ -174,9 +174,9 @@ export class AuthService {
     const session = this.read().session;
     const known = session && this.terms?.refreshToken === session.refreshToken ? this.terms : null;
     const terms = known ? known.state : session ? "unknown" : null;
-    // An account that accepted a version before the one that sends its sites' outcomes is told what changed as it is asked for it.
-    const outcomesAsked = known?.state === "required" && known.accepted !== null && !agreesToOutcomes(known.accepted) && agreesToOutcomes(known.current);
-    return { available: !!this.cognito, email: session?.email ?? null, step: session ? null : stepOf(this.flow), terms, ...(outcomesAsked ? { termsChange: "site-outcomes" as const } : {}), lastEmail: this.lastEmail, notice: this.notice, emailChange: session ? changeStepOf(this.emailChange) : null };
+    // An account that accepted an earlier version is told what changed as it is asked for the new one.
+    const changes = known?.state === "required" ? termsChanges(known.accepted, known.current) : [];
+    return { available: !!this.cognito, email: session?.email ?? null, step: session ? null : stepOf(this.flow), terms, ...(changes.length ? { termsChanges: changes } : {}), lastEmail: this.lastEmail, notice: this.notice, emailChange: session ? changeStepOf(this.emailChange) : null };
   }
 
   /** The terms version the signed-in account accepted, while it is the current one: null signed out, not known yet, or with a newer one to accept. */
