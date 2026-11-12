@@ -1,6 +1,46 @@
 import type { Catalog } from "../i18n";
 
 export const RELEASE_NOTES: Catalog = {
+  "New Hard pull section: banks' and stores' own credit applications. The app fills each one, and you submit it yourself. Each one you submit is a hard credit check.": {
+    es: "Nueva sección Consulta dura: las propias solicitudes de crédito de bancos y tiendas. La app llena cada una, y tú la envías. Cada una que envíes es una consulta dura de crédito.",
+    zh: "新增“硬查询”栏目：银行和商店自己的信用申请。应用会填写每一份，由您自己提交。您提交的每一份都会产生一次硬查询。",
+    vi: "Mục Kiểm tra cứng mới: đơn xin tín dụng của chính các ngân hàng và cửa hàng. Ứng dụng điền từng đơn, và bạn tự gửi. Mỗi đơn bạn gửi là một lần kiểm tra tín dụng cứng.",
+    tl: "Bagong seksyong Hard pull: ang sariling credit application ng mga bangko at tindahan. Pinupunan ng app ang bawat isa, at ikaw mismo ang magsa-submit nito. Bawat isa na isa-submit mo ay isang hard credit check.",
+    ko: "새 하드 조회 섹션: 은행과 매장의 자체 신용 신청서입니다. 앱이 각 신청서를 채우고, 제출은 직접 합니다. 제출하는 신청마다 하드 신용 조회가 됩니다.",
+    fr: "Nouvelle section Vérif. approf. : les demandes de crédit des banques et des magasins eux-mêmes. L’app remplit chacune, et vous l’envoyez vous-même. Chaque demande que vous envoyez entraîne une vérification de crédit approfondie.",
+    pt: "Nova seção Consulta rígida: as solicitações de crédito dos próprios bancos e lojas. O app preenche cada uma, e você mesmo a envia. Cada uma que você enviar é uma consulta de crédito rígida.",
+    ru: "Новый раздел «Жёст. запрос»: заявки на кредит самих банков и магазинов. Приложение заполняет каждую, а отправляете её вы сами. Каждая отправленная заявка означает жёсткую проверку кредитной истории.",
+  },
+  "With many profiles, the YOLO confirmation now fits the window and scrolls, so you can always reach Sites at once and start the run.": {
+    es: "Con muchos perfiles, la confirmación de YOLO ahora cabe en la ventana y se desplaza, así que siempre llegas a Sitios a la vez y puedes iniciar la ejecución.",
+    zh: "资料很多时，YOLO 确认框现在也能放进窗口并可滚动，您总能设置“同时运行的网站数”并开始运行。",
+    vi: "Khi có nhiều hồ sơ, hộp xác nhận YOLO giờ vừa cửa sổ và cuộn được, nên bạn luôn chọn được Số trang chạy cùng lúc và bắt đầu chạy.",
+    tl: "Kapag maraming profile, kasya na sa window ang kumpirmasyon ng YOLO at nag-i-scroll ito, kaya laging abot mo ang Mga site nang sabay at masisimulan mo ang run.",
+    ko: "프로필이 많아도 이제 YOLO 확인 창이 창 안에 맞고 스크롤되어, 언제든 동시 실행 사이트 수를 고르고 실행을 시작할 수 있습니다.",
+    fr: "Avec beaucoup de profils, la confirmation YOLO tient maintenant dans la fenêtre et défile : vous atteignez toujours Sites en même temps et pouvez démarrer.",
+    pt: "Com muitos perfis, a confirmação do YOLO agora cabe na janela e rola, então você sempre alcança Sites ao mesmo tempo e consegue iniciar a execução.",
+    ru: "При множестве профилей подтверждение YOLO теперь помещается в окно и прокручивается, так что до «Сайтов одновременно» и запуска всегда можно дойти.",
+  },
+  "Clearer, more direct wording across the app.": {
+    es: "Textos más claros y directos en toda la app.",
+    zh: "整个应用的文字更清晰、更直接。",
+    vi: "Câu chữ rõ ràng, thẳng thắn hơn trong toàn bộ ứng dụng.",
+    tl: "Mas malinaw at mas diretsong pananalita sa buong app.",
+    ko: "앱 전체의 문구가 더 명확하고 직접적으로 바뀌었습니다.",
+    fr: "Des textes plus clairs et plus directs dans toute l’app.",
+    pt: "Textos mais claros e diretos em todo o app.",
+    ru: "Тексты во всём приложении стали понятнее и прямее.",
+  },
+  "Prequalification fixes: Barclays and Breeze fill again. Three that may be hard credit checks were removed.": {
+    es: "Correcciones en precalificaciones: Barclays y Breeze vuelven a llenarse. Quitamos tres que podrían ser consultas duras de crédito.",
+    zh: "预审修复：Barclays 和 Breeze 又能自动填写了。移除了三个可能产生硬查询的网站。",
+    vi: "Sửa lỗi sơ duyệt: Barclays và Breeze điền được trở lại. Đã bỏ ba trang có thể là kiểm tra tín dụng cứng.",
+    tl: "Mga ayos sa prequalification: napupunan na ulit ang Barclays at Breeze. Inalis ang tatlo na puwedeng maging hard credit check.",
+    ko: "사전 심사 수정: Barclays와 Breeze를 다시 채울 수 있습니다. 하드 신용 조회일 수 있는 세 곳은 뺐습니다.",
+    fr: "Corrections des préqualifications : Barclays et Breeze se remplissent à nouveau. Trois qui pourraient être des vérifications de crédit approfondies ont été retirées.",
+    pt: "Correções nas pré-qualificações: Barclays e Breeze voltam a ser preenchidos. Removemos três que podem ser consultas de crédito rígidas.",
+    ru: "Исправления предодобрений: Barclays и Breeze снова заполняются. Убрали три, которые могут быть жёсткой проверкой кредитной истории.",
+  },
   "Choose your language: English, Spanish, Simplified Chinese, Vietnamese, Tagalog, Korean, French, Portuguese (Brazil) or Russian, from Language beside Theme in the sidebar, or on the sign-in screen.": {
     es: "Elige tu idioma: inglés, español, chino simplificado, vietnamita, tagalo, coreano, francés, portugués (Brasil) o ruso, desde Idioma junto a Tema en la barra lateral, o en la pantalla de inicio de sesión.",
     zh: "选择您的语言：英语、西班牙语、简体中文、越南语、他加禄语、韩语、法语、葡萄牙语（巴西）或俄语，可在侧边栏“主题”旁的“语言”中选择，也可在登录界面选择。",
