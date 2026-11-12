@@ -396,7 +396,7 @@ Built: `userId`, `terms`, `account`, `entitlements`, `device`, `session` and `pr
 or subscription yet, not disabled, and neither the owner's nor ever a tester's (whose grant is its
 access, and once ended, over) nor ever invited to OneProfile Business (whose checkout is all it is
 offered), starts a trial of Pro's computers for 30 sign-ups (sign-up and
-simple sign-up sites, for any number of profiles; prequalifications and quotes need a plan), each taken as it
+simple sign-up sites, for any number of profiles; prequalifications, hard pull applications and quotes need a plan), each taken as it
 starts (`POST /trial/signups`): once an account, and once a computer, whichever account it is
 signed in to.
 Without an `X-Machine-Key` no trial starts (`computer_unidentified`); from a computer that had one,
@@ -955,9 +955,10 @@ runs are recorded (`POST /runs` writes nothing for them); how each site went is 
 **`GET /admin/runs?view=sites`** (`&test=true` for the test runs'): the Site problems panel, from
 the site outcomes the apps sent (`POST /site-outcomes`), a query of their partition rather than the
 whole table: `since` (the first of the `days`, 30, UTC), the `totals` of every site that ran
-(`sites`, and its runs `made`, `exists` (an account there already), `skipped`, `failed` and
-`needsYou`), and `sites`, at most 200: each site that went much worse than usual (`changed`: its
-last 3 days' runs made or found an account at least 30 points less often than the 27 days before,
+(`sites`, and its runs `made`, `exists` (an account there already), `ready` (a hard-pull
+application filled for the user to submit), `skipped`, `failed` and `needsYou`), and `sites`, at
+most 200: each site that went much worse than usual (`changed`: its last 3 days' runs made or found
+an account, or filled an application for the user to submit, at least 30 points less often than the 27 days before,
 with 3 runs and 10 runs in them at least), the most first, then each with problems in the last 7
 days, those with the most failures (`failed` and `skipped`) first. Each has its counts for the
 `week`, the `recent` 3 days and its `usual`, `recentRate` and `usualRate` (the share made or
@@ -966,7 +967,7 @@ first: `at`, `kind`, `category`, `reason`, `appVersion`, `platform`, `catalog`),
 and `lastCatalog` (the catalog its latest run came from).
 
 ```json
-200 { "test": false, "since": "2026-09-29", "days": 30, "totals": { "made": 812, "exists": 17, "skipped": 21, "failed": 64, "needsYou": 38, "sites": 143 }, "sites": [{ "siteId": "acme-signup", "week": { "made": 2, "exists": 0, "skipped": 0, "failed": 9, "needsYou": 0 }, "recent": { … }, "usual": { … }, "recentRate": 0.1, "usualRate": 0.95, "changed": true, "categories": [{ "category": "page-changed", "count": 8 }], "samples": [{ "at": "2026-10-28T13:00:00Z", "kind": "failed", "category": "page-changed", "reason": "Couldn't find the \"…\" button", "appVersion": "1.3.7", "platform": "darwin", "catalog": "20261027T120000Z-3fa9c2b41d07" }], "lastProblemAt": "2026-10-28T13:00:00Z", "lastCatalog": "20261027T120000Z-3fa9c2b41d07" }] }
+200 { "test": false, "since": "2026-09-29", "days": 30, "totals": { "made": 812, "exists": 17, "ready": 0, "skipped": 21, "failed": 64, "needsYou": 38, "sites": 143 }, "sites": [{ "siteId": "acme-signup", "week": { "made": 2, "exists": 0, "ready": 0, "skipped": 0, "failed": 9, "needsYou": 0 }, "recent": { … }, "usual": { … }, "recentRate": 0.1, "usualRate": 0.95, "changed": true, "categories": [{ "category": "page-changed", "count": 8 }], "samples": [{ "at": "2026-10-28T13:00:00Z", "kind": "failed", "category": "page-changed", "reason": "Couldn't find the \"…\" button", "appVersion": "1.3.7", "platform": "darwin", "catalog": "20261027T120000Z-3fa9c2b41d07" }], "lastProblemAt": "2026-10-28T13:00:00Z", "lastCatalog": "20261027T120000Z-3fa9c2b41d07" }] }
 ```
 
 Errors: `403 owner_required`, the device and account checks, `403 session_required`, `409 session_taken_over`.
@@ -1111,7 +1112,9 @@ from before it (1.3.8, sending from dev and staging) gets and drops. A customer'
 "Site outcomes, as built"): the `app`'s `version` and `platform`, whether these are `test` runs'
 (the app's test mode, which submits nothing: kept apart), and 1 to 50 `outcomes`, each a site's
 `siteId` (its file's name), the `catalog`'s version it ran from (or null), its `kind` (`made`,
-`account-exists`, `skipped`, `failed`, `needs-you`) and, for a kind that made no account, its
+`account-exists`, `ready` (a hard-pull application filled for the user to submit, which the app
+never does: the site worked), `skipped`, `failed`, `needs-you`) and, for a kind that made no
+account and isn't `ready`, its
 `category` (`bot-check`, `blocked`, `access-denied`, `spam-filter`, `timeout`, `network`,
 `page-changed`, `code`, `question`, `review`, `error`) and optionally its `reason` (up to 400
 characters, kept as at most 200). The app scrubs the reason first (no profile value, email, code,

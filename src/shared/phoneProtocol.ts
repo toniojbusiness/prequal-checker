@@ -61,7 +61,7 @@ export interface LastRunView {
 /** A recent outcome of the profile in use's runs: an account made, a prequalification's result, a quote asked. */
 export interface ResultView {
   site: string;
-  kind: "prequal" | "signup" | "quote";
+  kind: "prequal" | "hardpull" | "signup" | "quote";
   /** As the site list says it: "Account created", "Approved", "Offers shown", "Quote asked for". */
   outcome: string;
   /** A prequalification's own words for it (redacted), where it said any. */
@@ -118,6 +118,8 @@ export interface YoloPlanView {
   trialOnly?: boolean;
   /** Of its sites, those whose platform won't send the address another code yet. */
   waiting?: Array<{ platform: string; count: number; until: string }>;
+  /** What the run does that its confirmation says first, as a message: a Hard pull run's, that the app fills each application and the user submits each one. */
+  note?: string;
 }
 
 /** The computer's state, as the phone shows it: sent as the phone connects, and again as anything in it changes. */

@@ -146,6 +146,12 @@ test("a run's end is told as its kind, and for one that made no account a catego
   assert.equal(failed("Page script failed: TypeError: x is undefined"), "error");
   // A run stopped part way, or waiting in the queue, didn't end on its site.
   for (const state of ["stopped", "queued", "running"] as const) assert.equal(outcomeOf({ state, reason: "Stopped" }), null);
+  // A hard-pull application filled for the user to submit: the site worked, under Needs you or in front of them.
+  assert.deepEqual(outcomeOf({ state: "needs-user", reason: "Application filled, ready for you to submit.", need: "review", ready: true }), { kind: "ready" });
+  assert.deepEqual(outcomeOf({ state: "done", reason: "Application filled, ready for you to submit.", ready: true }), { kind: "ready" });
+  // One stopped part way, or failed before it was filled, isn't.
+  assert.equal(outcomeOf({ state: "stopped", reason: "Stopped", ready: true }), null);
+  assert.equal(outcomeOf({ state: "failed", reason: "Couldn't find the email box", ready: false })?.kind, "failed");
 });
 
 test("a reason is sent as one short line: no page's words, link's path or query, code, or anything saved on the computer", () => {
@@ -281,7 +287,7 @@ test("the owner's Site problems panel asks GET /admin/runs?view=sites, the test 
   assert.equal(answer.state, "ready");
   const [acme, zen] = answer.data!.sites;
   assert.equal(answer.data!.sites.length, 2);
-  assert.deepEqual([acme?.name, acme?.file, acme?.categories, acme?.samples.length, acme?.usual], ["Acme", "src/main/sites/acme-signup.ts", [{ category: "page-changed", count: 3 }], 1, { made: 20, exists: 0, skipped: 0, failed: 0, needsYou: 0 }]);
+  assert.deepEqual([acme?.name, acme?.file, acme?.categories, acme?.samples.length, acme?.usual], ["Acme", "src/main/sites/acme-signup.ts", [{ category: "page-changed", count: 3 }], 1, { made: 20, exists: 0, ready: 0, skipped: 0, failed: 0, needsYou: 0 }]);
   assert.deepEqual([zen?.name, zen?.usualRate], [null, null]);
   await admin.siteProblems(true);
   assert.equal(seen[1]?.url, "/admin/runs?view=sites&test=true");

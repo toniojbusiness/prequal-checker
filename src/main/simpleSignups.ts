@@ -25,10 +25,12 @@ export function isSimpleSignup(adapter: Adapter): boolean {
 
 /**
  * Whether the site can't go far without the profile's SSN: a prequalification, whose soft pull
- * runs on it. A YOLO run sets one aside at once, unloaded, while the profile has none.
+ * runs on it, or a hard-pull application, which asks it as every credit application does. A YOLO
+ * run sets one aside at once, unloaded, while the profile has none.
  */
 export function needsSsn(adapter: Adapter): boolean {
-  return (adapter.kind ?? "prequal") === "prequal";
+  const kind = adapter.kind ?? "prequal";
+  return kind === "prequal" || kind === "hardpull";
 }
 
 /** What `asks` may list (SiteAsk). */

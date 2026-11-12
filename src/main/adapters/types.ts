@@ -23,7 +23,7 @@ export interface AdapterContext {
   /**
    * Sign-ups and quotes only: whether the run may click the button that creates the account or
    * shows the quote. Off in test runs, which stop on that button instead. Prequalifications have
-   * prequalSubmit.
+   * prequalSubmit; a hard-pull application is never submitted (hardPull).
    */
   allowSubmit?: boolean;
   /**
@@ -34,6 +34,14 @@ export interface AdapterContext {
    * shows the quote, a sign-up's with its terms box.
    */
   testRun?: boolean;
+  /**
+   * A hard-pull credit application (HardPullAdapter): nothing that may send it is ever clicked, in
+   * any mode (fillSteps' application guard, testStop.ts applicationStopReason). A real run fills it
+   * up to the step that may send it and stops there for the user to review and submit; a test run
+   * stops before filling that step. StepRules.hardPull, which kit/application.ts sets, says the same
+   * from the site's own code.
+   */
+  hardPull?: boolean;
   /**
    * Prequalifications in a YOLO run only, never a test run: their final step is submitted where
    * its page says the check is a soft pull (submitDecision, with the site's softPullPhrases as
@@ -254,4 +262,23 @@ export interface QuoteAdapter extends BaseAdapter {
   fill(ctx: AdapterContext): Promise<FillOutcome>;
 }
 
-export type Adapter = PrequalAdapter | SignupAdapter | QuoteAdapter;
+/**
+ * A hard-pull credit application (a bank's credit card, a store card through the retailer's
+ * issuer, a personal loan): filled from the profile up to the step that may send it (its final
+ * step, a credit authorization or e-signature consent, a button that submits or agrees to it),
+ * where the run stops for the user to review it and submit it themselves. The app never clicks
+ * anything there, in any mode, whatever the site's rules say (AdapterContext.hardPull); a test run
+ * stops before filling that step. Its file fills with fillApplication (kit/application.ts), never
+ * fillSteps itself, and its id ends in "-apply" (scripts/check-sites.mjs).
+ */
+export interface HardPullAdapter extends BaseAdapter {
+  kind: "hardpull";
+  /** As PrequalAdapter.captchaAtSubmit: a CAPTCHA beside the final button, which the user ticks with their own submit. */
+  captchaAtSubmit?: boolean;
+  /** A code the site emails on the way to the application (to sign in or confirm the email), for Gmail to type as for a sign-up (EmailedCode). Never in a test run. */
+  emailed?: EmailedCode;
+  /** Fills the application and stops on the step that may send it. Never submits it. */
+  fill(ctx: AdapterContext): Promise<FillOutcome>;
+}
+
+export type Adapter = PrequalAdapter | HardPullAdapter | SignupAdapter | QuoteAdapter;

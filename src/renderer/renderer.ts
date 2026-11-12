@@ -781,7 +781,8 @@ function siteState(site: SiteInfo): { state: RunState; className: string; label:
   return {
     state: record.state,
     className: hasAccount || filled ? "submitted" : needed ? "parked" : record.state,
-    label: hasAccount ? t("Account exists") : filled ? t("Done") : needed ? STATE_LABELS.parked
+    // A hard-pull application a YOLO run filled is under Needs you, ready for the user to submit.
+    label: hasAccount ? t("Account exists") : filled ? t("Done") : needed ? STATE_LABELS[record.state === "ready-to-submit" ? "ready-to-submit" : "parked"]
       : record.account === "created" ? t("Account made") : record.prequal ? tr(PREQUAL_RESULTS[record.prequal.result]) : STATE_LABELS[record.state],
     title: t("Last run {at}: {reason}", { at: timeOf(record.at), reason: localize(record.reason) }),
     at: record.at,
@@ -925,7 +926,7 @@ let categoryFilter: CategoryFilter = "all";
 /** Any, or the sites a profile has an account on (`has:<id>`) or hasn't (`none:<id>`): done, for prequalifications. */
 let accountFilter = "all";
 /** The categories folded in the list, by section. */
-const folded: Record<SiteSection, Set<Category>> = { prequal: new Set(), signup: new Set(), simple: new Set(), quote: new Set() };
+const folded: Record<SiteSection, Set<Category>> = { prequal: new Set(), hardpull: new Set(), signup: new Set(), simple: new Set(), quote: new Set() };
 
 /** Each site's searchable text: its name, domain and category, lower case. */
 const searchText = new Map<string, string>();
@@ -1426,7 +1427,7 @@ function renderSites(): void {
   // each count under its name.
   const short = tabs.length > 2;
   const bar = document.querySelector(".tabs")!;
-  bar.classList.remove("tight", "snug");
+  bar.classList.remove("tight", "snug", "wrapped");
   bar.classList.toggle("stacked", tabs.length > 3);
   for (const tab of SITE_SECTIONS) {
     const count = counts.get(tab)!;
@@ -1438,8 +1439,12 @@ function renderSites(): void {
     button.replaceChildren((short && SHORT_TITLES[tab]) || KIND_TITLES[tab], h("span", { className: "tab-count", textContent: formatNumber(count, { useGrouping: false }) }));
     button.setAttribute("aria-label", tn(count, "{section}, {n} site", "{section}, {n} sites", { section: KIND_TITLES[tab] }));
     const sites = tn(count, "{section}: {n} site", "{section}: {n} sites", { section: KIND_TITLES[tab] });
-    button.title = SECTION_NOTES[tab] ? t("{sites}. {note}", { sites, note: SECTION_NOTES[tab] }) : sites;
+    button.title = SECTION_NOTES[tab] ? t("{sites}. {note}", { sites, note: SECTION_NOTES[tab] }) : SECTION_WARNINGS[tab] ? `${sites}. ${SECTION_WARNINGS[tab]}` : sites;
   }
+  // The section's own warning, under its tabs, while its list shows.
+  const warning = $("section-note");
+  warning.hidden = !SECTION_WARNINGS[section];
+  warning.textContent = SECTION_WARNINGS[section] ?? "";
   // A language's names that don't fit beside their counts stack them too, and smaller where even
   // then they don't (test/i18nFit.test.ts keeps each language within the smaller size).
   // First less padding, which is all the English's three tabs and counts need (1.3.8's row, by a
@@ -1447,6 +1452,8 @@ function renderSites(): void {
   if (!bar.classList.contains("stacked") && bar.scrollWidth > bar.clientWidth) bar.classList.add("snug");
   if (bar.classList.contains("snug") && bar.scrollWidth > bar.clientWidth) bar.classList.replace("snug", "stacked");
   if (bar.scrollWidth > bar.clientWidth) bar.classList.add("tight");
+  // Five tabs a language's names don't fit one row of even then: two rows, as many to a row as fit.
+  if (bar.scrollWidth > bar.clientWidth) bar.classList.add("wrapped");
   const yolo = $("yolo") as HTMLButtonElement;
   const count = counts.get(section)!;
   yolo.disabled = !!why || !count;
@@ -1776,6 +1783,7 @@ function renderMark(card: "needs" | "yolo"): void {
 /** A count of a section's sites, in words: "3 sign-ups". */
 const KIND_COUNTS: Record<SiteSection, (n: number) => string> = {
   prequal: (n) => tn(n, "{n} prequalification", "{n} prequalifications"),
+  hardpull: (n) => tn(n, "{n} hard pull application", "{n} hard pull applications"),
   signup: (n) => tn(n, "{n} sign-up", "{n} sign-ups"),
   simple: (n) => tn(n, "{n} simple sign-up", "{n} simple sign-ups"),
   quote: (n) => tn(n, "{n} quote", "{n} quotes"),
@@ -1783,18 +1791,24 @@ const KIND_COUNTS: Record<SiteSection, (n: number) => string> = {
 /** What YOLO does, in its tooltip: runs all the section's sites. */
 const RUN_ALL: Record<SiteSection, (n: number) => string> = {
   prequal: (n) => tn(n, "Run the {n} prequalification", "Run all {n} prequalifications one after another"),
+  hardpull: (n) => tn(n, "Fill the {n} hard pull application, for you to submit", "Fill all {n} hard pull applications one after another, for you to submit"),
   signup: (n) => tn(n, "Run the {n} sign-up", "Run all {n} sign-ups one after another"),
   simple: (n) => tn(n, "Run the {n} simple sign-up", "Run all {n} simple sign-ups one after another"),
   quote: (n) => tn(n, "Run the {n} quote", "Run all {n} quotes one after another"),
 };
 /** A site of the section, in a list of what each kind does: "a sign-up". */
-const KIND_ONE: Record<SiteSection, string> = { prequal: t("prequalification"), signup: t("sign-up"), simple: t("simple sign-up"), quote: t("quote") };
+const KIND_ONE: Record<SiteSection, string> = { prequal: t("prequalification"), hardpull: t("hard pull application"), signup: t("sign-up"), simple: t("simple sign-up"), quote: t("quote") };
 /** Each section's tab, card and overview title. */
-const KIND_TITLES: Record<SiteSection, string> = { prequal: t("Prequalification"), signup: t("Sign-ups"), simple: t("Simple sign-ups"), quote: t("Quotes") };
+const KIND_TITLES: Record<SiteSection, string> = { prequal: t("Prequalification"), hardpull: t("Hard pull"), signup: t("Sign-ups"), simple: t("Simple sign-ups"), quote: t("Quotes") };
 /** A tab's name where three or more share the row. */
 const SHORT_TITLES: Partial<Record<SiteSection, string>> = { prequal: t("Prequal"), simple: t("Simple") };
 /** What a section's sites have in common where its name doesn't say, for its tab and its Overview card. */
 const SECTION_NOTES: Partial<Record<SiteSection, string>> = { simple: t("Sign-ups that ask for no SSN or other ID, and need no code or link from your email") };
+/**
+ * What a section's list says under its tabs, and its Overview card under its title, where its
+ * sites need saying plainly before anything runs: Hard pull's, that each is a hard credit check.
+ */
+const SECTION_WARNINGS: Partial<Record<SiteSection, string>> = { hardpull: t("Credit applications. Each one you submit is a hard credit check: it can lower your score and stays on your credit report for about two years.") };
 
 /** A YOLO run's title: its section's, or Everything for a run of every section. */
 function scopeTitle(scope: YoloScope): string {
@@ -1887,6 +1901,8 @@ async function confirmYolo(): Promise<void> {
   }
   leftPlans = new Map();
   ($("yolo-include-done") as HTMLInputElement).checked = false;
+  // Hard pull is left out of Everything unless picked, each time.
+  ($("yolo-include-hardpull") as HTMLInputElement).checked = false;
   // The section shown, one at a time, for the profile in use, unless picked otherwise, each time.
   ($("yolo-scope-section") as HTMLInputElement).checked = true;
   ($("yolo-parallel") as HTMLSelectElement).value = "1";
@@ -1898,9 +1914,24 @@ async function confirmYolo(): Promise<void> {
 /** The confirmation's pick between the section shown and every section. */
 function pickScope(): void {
   if (!picks || plan?.resume) return;
-  const everything = ($("yolo-scope-everything") as HTMLInputElement).checked;
-  plan = { ...(everything ? picks.everything : picks.section), resume: false };
+  plan = { ...pickedOf(picks), resume: false };
   renderConfirm();
+}
+
+/** Whether the confirmation's Everything takes the Hard pull applications too: only where picked. */
+function hardPullPicked(): boolean {
+  return ($("yolo-scope-everything") as HTMLInputElement).checked && ($("yolo-include-hardpull") as HTMLInputElement).checked;
+}
+
+/**
+ * The plan the confirmation runs of a profile's two: the section shown's, or Everything's, with
+ * its Hard pull applications, last, where they are picked (YoloPlan.hardPull).
+ */
+function pickedOf(of: { section: YoloPlan; everything: YoloPlan }): YoloPlan {
+  if (!($("yolo-scope-everything") as HTMLInputElement).checked) return of.section;
+  const hard = hardPullPicked() ? of.everything.hardPull : undefined;
+  if (!hard) return of.everything;
+  return { ...of.everything, count: of.everything.count + hard.count, done: of.everything.done + hard.done, sections: [...(of.everything.sections ?? []), { section: "hardpull", count: hard.count, done: hard.done }] };
 }
 
 /**
@@ -1916,8 +1947,7 @@ function tick(ids: readonly string[]): void {
   if (plan?.resume) return;
   picks = newPlans.get(lead) ?? null;
   if (!picks) return;
-  const everything = ($("yolo-scope-everything") as HTMLInputElement).checked;
-  plan = { ...(everything ? picks.everything : picks.section), resume: false };
+  plan = { ...pickedOf(picks), resume: false };
 }
 
 async function confirmResume(run: YoloRun): Promise<void> {
@@ -1948,7 +1978,7 @@ function countFor(id: string): number {
   if (plan.resume) return leftPlans.get(id)?.left ?? 0;
   const of = newPlans.get(id);
   if (!of) return 0;
-  const picked = ($("yolo-scope-everything") as HTMLInputElement).checked ? of.everything : of.section;
+  const picked = pickedOf(of);
   return picked.count + (($("yolo-include-done") as HTMLInputElement).checked ? picked.done : 0);
 }
 
@@ -2014,6 +2044,12 @@ function renderProfilePicks(): void {
  * or "Each sign-up" (`noun`, an Everything run's).
  */
 function whatEach(kind: SiteInfo["kind"], test: boolean, noun = ""): string {
+  if (kind === "hardpull") {
+    if (test) return noun ? t("Each {kind} stops before the step that sends it, so nothing is submitted.", { kind: noun }) : t("Each stops before the step that sends it, so nothing is submitted.");
+    return noun
+      ? t("Each {kind} is filled up to the step that sends it, then waits under Needs you for you to review and submit it yourself.", { kind: noun })
+      : t("Each is filled up to the step that sends it, then waits under Needs you for you to review and submit it yourself.");
+  }
   if (kind === "signup") {
     if (test) return noun ? t("Each {kind} is filled with your saved profile and account password, up to its create button.", { kind: noun }) : t("Each is filled with your saved profile and account password, up to its create button.");
     return noun ? t("Each {kind} creates a real account with your saved profile and account password.", { kind: noun }) : t("Each creates a real account with your saved profile and account password.");
@@ -2034,7 +2070,7 @@ function renderConfirm(): void {
   // Each profile's plan of the section shown or of every section, a new run's: what it runs, and those done it leaves out.
   const planOf = (id: string) => {
     const of = newPlans.get(id);
-    return resume || !of ? null : ($("yolo-scope-everything") as HTMLInputElement).checked ? of.everything : of.section;
+    return resume || !of ? null : pickedOf(of);
   };
   const done = ticked.reduce((n, id) => n + (planOf(id)?.done ?? 0), 0);
   const total = ticked.reduce((n, id) => n + (resume ? countFor(id) : (planOf(id)?.count ?? 0) + (planOf(id)?.done ?? 0)), 0);
@@ -2069,14 +2105,17 @@ function renderConfirm(): void {
   if (sections.length > 1 && !several) {
     parts.push(t("In this order: {list}.", { list: formatList(sections.map(({ section, n }) => (section === "signup" && other ? tn(n, "{n} other sign-up", "{n} other sign-ups") : KIND_COUNTS[section](n)))) }));
   }
-  if (plan.trialOnly) parts.push(t("Your free trial covers sign-ups and simple sign-ups, so this run takes only those. Prequalifications and quotes need a plan."));
+  if (plan.trialOnly) parts.push(t("Your free trial covers sign-ups and simple sign-ups, so this run takes only those. Prequalifications, hard pull applications and quotes need a plan."));
+  // Hard pull's own run says first what it does: the user submits each application, never the app.
+  if (planned === "hardpull") parts.unshift(t("OneProfile fills each application, and you submit each one yourself."));
   if (count) {
     const kinds = everything ? sections.map((s) => sectionKind(s.section)) : [sectionKind(planned)];
     if (!everything) parts.push(whatEach(kinds[0]!, test));
     else {
       if (kinds.includes("signup")) parts.push(whatEach("signup", test, KIND_ONE.signup));
-      const rest = sections.filter((s) => sectionKind(s.section) !== "signup");
+      const rest = sections.filter((s) => sectionKind(s.section) !== "signup" && s.section !== "hardpull");
       if (rest.length) parts.push(whatEach(sectionKind(rest[0]!.section), test, formatList(rest.map((s) => KIND_ONE[s.section]))));
+      if (kinds.includes("hardpull")) parts.push(whatEach("hardpull", test, KIND_ONE.hardpull));
     }
     if (kinds.includes("signup") && ticked.includes(active) && !profile?.hasAccountPassword) parts.push(t("You have no account password saved, so most will need you."));
     parts.push(t("If a site needs you, it goes under Needs you with the reason, and the next site starts."));
@@ -2101,8 +2140,15 @@ function renderConfirm(): void {
     // The tab's short name where it has one, so both pills share a line at the sidebar's width.
     const shown = picks.section.kind as SiteSection;
     $("yolo-scope-section-label").textContent = `${SHORT_TITLES[shown] ?? KIND_TITLES[shown]} · ${formatNumber(sum(picks.section))}`;
-    $("yolo-scope-everything-label").textContent = `${t("Everything")} · ${formatNumber(sum(picks.everything))}`;
-    ($("yolo-scope-everything") as HTMLInputElement).disabled = !sum(picks.everything);
+    $("yolo-scope-everything-label").textContent = `${t("Everything")} · ${formatNumber(sum(hardPullPicked() ? pickedOf(picks) : picks.everything))}`;
+    ($("yolo-scope-everything") as HTMLInputElement).disabled = !sum(picks.everything) && !picks.everything.hardPull;
+  }
+  // Everything's Hard pull applications, left out unless picked: the lead profile's, with those done where they are included.
+  const hard = !resume && everything ? picks?.everything.hardPull : undefined;
+  $("yolo-hardpull").hidden = !hard || !(hard.count + hard.done);
+  if (hard) {
+    const n = hard.count + (included ? hard.done : 0);
+    $("yolo-hardpull-label").textContent = tn(n, "Include the {n} Hard pull application, filled for you to submit", "Include the {n} Hard pull applications, each filled for you to submit");
   }
   const message = $("yolo-confirm-message");
   const [question, ...details] = parts;
@@ -2135,14 +2181,15 @@ async function startYolo(): Promise<void> {
   const { kind: planned, resume } = plan;
   const count = plannedCount();
   const includeDone = ($("yolo-include-done") as HTMLInputElement).checked && !resume;
+  const hardPull = planned === EVERYTHING && !resume && hardPullPicked();
   const parts = pickedShares();
   const alone = parts.length === 1 && parts[0]!.profile === profileList.active;
   closeConfirm();
   try {
     if (resume) await api.resumeYolo(planned, parts);
     // The profile in use alone, as ever; another, or several at once, by their parts.
-    else if (alone) await api.startYolo(planned, count, includeDone, parts[0]!.parallel);
-    else await api.startYolo(planned, parts[0]?.count ?? 0, includeDone, parts[0]?.parallel ?? 1, parts);
+    else if (alone) await api.startYolo(planned, count, includeDone, parts[0]!.parallel, undefined, hardPull);
+    else await api.startYolo(planned, parts[0]?.count ?? 0, includeDone, parts[0]?.parallel ?? 1, parts, hardPull);
   } catch (err) {
     addLog(cleanIpcError(err), true);
   }
@@ -2569,9 +2616,11 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
   );
 
   const note = SECTION_NOTES[section];
+  const warning = SECTION_WARNINGS[section];
   const children: Array<Node | string> = [
     h("header", { className: "ov-head" }, h("h2", { textContent: title }), h("span", { className: "ov-total", textContent: tn(list.length, "{n} site", "{n} sites") })),
     ...(note ? [h("p", { className: "ov-note", textContent: t("{note}. They are under Sign-ups too.", { note }) })] : []),
+    ...(warning ? [h("p", { className: "ov-note", textContent: warning })] : []),
     h("p", { className: "ov-hero" }, ...tf<Node>("{done} of {total} done", { done: h("strong", { textContent: formatNumber(counts.done) }), total: list.length })),
     bar,
     legend,
@@ -2653,11 +2702,11 @@ function overviewCategories(): HTMLElement | null {
   if (present.length < 2) return null;
   const marks = profileMarks();
   // Counted in one pass: each category's sites, its prequalifications, and each profile's.
-  const tally = new Map<Category, { total: number; prequal: number; by: Map<string, number> }>();
+  const tally = new Map<Category, { total: number; kinds: Map<SiteInfo["kind"], number>; by: Map<string, number> }>();
   for (const site of sites) {
-    const entry = tally.get(site.category) ?? { total: 0, prequal: 0, by: new Map<string, number>() };
+    const entry = tally.get(site.category) ?? { total: 0, kinds: new Map<SiteInfo["kind"], number>(), by: new Map<string, number>() };
     entry.total++;
-    if (site.kind === "prequal") entry.prequal++;
+    entry.kinds.set(site.kind, (entry.kinds.get(site.kind) ?? 0) + 1);
     for (const p of marks) if (madeOn(p.id, site.id)) entry.by.set(p.id, (entry.by.get(p.id) ?? 0) + 1);
     tally.set(site.category, entry);
   }
@@ -2674,8 +2723,10 @@ function overviewCategories(): HTMLElement | null {
   };
   const row = (category: Category, indent: boolean) => {
     const name = tr(CATEGORIES[category].name);
-    // Shown in the section that has most of its sites: finance is the prequalifications.
-    const section: SiteInfo["kind"] = tally.get(category)!.prequal * 2 > count(category) ? "prequal" : "signup";
+    // Shown in the section that has most of its sites: finance is the prequalifications' or Hard pull's.
+    const kinds = tally.get(category)!.kinds;
+    const [prequal, hardPull] = [kinds.get("prequal") ?? 0, kinds.get("hardpull") ?? 0];
+    const section: SiteInfo["kind"] = (prequal + hardPull) * 2 > count(category) ? (hardPull > prequal ? "hardpull" : "prequal") : "signup";
     const show = h("button", { className: "ov-category", type: "button", textContent: name, title: t("Show the sites in {category} in the list", { category: name }) });
     show.dataset.focus = `overview:category:${category}`;
     show.addEventListener("click", () => focusList(section, "all", category));
@@ -3159,6 +3210,7 @@ async function openApp(): Promise<void> {
   });
   for (const id of ["yolo-scope-section", "yolo-scope-everything"]) $(id).addEventListener("change", pickScope);
   $("yolo-include-done").addEventListener("change", renderConfirm);
+  $("yolo-include-hardpull").addEventListener("change", pickScope);
   $("yolo-parallel").addEventListener("change", renderConfirm);
   $("yolo-details").addEventListener("toggle", renderYolo);
   $("needs-marked").addEventListener("toggle", renderNeeds);

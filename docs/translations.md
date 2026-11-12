@@ -46,7 +46,7 @@ catalog lacks, a language an entry lacks, a placeholder dropped or added, a plur
 a sentence left in English, or an entry nothing uses. A new string is added to its catalog in the
 same change.
 
-The words are plain and the same throughout: profile, sign-up, prequalification, quote, Needs you
+The words are plain and the same throughout: profile, sign-up, prequalification, hard pull application, quote, Needs you
 (the same in a sentence as on its tab), YOLO as it is. A button a sentence names is said as the
 button says it. Google Cloud's own page names stay in English in the Gmail guide, its words beside
 them, as Google shows its console in the account's language.

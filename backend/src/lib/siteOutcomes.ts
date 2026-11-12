@@ -17,8 +17,12 @@ import { DynamoDBDocumentClient, QueryCommand, UpdateCommand } from "@aws-sdk/li
  * (SITEOUTCOMES#TEST), so they never count as customers'.
  */
 
-/** How a site's run ended, as the app says it. */
-export const OUTCOME_KINDS = ["made", "account-exists", "skipped", "failed", "needs-you"] as const;
+/**
+ * How a site's run ended, as the app says it: an account made (or a prequalification or quote
+ * done), one there already, a hard-pull application filled for the user to submit (`ready`: the
+ * site worked, and the app never submits one), skipped, failed, or under Needs you.
+ */
+export const OUTCOME_KINDS = ["made", "account-exists", "ready", "skipped", "failed", "needs-you"] as const;
 export type OutcomeKind = (typeof OUTCOME_KINDS)[number];
 
 /**
@@ -125,7 +129,7 @@ export function outcomesOf(body: Record<string, unknown> | undefined): OutcomesA
     if (typeof siteId !== "string" || siteId.length > 80 || !SITE_ID.test(siteId)) return null;
     if (catalog !== undefined && catalog !== null && !(typeof catalog === "string" && CATALOG_VERSION.test(catalog))) return null;
     if (!OUTCOME_KINDS.includes(kind as OutcomeKind)) return null;
-    const made = kind === "made" || kind === "account-exists";
+    const made = kind === "made" || kind === "account-exists" || kind === "ready";
     if (made ? category !== undefined && category !== null : !PROBLEM_CATEGORIES.includes(category as ProblemCategory)) return null;
     if (reason !== undefined && reason !== null && (typeof reason !== "string" || reason.length > REASON_LENGTH * 2)) return null;
     const line = !made && typeof reason === "string" ? cleanReason(reason) : "";
@@ -149,6 +153,8 @@ export interface OutcomeSample {
 export interface OutcomeCounts {
   made: number;
   exists: number;
+  /** Hard-pull applications filled for the user to submit. */
+  ready: number;
   skipped: number;
   failed: number;
   needsYou: number;
@@ -167,8 +173,8 @@ export interface OutcomeDay extends OutcomeCounts {
 }
 
 /** Which count each kind adds to. */
-const COUNT_OF: Record<OutcomeKind, keyof OutcomeCounts> = { made: "made", "account-exists": "exists", skipped: "skipped", failed: "failed", "needs-you": "needsYou" };
-const COUNTS = ["made", "exists", "skipped", "failed", "needsYou"] as const satisfies readonly (keyof OutcomeCounts)[];
+const COUNT_OF: Record<OutcomeKind, keyof OutcomeCounts> = { made: "made", "account-exists": "exists", ready: "ready", skipped: "skipped", failed: "failed", "needs-you": "needsYou" };
+const COUNTS = ["made", "exists", "ready", "skipped", "failed", "needsYou"] as const satisfies readonly (keyof OutcomeCounts)[];
 const categoryName = (category: ProblemCategory) => `category_${category}`;
 const sampleName = (slot: number) => `sample${slot}`;
 
@@ -192,7 +198,7 @@ export interface OutcomeAddition {
 export function additionsOf(asked: OutcomesAsked, at: string): OutcomeAddition[] {
   const bySite = new Map<string, OutcomeAddition>();
   for (const outcome of asked.outcomes) {
-    const addition: OutcomeAddition = bySite.get(outcome.siteId) ?? { siteId: outcome.siteId, counts: { made: 0, exists: 0, skipped: 0, failed: 0, needsYou: 0 }, categories: {}, samples: new Map(), lastCatalog: null };
+    const addition: OutcomeAddition = bySite.get(outcome.siteId) ?? { siteId: outcome.siteId, counts: { made: 0, exists: 0, ready: 0, skipped: 0, failed: 0, needsYou: 0 }, categories: {}, samples: new Map(), lastCatalog: null };
     bySite.set(outcome.siteId, addition);
     addition.counts[COUNT_OF[outcome.kind]]++;
     addition.lastCatalog = outcome.catalog ?? addition.lastCatalog;
@@ -281,7 +287,7 @@ export function outcomeDayOf(item: Record<string, unknown>): OutcomeDay | null {
       samples.push({ at: sample.at, kind: sample.kind!, category: sample.category!, reason: typeof sample.reason === "string" ? sample.reason : null, appVersion: String(sample.appVersion ?? ""), platform: PLATFORMS.includes(sample.platform as OutcomePlatform) ? sample.platform! : "darwin", catalog: typeof sample.catalog === "string" ? sample.catalog : null });
     }
   }
-  return { siteId, day, made: number(item.made), exists: number(item.exists), skipped: number(item.skipped), failed: number(item.failed), needsYou: number(item.needsYou), categories, samples, lastAt: String(item.lastAt ?? ""), lastCatalog: typeof item.lastCatalog === "string" ? item.lastCatalog : null };
+  return { siteId, day, made: number(item.made), exists: number(item.exists), ready: number(item.ready), skipped: number(item.skipped), failed: number(item.failed), needsYou: number(item.needsYou), categories, samples, lastAt: String(item.lastAt ?? ""), lastCatalog: typeof item.lastCatalog === "string" ? item.lastCatalog : null };
 }
 
 /** The site outcomes in DynamoDB table `tableName`. */
@@ -350,7 +356,7 @@ export interface SiteProblem {
   week: OutcomeCounts;
   recent: OutcomeCounts;
   usual: OutcomeCounts;
-  /** The share of its runs that made an account or found one (null for none): recently, and usually. */
+  /** The share of its runs that worked: made an account or found one, or filled an application for the user to submit (null for none): recently, and usually. */
   recentRate: number | null;
   usualRate: number | null;
   /** Whether its recent runs went CHANGE_DROP or more worse than its usual. */
@@ -375,14 +381,15 @@ export interface SiteProblems {
   sites: SiteProblem[];
 }
 
-const zero = (): OutcomeCounts => ({ made: 0, exists: 0, skipped: 0, failed: 0, needsYou: 0 });
+const zero = (): OutcomeCounts => ({ made: 0, exists: 0, ready: 0, skipped: 0, failed: 0, needsYou: 0 });
 const add = (to: OutcomeCounts, from: OutcomeCounts) => {
   for (const count of COUNTS) to[count] += from[count];
 };
 const runsOf = (counts: OutcomeCounts) => COUNTS.reduce((sum, count) => sum + counts[count], 0);
 /** A site's failures: what kept it from running (a bot wall, an anti-spam list) and what failed. */
 export const failuresOf = (counts: OutcomeCounts) => counts.failed + counts.skipped;
-const rateOf = (counts: OutcomeCounts) => (runsOf(counts) ? (counts.made + counts.exists) / runsOf(counts) : null);
+/** The share of runs that worked: an account made or found, or a hard-pull application filled for the user to submit. */
+const rateOf = (counts: OutcomeCounts) => (runsOf(counts) ? (counts.made + counts.exists + counts.ready) / runsOf(counts) : null);
 
 /**
  * The owner's panel from the days read (`days`, from OUTCOME_DAYS ago on), as of `now`: each site

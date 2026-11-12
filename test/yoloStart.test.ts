@@ -28,13 +28,14 @@ const SITES: Site[] = [
   { id: "card", name: "Card", section: "prequal", done: true },
   { id: "club", name: "Club", section: "signup" },
   { id: "blog", name: "Blog", section: "simple" },
+  { id: "loan", name: "Loan", section: "hardpull" },
 ];
 
 const sectionOf = (s: Site) => s.section;
 
 /** The sites a run of `scope` takes, as main's yoloSites: a simple sign-up is a sign-up too, in its section's run. */
-function sitesOf(scope: YoloScope): Site[] {
-  if (scope === EVERYTHING) return everythingOrder(SITES, sectionOf).map(({ site }) => site);
+function sitesOf(scope: YoloScope, hardPull = false): Site[] {
+  if (scope === EVERYTHING) return everythingOrder(SITES, sectionOf, hardPull).map(({ site }) => site);
   return SITES.filter((s) => s.section === scope || (scope === "signup" && s.section === "simple"));
 }
 
@@ -62,8 +63,8 @@ function deps(over: Partial<StartDeps<Site>> = {}) {
       order.push(`ready ${inside}`);
       return `person of ${inside}`;
     },
-    queue: async (scope, includeDone) => sitesOf(scope).filter((s) => includeDone || !s.done),
-    total: (scope) => sitesOf(scope).length,
+    queue: async (scope, includeDone, hardPull) => sitesOf(scope, hardPull).filter((s) => includeDone || !s.done),
+    total: (scope, hardPull) => sitesOf(scope, hardPull).length,
     sectionOf,
     charge: async (fingerprint) => {
       said.push(fingerprint);
@@ -80,9 +81,29 @@ function deps(over: Partial<StartDeps<Site>> = {}) {
 const start = (over: Partial<YoloStart> = {}): YoloStart => ({ scope: "signup", count: 4, includeDone: false, parallel: 1, ...over });
 
 test("an Everything run takes every section's sites once, simple sign-ups first, then sign-ups, quotes and prequalifications, list order within each", () => {
-  assert.deepEqual(EVERYTHING_ORDER, ["simple", "signup", "quote", "prequal"]);
+  assert.deepEqual(EVERYTHING_ORDER, ["simple", "signup", "quote", "prequal", "hardpull"]);
   assert.deepEqual(everythingOrder(SITES, sectionOf).map(({ site }) => site.id), ["news", "blog", "shop", "club", "car", "bank", "card"]);
   assert.deepEqual(everythingOrder(SITES, sectionOf).map(({ section }) => section), ["simple", "simple", "signup", "signup", "quote", "prequal", "prequal"]);
+});
+
+test("an Everything run leaves the Hard pull applications out unless its start picks them, then takes them last", async () => {
+  assert.deepEqual(everythingOrder(SITES, sectionOf, true).map(({ site }) => site.id), ["news", "blog", "shop", "club", "car", "bank", "card", "loan"]);
+  // Not picked: its count leaves the application out, and the run never takes it.
+  const { deps: left, begun: leftBegun } = deps();
+  const [without] = await startYolo(start({ scope: EVERYTHING, count: 6 }), left);
+  assert.ok(!without!.sites.some((s) => s.id === "loan"));
+  assert.equal(leftBegun.length, 1);
+  // Picked: its count must have it, and it runs last, under Hard pull.
+  await assert.rejects(startYolo(start({ scope: EVERYTHING, count: 6, hardPull: true }), deps().deps), /The list of sites changed/);
+  const { deps: picked } = deps();
+  const [run] = await startYolo(start({ scope: EVERYTHING, count: 7, hardPull: true }), picked);
+  assert.deepEqual(run!.sites.at(-1), { id: "loan", name: "Loan", state: "queued", reason: "", section: "hardpull" });
+  // A section's run takes its own sites whatever the start says; the pick is an Everything run's.
+  assert.deepEqual(checkYoloStart({ scope: "signup", count: 4, includeDone: false, parallel: 1, hardPull: true }), { scope: "signup", count: 4, includeDone: false, parallel: 1 });
+  assert.deepEqual(checkYoloStart({ scope: EVERYTHING, count: 7, includeDone: false, parallel: 1, hardPull: true }), { scope: EVERYTHING, count: 7, includeDone: false, parallel: 1, hardPull: true });
+  assert.deepEqual(checkYoloStart({ scope: EVERYTHING, count: 6, includeDone: false, parallel: 1, hardPull: false }), { scope: EVERYTHING, count: 6, includeDone: false, parallel: 1 });
+  assert.throws(() => checkYoloStart({ scope: EVERYTHING, count: 6, includeDone: false, parallel: 1, hardPull: "yes" }), /Bad YOLO request/);
+  assert.ok(isScope("hardpull"));
 });
 
 test("an Everything run's confirmation counts each section's sites to run and those done, in its order, leaving out a section with none", () => {

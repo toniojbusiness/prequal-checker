@@ -1446,6 +1446,19 @@ const PASS_REVIEW: Partial<Record<FillOutcome, string>> = {
   "results-page": mark("Your results are showing in the panel. Nothing on that page was clicked. To go on to the next site, click Continue."),
 };
 
+/**
+ * A hard-pull application filled up to the step that sends it, in the panel, for the user to
+ * review and submit: the app never submits it (AdapterContext.hardPull). In a pass, the user then
+ * clicks Continue to go on to the next site.
+ */
+const APPLICATION_READY = mark("Application filled, ready for you to submit. Review it in the panel; to apply, agree to its terms there and submit it yourself. Submitting it is a hard credit check.");
+const APPLICATION_PASS_REVIEW = mark("Application filled, ready for you to submit. Review it in the panel and submit it yourself if you want to apply (a hard credit check); to go on to the next site, click Continue.");
+/** The same once the pass has gone on, for its summary; and for a YOLO run's, whose panel has moved on. */
+const APPLICATION_PASS_REVIEWED = mark("Application filled, for you to review and submit in the panel.");
+/** What a YOLO run of the Hard pull section says first, in its confirmation and on the phone. */
+const HARD_PULL_YOLO = mark("OneProfile fills each application, and you submit each one yourself.");
+const APPLICATION_PARKED = mark("Application filled, ready for you to submit. Run it again to review it in the panel and submit it yourself.");
+
 /** The same once the pass has gone on, for its summary. */
 const PASS_REVIEWED: Partial<Record<FillOutcome, string>> = {
   "final-step": mark("Filled up to its final step, for you to review and submit in the panel."),
@@ -1568,9 +1581,11 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     // A test run stops on a sign-up's create button, or a quote's, rather than clicking it.
     allowSubmit: (adapter.kind === "signup" || adapter.kind === "quote") && !testing,
     testRun: testing,
+    // A hard-pull application is never submitted, in any mode: the user submits it.
+    hardPull: adapter.kind === "hardpull",
     // Only a YOLO run submits a prequalification, and only where its final page says it is a soft
     // pull; a single run, a pass over Needs you and any test leave it to the user.
-    prequalSubmit: adapter.kind !== "signup" && adapter.kind !== "quote" && park && !testing
+    prequalSubmit: (adapter.kind === undefined || adapter.kind === "prequal") && park && !testing
       ? { phrases: adapter.softPullPhrases, report: (report) => (prequal = report) }
       : undefined,
     saveAnswer: async (question, answer) => {
@@ -1717,8 +1732,10 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       outcome = await fillOrSignedIn(adapter, withSitePassword(ctx, siteId));
     }
     signal.throwIfAborted();
-    // The panel moves on to the next site, so the user sees a prequalification's end first.
-    const review = mode === "pass" && (adapter.kind ?? "prequal") === "prequal" ? PASS_REVIEW[outcome] : undefined;
+    // The panel moves on to the next site, so the user sees a prequalification's end first, and a
+    // hard-pull application's filled form, which only they submit.
+    const review = mode === "pass" && (adapter.kind ?? "prequal") === "prequal" ? PASS_REVIEW[outcome]
+      : mode === "pass" && adapter.kind === "hardpull" && outcome === "final-step" ? APPLICATION_PASS_REVIEW : undefined;
     if (review) {
       status("needs-user", review);
       // Skipping results leaves nothing to do; skipping the final step leaves it to submit.
@@ -1733,6 +1750,9 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       : adapter.kind === "quote" && outcome === "final-step"
       ? msg("Quote form filled; this test run stopped on the button that shows the quote. A real run asks for the quote, and never buys anything.")
       : adapter.kind === "quote" && outcome === "submitted" ? QUOTE_ASKED
+      : adapter.kind === "hardpull" && outcome === "final-step"
+      ? testing ? msg("This test run stopped before the application's step that sends it. A real run fills the application through that step, for you to review and submit yourself.")
+      : review ? APPLICATION_PASS_REVIEWED : APPLICATION_READY
       : prequal ? (prequal.sent ? submittedMessage(prequal.wording, prequal.outcome) : reviewMessage(prequal.decision))
       : review ? PASS_REVIEWED[outcome]! : linked ?? OUTCOME_MESSAGE[outcome];
     status(OUTCOME_STATE[outcome], message);
@@ -1796,7 +1816,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   }
   const settled = recordOutcome(adapter, profile, result, mode, startedAt, !!queued.defer);
   const ended: Settled = { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
-  tellOutcome(adapter, ended, !!limit?.passed());
+  // A hard-pull application filled for the user to submit: the site worked, whatever is left to the user.
+  tellOutcome(adapter, ended, !!limit?.passed(), adapter.kind === "hardpull" && result.outcome === "final-step" && result.state === "ready-to-submit");
   return ended;
 }
 
@@ -1809,9 +1830,9 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
  * the spool runners and the workers adding sites), a sidebar test's (runSiteNow returns before
  * it), nor a snapshot's.
  */
-function tellOutcome(adapter: Adapter, ended: Settled, timedOut: boolean): void {
+function tellOutcome(adapter: Adapter, ended: Settled, timedOut: boolean, ready = false): void {
   if (BUILD !== "customer" || snapshotAnswers || backendApi?.config.state !== "configured") return;
-  const outcome = outcomeOf({ ...ended, timedOut });
+  const outcome = outcomeOf({ ...ended, timedOut, ready });
   if (!outcome) return;
   const sites = backendApi.sites.current().state;
   backendApi.outcomes.add(adapter.id, sites.state === "ready" ? sites.version : null, trial, outcome);
@@ -1938,8 +1959,10 @@ function recordOutcome(adapter: Adapter, profile: Profile, ran: RunResult, mode:
   const reason = redactReason(profile, message);
   const at = new Date().toISOString();
   const account = !makesAccounts ? undefined : result.outcome === "existing-account" ? "existing" : result.outcome === "submitted" && state === "done" ? "created" : undefined;
-  // Whatever the page's wording quoted in it says, a prequalification left unsubmitted is to review.
-  const need = state === "needs-user" ? (result.outcome === "review-before-submit" ? "review" : needOf(reason)) : undefined;
+  // Whatever the page's wording quoted in it says, a prequalification left unsubmitted is to review,
+  // and so is a hard-pull application filled for the user to submit.
+  const ready = adapter.kind === "hardpull" && result.outcome === "final-step" && result.state === "ready-to-submit";
+  const need = state === "needs-user" ? (result.outcome === "review-before-submit" || ready ? "review" : needOf(reason)) : undefined;
   const prequal = result.prequal?.sent ? { ...result.prequal.outcome, said: redactReason(profile, result.prequal.outcome.said) } : undefined;
   // Which saved password to sign in with: only for an account the run made.
   const password = account === "created" ? result.password : undefined;
@@ -1986,7 +2009,8 @@ function recordOutcome(adapter: Adapter, profile: Profile, ran: RunResult, mode:
     return settled;
   }
   const record: SiteRecord = {
-    state: park && state === "needs-user" ? "parked" : result.state, done: state === "done", reason, at,
+    // A hard-pull application filled for the user to submit stays ready to submit, under Needs you.
+    state: park && state === "needs-user" && !ready ? "parked" : result.state, done: state === "done", reason, at,
     ...(account ? { account } : {}), ...(password ? { password } : {}), ...(need ? { need } : {}), ...(prequal ? { prequal } : {}),
   };
   // A run stopped part way leaves a site under Needs you there, with what for.
@@ -2046,7 +2070,7 @@ function settleYoloEntry(adapter: Adapter, update: Omit<YoloSite, "id" | "name">
 // YOLO runs
 
 function isKind(kind: unknown): kind is SiteInfo["kind"] {
-  return kind === "prequal" || kind === "signup" || kind === "quote";
+  return kind === "prequal" || kind === "hardpull" || kind === "signup" || kind === "quote";
 }
 
 function isSection(section: unknown): section is SiteSection {
@@ -2075,14 +2099,15 @@ function isNeedOrAll(need: unknown): need is Need | null {
 
 /**
  * A section's sites in list order, or every section's in an Everything run's (everythingOrder):
- * those a YOLO run of it takes. On the free trial, an Everything run takes only the sign-ups and
- * simple sign-ups, all the trial covers.
+ * those a YOLO run of it takes, the Hard pull applications only where its start picks them
+ * (`hardPull`). On the free trial, an Everything run takes only the sign-ups and simple sign-ups,
+ * all the trial covers.
  */
-function yoloSites(scope: YoloScope): Adapter[] {
+function yoloSites(scope: YoloScope, hardPull = false): Adapter[] {
   const listed = cliYoloIds ? adapters.filter((a) => cliYoloIds!.includes(a.id)) : adapters;
   if (scope !== EVERYTHING) return listed.filter((a) => inSectionOf(a, scope));
   const signupsOnly = onTrial();
-  return everythingOrder(listed, everythingSection).filter(({ section }) => !signupsOnly || sectionKind(section) === "signup").map(({ site }) => site);
+  return everythingOrder(listed, everythingSection, hardPull).filter(({ section }) => !signupsOnly || sectionKind(section) === "signup").map(({ site }) => site);
 }
 
 /** The profile in use's YOLO runs. */
@@ -2223,6 +2248,9 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
     case "ready-to-submit":
       // Left for review, with why: its final page didn't say the check is a soft pull.
       if (outcome === "review-before-submit") return ["needs-user", message];
+      // A hard-pull application, filled for the user to submit: in front of them where they watched,
+      // else under Needs you, to run again and submit.
+      if (adapter.kind === "hardpull") return attended ? ["done", message] : ["needs-user", APPLICATION_PARKED];
       // A sign-up stops on its create button only in a test run; a prequalification always does.
       return adapter.kind === "signup" || adapter.kind === "quote" || attended
         ? ["done", message]
@@ -2245,19 +2273,25 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
  * the ledger doesn't have as done or with an account for the saved profile's email, or with
  * `includeDone` those done too; never one left out for the profile (SiteRecord.skipped).
  */
-async function yoloQueue(scope: YoloScope, includeDone: boolean): Promise<Adapter[]> {
+async function yoloQueue(scope: YoloScope, includeDone: boolean, hardPull = false): Promise<Adapter[]> {
   const stored = await loadProfile();
   const records = stored ? ledger.records(testEmail ?? stored.email) : {};
-  return yoloSites(scope).filter((a) => !isSkipped(records[a.id]) && (includeDone || !isDone(records[a.id])));
+  return yoloSites(scope, hardPull).filter((a) => !isSkipped(records[a.id]) && (includeDone || !isDone(records[a.id])));
 }
 
+/**
+ * What a YOLO run of `scope` would do, for its confirmation. An Everything run's leaves the Hard
+ * pull applications out, and says how many it would add were they picked (YoloPlan.hardPull).
+ */
 async function planYolo(scope: YoloScope): Promise<YoloPlan> {
   const queue = await yoloQueue(scope, false);
   const waiting = codesWaiting(queue, await runEmail());
   const all = await yoloQueue(scope, true);
   const plan: YoloPlan = { kind: scope, count: queue.length, done: all.length - queue.length, test: trial, ...(waiting.length ? { waiting } : {}) };
   if (scope !== EVERYTHING) return plan;
-  return { ...plan, sections: planSections(queue, all, everythingSection), ...(onTrial() ? { trialOnly: true } : {}) };
+  const [hardQueue, hardAll] = onTrial() ? [[], []] : await Promise.all([yoloQueue("hardpull", false), yoloQueue("hardpull", true)]);
+  const hardPull = hardAll.length ? { hardPull: { count: hardQueue.length, done: hardAll.length - hardQueue.length } } : {};
+  return { ...plan, sections: planSections(queue, all, everythingSection), ...(onTrial() ? { trialOnly: true } : {}), ...hardPull };
 }
 
 /**
@@ -2286,7 +2320,7 @@ async function startYoloRun(start: YoloStart): Promise<YoloRun[]> {
         return (await claimedForRun()).fingerprint;
       },
       queue: yoloQueue,
-      total: (scope) => yoloSites(scope).length,
+      total: (scope, hardPull) => yoloSites(scope, hardPull).length,
       sectionOf: everythingSection,
       charge: (fingerprint) => chargedForRun(fingerprint),
       test: trial,
@@ -3052,6 +3086,7 @@ async function phonePlan(profileId: string, scope: YoloScope): Promise<YoloPlanV
     ...(plan.sections ? { sections: plan.sections.map((s) => ({ title: scopeTitle(s.section), count: s.count, done: s.done })) } : {}),
     ...(plan.trialOnly ? { trialOnly: true } : {}),
     ...(plan.waiting ? { waiting: plan.waiting } : {}),
+    ...(scope === "hardpull" ? { note: HARD_PULL_YOLO } : {}),
   };
 }
 
@@ -5209,7 +5244,7 @@ async function snapshotAdminPanels(both: (name: string) => Promise<void>, given:
 
   // Site problems: two sites worse than usual, then the week's most problems, by real sites' ids so their names show.
   const sample = (hours: number, kind: SiteOutcomeKind, category: SiteProblem, reason: string, platform = "darwin") => ({ at: new Date(Date.now() - hours * 3_600_000).toISOString(), kind, category, reason, appVersion: app.getVersion(), platform, catalog: "20261027T120000Z-3fa9c2b41d07" });
-  const outcomes = (made: number, failed: number, skipped = 0, needsYou = 0, exists = 0) => ({ made, exists, skipped, failed, needsYou });
+  const outcomes = (made: number, failed: number, skipped = 0, needsYou = 0, exists = 0, ready = 0) => ({ made, exists, ready, skipped, failed, needsYou });
   const ids = appSites().map((a) => a.id);
   const pick = (i: number) => ids[Math.min(i, ids.length - 1)] ?? `site-${i}`;
   const problems: SiteProblemsFigures = {

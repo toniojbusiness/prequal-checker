@@ -19,12 +19,12 @@ export const PROBLEM_NAMES: Record<SiteProblem, string> = {
 };
 
 /** An outcome's name. */
-const KIND_NAMES: Record<SiteOutcomeKind, string> = { made: "Done", "account-exists": "Account there", skipped: "Skipped", failed: "Failed", "needs-you": "Needs you" };
+const KIND_NAMES: Record<SiteOutcomeKind, string> = { made: "Done", "account-exists": "Account there", ready: "Ready to submit", skipped: "Skipped", failed: "Failed", "needs-you": "Needs you" };
 const PLATFORMS: Record<string, string> = { darwin: "macOS", win32: "Windows", linux: "Linux" };
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const percent = (share: number | null) => (share === null ? "none" : `${Math.round(share * 100)}%`);
-const runsOf = (counts: SiteOutcomeCounts) => counts.made + counts.exists + counts.skipped + counts.failed + counts.needsYou;
+const runsOf = (counts: SiteOutcomeCounts) => counts.made + counts.exists + counts.ready + counts.skipped + counts.failed + counts.needsYou;
 const plural = (count: number, one: string, many: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 
 /**
@@ -97,6 +97,7 @@ export function initSiteProblems(api: Api, h: H, panel: HTMLElement, changed: ()
       ...(week.skipped ? [`${week.skipped} skipped`] : []),
       ...(week.needsYou ? [`${week.needsYou} under Needs you`] : []),
       ...(week.made + week.exists ? [`${week.made + week.exists} done`] : []),
+      ...(week.ready ? [`${week.ready} ready to submit`] : []),
     ];
     return parts.join(" · ");
   }

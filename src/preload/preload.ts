@@ -63,7 +63,7 @@ const api: Api = {
   },
   planYolo: (scope, profile = null) => ipcRenderer.invoke("yolo:plan", scope, profile),
   maxParallel: () => ipcRenderer.invoke("yolo:max-parallel"),
-  startYolo: (scope, count, includeDone, parallel = 1, profiles) => ipcRenderer.invoke("yolo:start", { scope, count, includeDone, parallel, ...(profiles ? { profiles } : {}) } satisfies YoloStart),
+  startYolo: (scope, count, includeDone, parallel = 1, profiles, hardPull) => ipcRenderer.invoke("yolo:start", { scope, count, includeDone, parallel, ...(profiles ? { profiles } : {}), ...(hardPull ? { hardPull } : {}) } satisfies YoloStart),
   resumeYolo: (scope, shares) => ipcRenderer.invoke("yolo:resume", scope, shares),
   resumePlans: (scope) => ipcRenderer.invoke("yolo:resume-plan", scope),
   planPass: (section, need) => ipcRenderer.invoke("yolo:plan-pass", section, need),

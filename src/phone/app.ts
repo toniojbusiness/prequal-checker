@@ -426,6 +426,7 @@ function planText(p: YoloPlanView): string {
   const total = p.count + p.done;
   if (!p.count) return tn(total, "The {n} site is done already.", "All {n} sites are done already.");
   return [
+    ...(p.note ? [localize(p.note)] : []),
     tn(p.count, "Runs {n} site.", "Runs {n} sites."),
     ...(p.done ? [tn(p.done, "{n} already done is left out.", "{n} already done are left out.")] : []),
     ...(p.sections?.length ? [`${p.sections.filter((s) => s.count).map((s) => `${localize(s.title)} ${formatNumber(s.count)}`).join(", ")}.`] : []),

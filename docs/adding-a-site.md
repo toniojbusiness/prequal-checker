@@ -1,6 +1,6 @@
 # Adding a site
 
-OneProfile fills two kinds of site from the user's saved, encrypted profile:
+OneProfile fills these kinds of site from the user's saved, encrypted profile:
 
 - **Prequalifications** (`PrequalAdapter`): soft-pull credit prequalification forms. The run fills
   the form and stops on the final button, which the user clicks. Only a real YOLO run of the
@@ -10,6 +10,13 @@ OneProfile fills two kinds of site from the user's saved, encrypted profile:
   the site's `softPullPhrases` count there too). Any other is left under Needs you, to review
   before submitting. A submitted one's result (offers shown, approved, declined, no decision) goes
   to the site ledger in the site's own words.
+- **Hard pull applications** (`HardPullAdapter`, `kind: "hardpull"`, ids ending in `-apply`):
+  reputable issuers' and lenders' own credit applications (a bank's card, a store card through the
+  retailer's issuer, a personal loan), each a hard credit check once submitted. Listed under their
+  own Hard pull tab, a paid plan's like Prequalifications (never the free trial's), and left out of
+  an Everything run unless its confirmation picks them. The run fills the application up to the
+  first step that may send it and stops there for the user to review and submit it themselves: the
+  app never clicks anything on that step, in any mode (see [A hard-pull application](#a-hard-pull-application)).
 - **Sign-ups** (`SignupAdapter`, `kind: "signup"`): free site accounts. The run fills the
   create-account form from the profile and a saved account password (see "A password" below), ticks required terms
   boxes, unticks optional marketing boxes the site ticks (see "Marketing boxes" below), and in a
@@ -324,6 +331,52 @@ don't know is a site blocker marked `emailed: true`. Name the senders only from 
 site's own domain, a mailer the site's platform uses); leave the declaration off otherwise.
 Without Gmail, or when nothing arrives, the step goes to the user as before.
 
+### A hard-pull application
+
+A hard-pull site's file fills with `fillApplication` (`src/main/adapters/kit/application.ts`),
+never `fillSteps` itself, and sets nothing that submits (the build fails otherwise,
+`scripts/check-sites.mjs`):
+
+```ts
+import { fillApplication } from "../adapters/kit/application";
+import type { HardPullAdapter } from "../adapters/types";
+
+/** Example Bank's Cash card application (example.com/cards/cash, "Apply now"). */
+export default {
+  kind: "hardpull",
+  id: "example-cash-apply",
+  name: "Example Bank Cash",
+  startUrl: "https://apply.example.com/card?product=cash",
+  allowedDomains: ["example.com"],
+  fill: (ctx) => fillApplication(ctx),
+} satisfies HardPullAdapter;
+```
+
+`fillApplication` moves on with Next or Continue (its own `next` may never match a button that
+submits, applies, agrees or signs, which it refuses before the run starts), and sets
+`StepRules.hardPull`; the app sets `AdapterContext.hardPull` for the kind too, so either one alone
+keeps the guard on. Before any button on a step is clicked, the engine's application guard
+(`applicationStopReason` in `testStop.ts`) asks whether the step may send the application: it is
+the last step (the site's `submit` shows and no `next`), its button to go on reads as submitting,
+applying, signing or agreeing, it holds a box that agrees, consents, authorizes or certifies, it
+asks the SSN, or it says (on screen, or behind a link, button or tooltip on it) anything about
+credit or consumer reports, a hard inquiry, an e-signature or electronic-records consent, a "By
+clicking ..." agreement or a certification that the details are true. A notice to lift a credit
+freeze before applying alone doesn't count. The first such step is where the run ends:
+
+- a real run (single, YOLO or a pass over Needs you) fills it, hands what the profile can't answer
+  to the user as any run does, and stops there ("ready to submit"), nothing on it clicked; its boxes
+  that agree, consent, authorize or certify are left unticked for the user, as ticking them is part
+  of applying. A YOLO run sets it aside under Needs you, ready to submit, for a run the user watches;
+- a test run (and a health check) stops before typing anything on it.
+
+So a test run of a hard-pull site shows where a real run will stop: read its log before adding it.
+A flow whose first page already stops the run (its terms and "Agree and continue" before any box,
+Citi's) gets no file, as a run would fill nothing. A site whose page starts the application from a
+card's own page builds the link there: `followLink(cdp, /^apply now\b/i, host)` (`kit/links.ts`)
+opens its address in the panel, where a new window wouldn't follow. Its outcome is told to the
+backend as `ready` (the site worked), not as one under Needs you.
+
 ### A simple sign-up
 
 The Simple sign-ups section (its own tab in the site list, and its card on the Overview, with a
@@ -471,7 +524,8 @@ userData folder.
 1. Find the site's real start page: the create-account page (sign-up) or the soft-pull start
    page (prequalification). `--explore` an address and `plan-fields` its dump (see
    [Exploring a site](#exploring-a-site)) to see what the filler would do there.
-2. Create `src/main/sites/<id>.ts`. Sign-up ids end in `-signup`, e.g. `home-depot-signup.ts`.
+2. Create `src/main/sites/<id>.ts`. Sign-up ids end in `-signup`, e.g. `home-depot-signup.ts`;
+   hard-pull applications' in `-apply` (see [A hard-pull application](#a-hard-pull-application)).
    The default export is the adapter, checked with `satisfies`:
 
    ```ts
@@ -553,7 +607,10 @@ userData folder.
 - the file name is one Windows keeps for a device (`con`, `prn`, `aux`, `nul`, `com1`, `lpt1` and
   the like), which no Windows checkout could have,
 - two sites share an id,
-- a sign-up's id doesn't end in `-signup`,
+- a sign-up's id doesn't end in `-signup`, or a hard-pull application's in `-apply` (or another
+  site's does), or a hard-pull application's file (and family file) calls `fillSteps` itself, never
+  `fillApplication`, sets `allowSubmit`, `prequalSubmit`, `signUp` or `hardPull: false`, or lists
+  `softPullPhrases`,
 - the start URL isn't https, or its host is outside `allowedDomains`, or `allowedDomains` is empty,
 - a file under `src/main/sites/` has a `console.log` or `DIAG` line left from exploring. Report
   progress with `ctx.log`, and never log profile values,
@@ -594,7 +651,11 @@ userData folder.
    sign-in, newsletter, checkout or membership buttons.
 3. **`allowedDomains`** lists only the registrable domains the flow visits, including an auth or
    identity domain only if the flow needs it.
-4. **Prequalifications are soft-pull only.** `softPullPhrases` must be wording the site really
+4. **A hard-pull application is never submitted by the app**, in any mode: only the user does
+   (see [A hard-pull application](#a-hard-pull-application)). Reputable issuers' and lenders' own
+   applications only, open to the owner's state; never a mortgage, student-loan refinance or auto
+   product.
+   **Prequalifications are soft-pull only.** `softPullPhrases` must be wording the site really
    shows where filling starts. A hard-pull-only, invitation-only or no-prequal product gets no
    adapter. Where the final step words its soft pull in a way the global wording misses, a phrase
    of it in `softPullPhrases` lets a YOLO run submit it.

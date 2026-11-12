@@ -32,3 +32,30 @@ export async function clickLink(cdp: Cdp, text: RegExp, timeoutMs = 15_000): Pro
   }
   throw new Error(`Couldn't find the "${text.source}" link`);
 }
+
+/**
+ * Opens the address of the first visible link whose text, aria-label or title matches, on one of
+ * the site's own hosts (`host`, its address's host's end, e.g. /(^|\.)citi\.com$/), in the panel
+ * itself: for a card's page whose "Apply now" opens its application in a new window, which the panel
+ * doesn't follow. Throws where there is no such link.
+ */
+export async function followLink(cdp: Cdp, text: RegExp, host: RegExp, timeoutMs = 15_000): Promise<void> {
+  const find = `(() => {
+    ${DEEP}
+    const re = new RegExp(${JSON.stringify(text.source)}, ${JSON.stringify(text.flags)});
+    const host = new RegExp(${JSON.stringify(host.source)}, ${JSON.stringify(host.flags)});
+    const said = a => [(a.innerText || "").trim().replace(/\\s+/g, " "), (a.getAttribute("aria-label") || "").trim(), (a.title || "").trim()];
+    const a = deepAll("a[href]").find(a => a.getClientRects().length > 0 && said(a).some(t => t && re.test(t)) && /^https:$/.test(a.protocol) && host.test(a.hostname));
+    return a ? a.href : null;
+  })()`;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const href = await cdp.evaluate<string | null>(find);
+    if (href) {
+      await cdp.goto(href);
+      return;
+    }
+    await cdp.sleep(300);
+  }
+  throw new Error(`Couldn't find the "${text.source}" link`);
+}

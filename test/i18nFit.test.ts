@@ -51,6 +51,10 @@ const SPOTS: Spot[] = [
   // The section tabs: where a language's names don't fit beside their counts, the app stacks each
   // count under its name and then sets the names a size smaller (12px), each tab 4px of padding a
   // side, inside the bar's border and padding (6px), 2px apart. Each language must fit that.
+  // Five, with Hard pull: the English on one row; a language whose names don't fit it, on two rows,
+  // each tab a third of a row at most.
+  { name: "five section tabs", english: true, size: 12, labels: ["Prequal", "Hard pull", "Sign-ups", "Simple", "Quotes"], room: CARD - 6 - 5 * 8 - 4 * 2 },
+  { name: "five section tabs, on two rows", size: 12, each: true, labels: ["Prequal", "Hard pull", "Sign-ups", "Simple", "Quotes"], room: (CARD - 6 - 2 * 2) / 3 - 8 },
   { name: "four section tabs", size: 12, labels: ["Prequal", "Sign-ups", "Simple", "Quotes"], room: CARD - 6 - 4 * 8 - 3 * 2 },
   { name: "three section tabs", size: 12, labels: ["Prequal", "Sign-ups", "Simple"], room: CARD - 6 - 3 * 8 - 2 * 2 },
   { name: "three section tabs, with Quotes", size: 12, labels: ["Prequal", "Sign-ups", "Quotes"], room: CARD - 6 - 3 * 8 - 2 * 2 },
