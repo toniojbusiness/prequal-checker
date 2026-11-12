@@ -88,7 +88,7 @@ test("a trial says its sign-ups left, never a countdown, what it covers, and off
   assert.equal(trial?.kind, "trial");
   assert.equal(trial?.tone, "info");
   assert.equal(trial?.title, "Free trial: 27 of 30 sign-ups left");
-  assert.equal(trial?.text, "Sign-ups and simple sign-ups, for any number of profiles. Prequalifications and quotes need a plan: subscribe any time.");
+  assert.equal(trial?.text, "Sign-ups and simple sign-ups, for any number of profiles. Prequalifications, hard pull applications and quotes need a plan: subscribe any time.");
   assert.equal(trial?.until, null);
   assert.deepEqual(trial?.actions, SUBSCRIBE);
   assert.equal(trial?.note, RUN_EXPLAINED);

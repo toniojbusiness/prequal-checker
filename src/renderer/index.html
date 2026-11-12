@@ -92,10 +92,13 @@
         <div class="sites-bar">
           <div class="tabs" role="tablist" aria-label="Kind of site">
             <button class="tab" id="tab-prequal" type="button" role="tab" aria-selected="true" aria-controls="sites">Prequalification</button>
+            <button class="tab" id="tab-hardpull" type="button" role="tab" aria-selected="false" aria-controls="sites" hidden>Hard pull</button>
             <button class="tab" id="tab-signup" type="button" role="tab" aria-selected="false" aria-controls="sites">Sign-ups</button>
             <button class="tab" id="tab-simple" type="button" role="tab" aria-selected="false" aria-controls="sites" hidden>Simple sign-ups</button>
             <button class="tab" id="tab-quote" type="button" role="tab" aria-selected="false" aria-controls="sites" hidden>Quotes</button>
           </div>
+          <!-- The section's warning, under its tabs while its list shows (SECTION_WARNINGS): Hard pull's. -->
+          <p class="section-note" id="section-note" hidden></p>
           <div class="site-tools">
             <!-- The search box, its shortcut shown in it until something is typed (initKeys). -->
             <div class="filter-box">
@@ -143,6 +146,11 @@
             <label class="include-done" id="yolo-include" hidden>
               <input type="checkbox" id="yolo-include-done" />
               <span id="yolo-include-label"></span>
+            </label>
+            <!-- Everything leaves the Hard pull applications out unless this is ticked (pickedOf). -->
+            <label class="include-done" id="yolo-hardpull" hidden>
+              <input type="checkbox" id="yolo-include-hardpull" />
+              <span id="yolo-hardpull-label"></span>
             </label>
           </div>
           <label class="parallel" id="yolo-parallel-row">

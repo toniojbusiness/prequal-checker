@@ -26,6 +26,8 @@ export interface RunEnd {
   wall?: string;
   /** Stopped at the run's time limit. */
   timedOut?: boolean;
+  /** A hard-pull application filled up to the step that sends it, for the user to submit (the app never does). */
+  ready?: boolean;
 }
 
 /** An outcome to tell: its kind, and for one that made no account its category and the run's reason (redacted for its profile). */
@@ -45,10 +47,12 @@ const TIMEOUT = /time limit|timed out|took too long/i;
  * What `end` is to tell, or null for a run that didn't end on the site (stopped part way, waiting
  * in the queue): a bot wall it ended at is skipped (a bot check, the connection blocked, an Access
  * Denied page), as the YOLO run skips it; one left out as its anti-spam list has the address is
- * skipped too; done is made (an account there already, account-exists); failed and Needs you say
- * why in a word.
+ * skipped too; done is made (an account there already, account-exists); a hard-pull application
+ * filled for the user to submit is ready; failed and Needs you say why in a word.
  */
 export function outcomeOf(end: RunEnd): Outcome | null {
+  // The site worked: its application is filled for the user to submit, under Needs you or in front of them.
+  if (end.ready && (end.state === "done" || end.state === "needs-user")) return { kind: "ready" };
   if (end.wall && (end.state === "failed" || end.state === "needs-user" || end.state === "skipped")) {
     const category: SiteProblem = /access denied/i.test(end.wall) ? "access-denied" : /^blocked/i.test(end.wall) ? "blocked" : "bot-check";
     return { kind: "skipped", category, reason: end.reason };

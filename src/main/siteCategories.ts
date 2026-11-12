@@ -104,8 +104,10 @@ export function knownTwice(): string[] {
 
 /**
  * A site's category: its file's own `category`, else its entry in KNOWN, else finance for a
- * prequalification, else what its name and start page's domain say (deriveCategory).
+ * prequalification or a hard-pull credit application (a store card's too), else what its name and
+ * start page's domain say (deriveCategory).
  */
 export function siteCategory(adapter: Pick<Adapter, "id" | "name" | "kind" | "category">, domain: string): Category {
-  return adapter.category ?? KNOWN_BY_ID.get(adapter.id) ?? ((adapter.kind ?? "prequal") === "prequal" ? "finance" : deriveCategory(adapter.name, domain));
+  const credit = (adapter.kind ?? "prequal") === "prequal" || adapter.kind === "hardpull";
+  return adapter.category ?? KNOWN_BY_ID.get(adapter.id) ?? (credit ? "finance" : deriveCategory(adapter.name, domain));
 }

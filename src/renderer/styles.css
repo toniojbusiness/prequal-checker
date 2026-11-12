@@ -3166,6 +3166,15 @@ kbd {
   font-size: var(--text-sm);
 }
 
+/* Five tabs whose names don't fit one row even a size smaller: two rows, three and two. */
+.tabs.wrapped {
+  flex-wrap: wrap;
+}
+
+.tabs.wrapped .tab {
+  flex: 1 1 30%;
+}
+
 .site-tools {
   display: flex;
   gap: var(--space-2);
@@ -3502,6 +3511,14 @@ kbd {
 
 .sites-note {
   margin: 2px 0 4px;
+  color: var(--muted);
+}
+
+/* A section's warning under its tabs (Hard pull's): plain words, before anything runs. */
+.section-note {
+  margin: 8px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
   color: var(--muted);
 }
 

@@ -311,8 +311,11 @@ export type ProfileInput = Omit<Profile, "ssn" | "siteQuestions" | "siteQuestion
 export interface SiteInfo {
   id: string;
   name: string;
-  /** A soft-pull prequalification, a site account sign-up, or an insurance or plan quote. */
-  kind: "prequal" | "signup" | "quote";
+  /**
+   * A soft-pull prequalification, a hard-pull credit application (filled for the user to submit
+   * themselves, never submitted by the app), a site account sign-up, or an insurance or plan quote.
+   */
+  kind: "prequal" | "hardpull" | "signup" | "quote";
   /** Its start page's domain, "capitalone.com". */
   domain: string;
   /** What kind of business it is: its file's own, or derived (src/main/siteCategories.ts). */
@@ -322,7 +325,7 @@ export interface SiteInfo {
    * needs no code or link from the user's email to finish the account. Never a prequalification or quote.
    */
   simple: boolean;
-  /** A prequalification: its soft pull runs on the SSN, so it can't go far without one (main.ts needsSsn). */
+  /** A prequalification or hard-pull application: its credit check runs on the SSN, so it can't go far without one (main.ts needsSsn). */
   ssn: boolean;
 }
 
@@ -332,7 +335,8 @@ export interface SiteInfo {
  */
 export type SiteSection = SiteInfo["kind"] | "simple";
 
-export const SITE_SECTIONS: readonly SiteSection[] = ["prequal", "signup", "simple", "quote"];
+/** In the sidebar's order: Hard pull beside Prequalification, the other credit checks. */
+export const SITE_SECTIONS: readonly SiteSection[] = ["prequal", "hardpull", "signup", "simple", "quote"];
 
 /** Whether a site is in a section's list. */
 export function inSection(site: Pick<SiteInfo, "kind" | "simple">, section: SiteSection): boolean {
@@ -359,6 +363,11 @@ export interface YoloStart {
   includeDone: boolean;
   /** How many sites at once, 1 to MAX_PARALLEL (src/main/yoloQueue.ts). */
   parallel: number;
+  /**
+   * An Everything run that takes the Hard pull applications too, last (src/main/yoloStart.ts
+   * EVERYTHING_ORDER): it leaves them out unless its confirmation picks them. Nothing else counts it.
+   */
+  hardPull?: boolean;
   /**
    * A run of several profiles at once (docs/multi-profile-runs.md): each one's part, in place of
    * `count` and `parallel`, which are then the profile in use's alone. Their Sites at once add up
@@ -736,6 +745,11 @@ export interface YoloPlan {
   sections?: Array<{ section: SiteSection; count: number; done: number }>;
   /** An Everything run on the free trial: it takes only the sign-ups and simple sign-ups, all the trial covers. */
   trialOnly?: boolean;
+  /**
+   * An Everything run's: the Hard pull applications it leaves out unless its confirmation picks them
+   * (YoloStart.hardPull), those it would run and those done; unset where there are none to pick.
+   */
+  hardPull?: { count: number; done: number };
 }
 
 /** How many days after a full health check the app reminds the user to run another. */
@@ -1590,9 +1604,10 @@ export interface RunsFigures {
 /**
  * How a site's run ended, as the app tells the backend after each site (src/main/siteOutcomes.ts,
  * POST /site-outcomes): an account made (or a prequalification or quote done), one there already,
- * skipped (a bot wall, an anti-spam list), failed, or under Needs you.
+ * a hard-pull application filled for the user to submit (ready), skipped (a bot wall, an anti-spam
+ * list), failed, or under Needs you.
  */
-export const SITE_OUTCOME_KINDS = ["made", "account-exists", "skipped", "failed", "needs-you"] as const;
+export const SITE_OUTCOME_KINDS = ["made", "account-exists", "ready", "skipped", "failed", "needs-you"] as const;
 export type SiteOutcomeKind = (typeof SITE_OUTCOME_KINDS)[number];
 
 /**
@@ -1608,6 +1623,8 @@ export type SiteProblem = (typeof SITE_PROBLEMS)[number];
 export interface SiteOutcomeCounts {
   made: number;
   exists: number;
+  /** Hard-pull applications filled for the user to submit. */
+  ready: number;
   skipped: number;
   failed: number;
   needsYou: number;
@@ -1624,7 +1641,7 @@ export interface SiteProblemRow {
   week: SiteOutcomeCounts;
   recent: SiteOutcomeCounts;
   usual: SiteOutcomeCounts;
-  /** The share of its runs that made an account or found one: recently and usually; null for none. */
+  /** The share of its runs that worked (an account made or found, or an application filled for the user to submit): recently and usually; null for none. */
   recentRate: number | null;
   usualRate: number | null;
   /** Whether its recent runs went much worse than its usual. */
@@ -1912,9 +1929,10 @@ export interface Api {
   /**
    * Starts the confirmed plan, with its done sites if `includeDone`, `parallel` sites at once (1
    * unless given); `count` must still match it. With `profiles`, a run of each of them at once,
-   * each with its share (docs/multi-profile-runs.md), in place of `count` and `parallel`.
+   * each with its share (docs/multi-profile-runs.md), in place of `count` and `parallel`. An
+   * Everything run takes the Hard pull applications too only with `hardPull` (YoloStart.hardPull).
    */
-  startYolo(scope: YoloScope, count: number, includeDone: boolean, parallel?: number, profiles?: YoloShare[]): Promise<void>;
+  startYolo(scope: YoloScope, count: number, includeDone: boolean, parallel?: number, profiles?: YoloShare[], hardPull?: boolean): Promise<void>;
   /** Continues the last YOLO run of the section, or of every section, of each profile `shares` names, with the sites it didn't get to (its share's count), its share at once. */
   resumeYolo(scope: YoloScope, shares: YoloShare[]): Promise<void>;
   /** Each saved profile's last YOLO run of the section, or of every section, with sites it didn't get to: for a Continue's confirmation. */

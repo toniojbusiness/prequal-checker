@@ -10,7 +10,7 @@ import { missingFor, missingHandOff, plan, planSignUp, questionText, type Answer
 import { HOLDS_VALUE, redactor } from "./redact";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
 import { prequalResult, submitDecision } from "./softPull";
-import { STEP_WORDING, testStopReason, type StepWording } from "./testStop";
+import { APPLICATION_CONSENT_BOX, applicationStopReason, STEP_WORDING, testStopReason, type StepWording } from "./testStop";
 import { describeReplies, type SiteReply } from "../siteReplies";
 import type { AdapterContext } from "./types";
 
@@ -85,6 +85,17 @@ export interface StepRules {
    * steps whatever it reads (LawnStarter's "SEE MY PRICE" asks for the property next).
    */
   quote?: { ownNext: boolean };
+  /**
+   * A hard-pull credit application (fillApplication, kit/application.ts, sets it; so does
+   * AdapterContext.hardPull): nothing that may send it is ever clicked, in any mode. Each step is
+   * judged before its button is (applicationStopReason): the first that may send the application
+   * (its last, or one with a credit authorization, an e-signature consent, a box agreeing to it, the
+   * SSN, or a button that submits or agrees) is filled and left for the user to review and submit
+   * ("final-step"), and a test run stops before filling it. Its boxes that agree, consent, authorize
+   * or certify are left for the user too: ticking them is part of applying. `signUp`, `quote`,
+   * AdapterContext.allowSubmit and prequalSubmit count for nothing.
+   */
+  hardPull?: boolean;
 
   // A site's own rules, for what the global tables don't cover (docs/adding-a-site.md). Each
   // stays in the site file until a second site needs it; an engine task then moves it into the
@@ -1819,6 +1830,8 @@ function isAnswered(field: PageField, all: PageField[]): boolean {
  * so that nothing knows it, which its button waited for (termsWaitedFor).
  */
 function planFor(field: PageField, ctx: AdapterContext, rules: StepRules, keepTicked = false): ReturnType<typeof planSignUp> & { site?: SiteQuestionEntry } {
+  // A hard-pull application's box that agrees to it, its terms or its credit check is the user's to tick, as they apply.
+  if ((rules.hardPull || ctx.hardPull) && field.control === "checkbox" && isApplicationConsent(field, ctx, rules)) return { question: APPLICATION_CONSENT, answer: { kind: "leave" } };
   const signUp = rules.signUp ? planSignUp(field, ctx.profile, rules.questions) : null;
   const tick = signUp && keepTicked && field.control === "checkbox" && (signUp.answer?.kind === "uncheck" || !signUp.answer || signUp.answer.kind === "leave");
   const planned = tick ? { question: signUp.question ?? "termsAgreement", answer: { kind: "check" } as Answer } : signUp ?? plan(field, ctx.profile, rules.questions);
@@ -1828,6 +1841,20 @@ function planFor(field: PageField, ctx: AdapterContext, rules: StepRules, keepTi
   // A question the profile can't answer that the user has answered under Profile > Site questions.
   const site = siteQuestionFor(ctx, field);
   return site ? { question: planned.question ?? "siteQuestion", answer: answerOf(site), site } : planned;
+}
+
+/** The question a hard-pull application's consent box is planned as (planFor): left for the user, never a site question. */
+const APPLICATION_CONSENT = "applicationConsent";
+
+/**
+ * Whether a hard-pull application's checkbox agrees, consents, authorizes or certifies anything
+ * (APPLICATION_CONSENT_BOX), or is a box the global questions would tick as agreeing to terms or
+ * authorizing an SSN check: the user ticks it as they apply.
+ */
+function isApplicationConsent(field: PageField, ctx: AdapterContext, rules: StepRules): boolean {
+  if (APPLICATION_CONSENT_BOX.test(field.haystack)) return true;
+  const question = plan(field, ctx.profile, rules.questions).question;
+  return question === "termsAgreement" || question === "ssnAuthorization";
 }
 
 /**
@@ -2446,6 +2473,13 @@ function withUsername(ctx: AdapterContext, username: string): AdapterContext {
  * more with the next saved password that fits the rule the site states (nextPassword), if any.
  */
 export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<FillOutcome> {
+  // A hard-pull application, said by the site's rules or the run's: never submitted, so nothing
+  // that submits, creates or asks for anything is allowed, whatever else the rules or run say.
+  const hardPull = !!(rules.hardPull || ctx.hardPull);
+  if (hardPull) {
+    ctx = { ...ctx, hardPull: true, allowSubmit: false, prequalSubmit: undefined };
+    rules = { ...rules, hardPull: true, signUp: undefined, quote: undefined };
+  }
   const resultsPage = rules.resultsPage ?? DEFAULT_RESULTS_PAGE;
   const isNext = (b: PageScan["buttons"][number], page: PageScan) =>
     rules.next.test(b.text) && !rules.createPage?.test(page.url) && (!rules.nextOnlyAt || rules.nextOnlyAt.test(page.url))
@@ -2537,6 +2571,15 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       ctx.log(msg("Page {page}: the site already has an account for this email, so there is nothing to create", { page }));
       return "existing-account";
     }
+    // A test run of a hard-pull application stops before it types anything on a step that may send it.
+    if (hardPull && ctx.testRun) {
+      const why = await applicationStepAt(ctx, rules, scan, isNext, isSubmit);
+      if (why) {
+        ctx.recordPage?.({ page, url: scan.url, fields: [], buttons: scan.buttons.map((b) => redact(b.text)) });
+        ctx.log(msg("Page {page}: test mode: stopped before filling the application's step that may send it, as {@why}", { page, why: redact(why) }));
+        return "final-step";
+      }
+    }
     const loaded = await loadedAt(ctx.cdp);
     const refusedHere = refused.get(scan.signature) ?? new Set<string>();
     const { recognised, filled, unknown, pending, fields, asked, failedKeys, unticked, open, passwordRefused, usernameTaken, missing: lacking } = await fillPage(ctx, redact, rules, refusedHere, keepTicked);
@@ -2605,6 +2648,31 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const shape: PageShape = { page, url: scan.url, fields, buttons: scan.buttons.map((b) => redact(b.text)) };
     const next = scan.buttons.find((b) => isNext(b, scan));
     const submitShowing = scan.buttons.some((b) => isSubmit(b, scan));
+    // A hard-pull application's step that may send it, filled now: nothing on it is clicked. What
+    // the profile can't answer goes to the user, then the user reviews and submits it.
+    if (hardPull) {
+      const why = await applicationStepAt(ctx, rules, scan, isNext, isSubmit);
+      // A form that draws its button before its boxes (Chase's application, a moment after its
+      // Submit) is given a while to draw them, once, before the step is judged with nothing filled.
+      if (why && recognised === 0 && waitedOnEmpty !== page) {
+        waitedOnEmpty = page;
+        ctx.log(msg("Page {page}: nothing to fill yet, waiting for it to load", { page }));
+        await waitForSettledPage(ctx.cdp, scan.signature, 10_000, form);
+        continue;
+      }
+      if (why) {
+        ctx.recordPage?.(shape);
+        ctx.log(msgn(recognised, "Page {page}: filled {filled} of {n} recognised question", "Page {page}: filled {filled} of {n} recognised questions", { page, filled }));
+        const toFill = [...unknown, ...pending.filter((name) => !unknown.includes(name))];
+        const captcha = ctx.captchaAtSubmit ? await blockerShowing(ctx.cdp, blockers) : "";
+        if (isCaptcha(captcha)) toFill.push(theBlocker(captcha));
+        ctx.log(ctx.testRun
+          ? msg("Page {page}: test mode: stopped at the application's step that may send it, as {@why}", { page, why: redact(why) })
+          : msg("Page {page}: this step may send the application, as {@why}, so nothing on it is clicked: it is yours to review and submit", { page, why: redact(why) }));
+        if (toFill.length) await handOff(needs(toFill));
+        return "final-step";
+      }
+    }
     // Sites that ask for an account partway (Carvana) hand that step to the user. A page
     // that also shows the submit button (Upgrade creates the account on its final step) is
     // the final step instead: it is filled like any other and the user submits it.
@@ -2846,7 +2914,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     const advance = skip ?? next;
     // A test run never sends a step that may be the final one, whatever its button reads: it
     // stops there before anything on it goes to the user (State Farm's consumer report consent).
-    const stopAt = ctx.testRun && advance ? await testRunStopsAt(ctx, rules, scan, advance) : "";
+    // A hard-pull application's steps were judged by the stricter application guard above.
+    const stopAt = ctx.testRun && advance && !hardPull ? await testRunStopsAt(ctx, rules, scan, advance) : "";
     if (stopAt) {
       ctx.log(msg("Page {page}: test mode: stopped at the final step, as {@why}, so \"{button}\" isn't clicked", { page, why: redact(stopAt), button: advance!.text }));
       return "final-step";
@@ -2963,6 +3032,45 @@ async function testRunStopsAt(ctx: AdapterContext, rules: StepRules, scan: PageS
   for (const f of scan.fields) if (f.control === "checkbox" && (await onScreen(f))) boxes.push({ name: fieldName(f), haystack: f.haystack });
   const step = !rules.quote ? "prequal" : rules.quote.ownNext ? "quote-own-next" : "quote";
   return testStopReason(step, await ctx.cdp.evaluate<StepWording>(STEP_WORDING), button.text, boxes);
+}
+
+/**
+ * Why a hard-pull application's step `scan` may send the application (applicationStopReason), read
+ * before anything on it is clicked, or "" where its button may be: its last step, a button to go on
+ * with that reads as sending or agreeing, a box agreeing to it or its credit check, the SSN on
+ * screen, or credit, hard-inquiry, e-signature or "By clicking ..." wording on screen or behind
+ * something on it. `isNext` and `isSubmit` are the run's own readings of its buttons.
+ */
+async function applicationStepAt(
+  ctx: AdapterContext, rules: StepRules, scan: PageScan,
+  isNext: (b: PageScan["buttons"][number], page: PageScan) => boolean, isSubmit: (b: PageScan["buttons"][number], page: PageScan) => boolean,
+): Promise<string> {
+  const onScreen = async (f: PageField) => ctx.cdp.evaluate<boolean>(`(el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; })(${query(sel(f.pqId))})`);
+  const next = scan.buttons.find((b) => isNext(b, scan));
+  const final = !next ? scan.buttons.find((b) => isSubmit(b, scan)) : undefined;
+  // Every button the run could click to go on: the skip, the next, an account step's.
+  const advance = [
+    rules.skip ? scan.buttons.find((b) => rules.skip!.test(b.text)) : undefined,
+    next,
+    rules.account ? scan.buttons.find((b) => rules.account!.test(b.text)) : undefined,
+  ].filter((b) => !!b).map((b) => b!.text);
+  const boxes: Array<{ name: string; haystack: string }> = [];
+  let ssn = false;
+  let shown = 0;
+  for (const f of scan.fields) {
+    if (!(await onScreen(f))) continue;
+    shown++;
+    if (f.control === "checkbox") boxes.push({ name: fieldName(f), haystack: f.haystack });
+    else if (["ssn", "ssnLast4"].includes(plan(f, ctx.profile, rules.questions).question ?? "")) ssn = true;
+  }
+  // A page with no box on screen and no button to go on (a product page, a results page) is no step of the form.
+  if (!shown && !advance.length && !final) return "";
+  const wording = await ctx.cdp.evaluate<StepWording>(STEP_WORDING);
+  for (const button of advance.length ? advance : [""]) {
+    const why = applicationStopReason({ advance: button, final: final?.text ?? "", boxes, ssn }, wording);
+    if (why) return why;
+  }
+  return "";
 }
 
 /**

@@ -19,10 +19,15 @@ import { MAX_PARALLEL } from "./yoloQueue";
 /**
  * The order an Everything run takes the sections in: the simple sign-ups first, which ask for no
  * ID and need no emailed code, so are the quickest; then the other sign-ups and the quotes; the
- * prequalifications, soft pulls on the SSN, last. A run stopped part way, or the free trial's
- * sign-ups used up, has the quick ones behind it.
+ * prequalifications, soft pulls on the SSN, after them; and the Hard pull applications last, only
+ * where the start picks them (YoloStart.hardPull), as each is a hard credit check once the user
+ * submits it. A run stopped part way, or the free trial's sign-ups used up, has the quick ones
+ * behind it.
  */
-export const EVERYTHING_ORDER: readonly SiteSection[] = ["simple", "signup", "quote", "prequal"];
+export const EVERYTHING_ORDER: readonly SiteSection[] = ["simple", "signup", "quote", "prequal", "hardpull"];
+
+/** The section an Everything run leaves out unless its start picks it (YoloStart.hardPull). */
+export const PICKED_ONLY: SiteSection = "hardpull";
 
 /** Whether `scope` is what a YOLO run may take: a section, or every section. */
 export function isScope(scope: unknown): scope is YoloScope {
@@ -40,8 +45,10 @@ export function checkYoloStart(input: unknown, max = MAX_PARALLEL): YoloStart {
   if (!isScope(s.scope)) throw new Error(`Unknown section of sites "${String(s.scope)}"`);
   if (!Number.isInteger(s.count) || s.count! < 0 || typeof s.includeDone !== "boolean") throw new Error("Bad YOLO request");
   if (!Number.isInteger(s.parallel) || s.parallel! < 1) throw new Error("Bad YOLO request");
+  if (s.hardPull !== undefined && typeof s.hardPull !== "boolean") throw new Error("Bad YOLO request");
   // More at once than this computer takes (the phone's relay doesn't know it) is as many as it does.
-  const start: YoloStart = { scope: s.scope, count: s.count!, includeDone: s.includeDone, parallel: Math.min(s.parallel!, max) };
+  // Only an Everything run picks Hard pull: a section's run takes its own sites.
+  const start: YoloStart = { scope: s.scope, count: s.count!, includeDone: s.includeDone, parallel: Math.min(s.parallel!, max), ...(s.hardPull && s.scope === EVERYTHING ? { hardPull: true } : {}) };
   if (s.profiles === undefined) return start;
   const shares = s.profiles as unknown;
   if (!Array.isArray(shares) || !shares.length) throw new Error("Bad YOLO request");
@@ -58,11 +65,12 @@ export function checkYoloStart(input: unknown, max = MAX_PARALLEL): YoloStart {
 
 /**
  * An Everything run's sites, in its order (EVERYTHING_ORDER): each site once, under the section
- * `sectionOf` says it is in, in list order within it.
+ * `sectionOf` says it is in, in list order within it; the Hard pull applications only with
+ * `hardPull`, the start's pick.
  */
-export function everythingOrder<S>(sites: readonly S[], sectionOf: (site: S) => SiteSection): Array<{ site: S; section: SiteSection }> {
+export function everythingOrder<S>(sites: readonly S[], sectionOf: (site: S) => SiteSection, hardPull = false): Array<{ site: S; section: SiteSection }> {
   const placed = sites.map((site) => ({ site, section: sectionOf(site) }));
-  return EVERYTHING_ORDER.flatMap((section) => placed.filter((p) => p.section === section));
+  return EVERYTHING_ORDER.filter((section) => hardPull || section !== PICKED_ONLY).flatMap((section) => placed.filter((p) => p.section === section));
 }
 
 /**
@@ -88,10 +96,10 @@ export interface StartDeps<S extends { id: string; name: string }> {
   inProfile<T>(profile: string, work: () => Promise<T>): Promise<T>;
   /** Throws why the profile can't run now (the session elsewhere, the profile not saved or not claimed); else the person's fingerprint, as claimed. */
   ready(): Promise<string | null>;
-  /** The sites a run of `scope` takes, in its order: those not done or with an account, or with `includeDone` those too. */
-  queue(scope: YoloScope, includeDone: boolean): Promise<S[]>;
+  /** The sites a run of `scope` takes, in its order: those not done or with an account, or with `includeDone` those too; an Everything run's Hard pull applications only with `hardPull`. */
+  queue(scope: YoloScope, includeDone: boolean, hardPull: boolean): Promise<S[]>;
   /** How many sites a run of `scope` could take: its queue with those done, and none left out for the profile. */
-  total(scope: YoloScope): number;
+  total(scope: YoloScope, hardPull: boolean): number;
   /** The section an Everything run runs a site under. */
   sectionOf(site: S): SiteSection;
   /** Says the profile's run to the backend, which charges it where it is to be (main.ts chargedForRun): once a run. */
@@ -113,6 +121,7 @@ export interface StartDeps<S extends { id: string; name: string }> {
  */
 export async function startYolo<S extends { id: string; name: string }>(start: YoloStart, deps: StartDeps<S>): Promise<YoloRun[]> {
   const { scope, includeDone } = start;
+  const hardPull = scope === EVERYTHING && !!start.hardPull;
   deps.check(scope);
   const shares: YoloShare[] = start.profiles ?? [{ profile: deps.inUse(), count: start.count, parallel: start.parallel }];
   const several = shares.length > 1;
@@ -123,10 +132,10 @@ export async function startYolo<S extends { id: string; name: string }>(start: Y
       const fingerprint = await deps.ready().catch((err: unknown) => {
         throw several ? new Error(named(share.profile, err instanceof Error ? err.message : String(err))) : err;
       });
-      const queue = await deps.queue(scope, includeDone);
+      const queue = await deps.queue(scope, includeDone, hardPull);
       if (queue.length !== share.count) throw new Error(named(share.profile, msg("The list of sites changed. Click YOLO again.")));
       if (!queue.length) throw new Error(named(share.profile, msg("There are no sites to run")));
-      return { share, fingerprint, queue, skipped: deps.total(scope) - queue.length };
+      return { share, fingerprint, queue, skipped: deps.total(scope, hardPull) - queue.length };
     }));
   }
   const charges: StartedRun[] = [];

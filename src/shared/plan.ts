@@ -43,7 +43,7 @@ export function trialLeft(left: number, total: number = TRIAL_SIGNUPS): string {
 }
 
 /** Why a site can't run on the free trial: it covers sign-ups and simple sign-ups. In English, as the main process says it; shown with localize. */
-export const TRIAL_SIGNUPS_ONLY = mark("Your free trial covers sign-ups and simple sign-ups. Prequalifications and quotes need a plan: choose one from your Account.");
+export const TRIAL_SIGNUPS_ONLY = mark("Your free trial covers sign-ups and simple sign-ups. Prequalifications, hard pull applications and quotes need a plan: choose one from your Account.");
 
 /** No limit known: Add profile never waits (the backend still refuses a profile past the plan's). */
 export const NO_PROFILE_LIMIT: ProfileLimit = { max: null, tester: false, used: null };
@@ -337,7 +337,7 @@ export function planStatus(view: PlanView, now: number = Date.now(), format: Dat
         pill: t("Trial"),
         title: trialLeft(left, total),
         text: left
-          ? t("Sign-ups and simple sign-ups, for any number of profiles. Prequalifications and quotes need a plan: subscribe any time.")
+          ? t("Sign-ups and simple sign-ups, for any number of profiles. Prequalifications, hard pull applications and quotes need a plan: subscribe any time.")
           : t("Its last sign-ups are finishing. Choose a plan to keep using OneProfile."),
         ...subscribe,
       };

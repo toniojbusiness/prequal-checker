@@ -11,7 +11,7 @@ import { leftText, rateText, yoloProgress } from "../../shared/yoloProgress";
  */
 
 /** Each section's title, as the sidebar's tabs say it. */
-export const SECTION_TITLES: Record<SiteSection, string> = { prequal: mark("Prequalification"), signup: mark("Sign-ups"), simple: mark("Simple sign-ups"), quote: mark("Quotes") };
+export const SECTION_TITLES: Record<SiteSection, string> = { prequal: mark("Prequalification"), hardpull: mark("Hard pull"), signup: mark("Sign-ups"), simple: mark("Simple sign-ups"), quote: mark("Quotes") };
 
 /** A YOLO run's title: its section's, or Everything. */
 export function scopeTitle(scope: YoloScope): string {

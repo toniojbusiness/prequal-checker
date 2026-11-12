@@ -1,5 +1,6 @@
 import { msg } from "../../shared/i18n";
 import { DEEP } from "../cdp";
+import { HARD_INQUIRY } from "./softPull";
 
 /**
  * A test run's guard (AdapterContext.testRun): what tells, before a step's button is clicked, that
@@ -105,6 +106,85 @@ export function testStopReason(step: GuardedStep, wording: StepWording, button: 
   const said = firstSaying(wording.lines, [...SENDS_CHECK, DISCLOSURE_NAME, ...(quote ? SENDS_QUOTE : [])]);
   if (said) return msg("it says \"{said}\"", { said });
   const behind = firstSaying(wording.behind, [...SENDS_CHECK, DISCLOSURE_NAME]);
+  return behind ? msg("it holds \"{said}\" behind a link or button", { said: behind }) : "";
+}
+
+// Hard-pull applications (AdapterContext.hardPull): the application guard. The app never clicks
+// anything that may send one, in any mode, so every step's button is judged as a test run's is,
+// and more strictly: a step that may send the application is where a real run stops for the user,
+// and where a test run stops before typing anything.
+
+/**
+ * The button the run would click to go on that reads as sending, signing or agreeing to the
+ * application: "Submit", "Submit application", "Apply", "I agree and submit", "Accept & continue",
+ * "Sign and submit", "Confirm", "Finish", "Complete my application". Never "Sign in", "Sign up" or
+ * "Sign out", which aren't, nor "Next" or "Continue" alone.
+ */
+export const APPLICATION_BUTTON = /\b(submit|apply|agree|accept|e-?sign|sign(?!\s*(in|up|out|on)\b)|authori[sz]e|consent|certify|finish|complete|confirm|send)\b/i;
+
+/**
+ * Wording that says the step sends, signs or agrees to the application, beside SENDS_CHECK's credit
+ * wording and HARD_INQUIRY: an e-signature or electronic-records consent ("E-SIGN Act", "Consent to
+ * electronic communications"), a "By clicking ... you agree / apply / authorize / certify ...", or
+ * a certification that what was entered is true.
+ */
+export const SENDS_APPLICATION = [
+  HARD_INQUIRY,
+  /\b(e-?sign(ature)?s?|esign act|electronic (signatures?|records?|communications?|disclosures?|delivery))\b/i,
+  /\bby (clicking|selecting|submitting|tapping|pressing|continuing|signing|checking)\b[^.]{0,200}\b(appl(y|ying|ication)|agree|consent|authori[sz]e|certify|acknowledge|accept|sign)\b/i,
+  /\b(certify|attest|confirm)\b[^.]{0,80}\b(information|everything|statements?)\b[^.]{0,80}\b(true|accurate|correct|complete)\b/i,
+];
+
+/**
+ * A box on an application's step that agrees, consents, authorizes, certifies or acknowledges
+ * anything (the application's terms, a credit check, an e-signature consent): ticking it is part of
+ * applying, so the run leaves it for the user (stepFiller's planFor), and a step that holds one
+ * may send the application. Not one that adds an authorized user (Discover's), which agrees to nothing.
+ */
+export const APPLICATION_CONSENT_BOX = /\b(agree|accept|consent|authori[sz](e|es|ing|ation)\b|certif|acknowledg|attest|e-?sign|electronic (signature|record|communication|disclosure)|terms|conditions)|consumer ?reports?|credit ?(check|report|pull|inquiry|authori[sz]ation|consent)|fcra/i;
+
+/**
+ * A sentence that only tells the applicant to lift a credit freeze before applying ("If you placed a
+ * freeze on your credit report, please contact the credit bureau(s) to lift the freeze before you
+ * apply", U.S. Bank's on every step; Wells Fargo's "If you've frozen your credit, you'll need to
+ * unfreeze it"): no step sends a check by saying it. One that also says the step authorizes,
+ * obtains or checks anything, or "By clicking ...", still counts.
+ */
+function FREEZE_NOTICE(sentence: string): boolean {
+  return /\b(freeze|frozen|unfreeze|security freeze)\b/i.test(sentence) && !/\bby (clicking|selecting|submitting|tapping|pressing|continuing|signing)\b|\bauthori[sz]|\b(obtain|pull|access|review|check|order|request)\b/i.test(sentence);
+}
+
+/** A hard-pull application's step, as the application guard reads it before anything on it is clicked. */
+export interface ApplicationStep {
+  /** The button the run would click to go on (the site's `next` or `skip`), or "" for none. */
+  advance: string;
+  /** The final button the site's `submit` names, where it shows with no `next`: the step is the last one. "" otherwise. */
+  final: string;
+  /** The step's checkboxes on screen, by their name and PageField.haystack. */
+  boxes: ReadonlyArray<{ name: string; haystack: string }>;
+  /** Whether it asks the SSN, on screen. */
+  ssn: boolean;
+}
+
+/**
+ * Why a hard-pull application's step may send the application, so nothing on it is clicked (a real
+ * run stops there for the user to review and submit it, a test run before filling it), or "" for a
+ * step the run may go on from: its last step (`final`); a button to go on with that reads as sending
+ * or agreeing to it (APPLICATION_BUTTON); a box that agrees to it or its credit check
+ * (APPLICATION_CONSENT_BOX); the SSN asked, as a step that asks it may be the one that sends (as
+ * Purefy's did); or, on screen or behind something on it, credit or consumer-report wording
+ * (SENDS_CHECK, DISCLOSURE_NAME), a hard inquiry, an e-signature consent or a "By clicking ..."
+ * agreement (SENDS_APPLICATION).
+ */
+export function applicationStopReason(step: ApplicationStep, wording: StepWording): string {
+  if (step.final) return msg("it is the application's last step, ending at \"{button}\"", { button: step.final });
+  if (step.advance && APPLICATION_BUTTON.test(step.advance)) return msg("its button \"{button}\" may send or agree to the application", { button: step.advance });
+  const box = step.boxes.find((b) => APPLICATION_CONSENT_BOX.test(b.haystack));
+  if (box) return msg("it holds the box \"{box}\", which agrees to the application or its credit check", { box: box.name.slice(0, 120) });
+  if (step.ssn) return "it asks your Social Security number";
+  const said = firstSaying(wording.lines.flatMap((line) => sentences(line).filter((s) => !FREEZE_NOTICE(s))), [...SENDS_CHECK, DISCLOSURE_NAME, ...SENDS_APPLICATION]);
+  if (said) return msg("it says \"{said}\"", { said });
+  const behind = firstSaying(wording.behind, [...SENDS_CHECK, DISCLOSURE_NAME, ...SENDS_APPLICATION.slice(0, 2)]);
   return behind ? msg("it holds \"{said}\" behind a link or button", { said: behind }) : "";
 }
 

@@ -20,6 +20,7 @@ import { closeOfferPopup } from "../src/main/adapters/kit/overlays";
 import { declineCookies } from "../src/main/adapters/kit/cookieBanner";
 import { followEmailedLink, PASSWORD_SET } from "../src/main/adapters/emailed";
 import { withPasswordRule } from "../src/main/adapters/kit/password";
+import { fillApplication } from "../src/main/adapters/kit/application";
 import { enterEmail } from "../src/main/adapters/kit/emailFirst";
 import type { AdapterContext, SubmitReport } from "../src/main/adapters/types";
 import { needOf, type Profile } from "../src/shared/types";
@@ -3754,6 +3755,62 @@ app.whenReady().then(async () => {
     await fillSteps({ ...ctx, profile: { ...testProfile, ssn: "" }, handOff: async (reason) => void reasons.push(reason) }, { next: /^next$/i, submit: /^continue$/i, maxSteps: 2 });
     assert.deepEqual(reasons, []);
     assert.notEqual(await cdp.evaluate<string>("dob.value"), "");
+  });
+
+  // A hard-pull credit application (kit/application.ts, AdapterContext.hardPull): never submitted.
+  const application = (last: string) => "data:text/html," + encodeURIComponent(`<title>Example Bank application</title><form action="javascript:void(0)">
+    <section data-step="1"><h2>About you</h2>
+      <label for="fn">First name</label><input id="fn" required><label for="ln">Last name</label><input id="ln" required>
+      <button type="button" class="go">Continue</button></section>
+    <section data-step="2" hidden><h2>Contact</h2>
+      <label for="em">Email address</label><input id="em" type="email" required>
+      <button type="button" class="go">Continue</button></section>
+    <section data-step="3" hidden>${last}</section></form>
+    <script>
+      window.submitted = false;
+      const show = (n) => document.querySelectorAll("section").forEach((s) => (s.hidden = s.dataset.step !== String(n)));
+      document.querySelectorAll(".go").forEach((b, i) => b.addEventListener("click", () => show(i + 2)));
+      document.querySelectorAll(".send").forEach((b) => b.addEventListener("click", () => (window.submitted = true)));
+    </script>`);
+  const SUBMIT_STEP = `<h2>Financial information</h2>
+    <label for="ssn">Social Security number</label><input id="ssn" required>
+    <label for="inc">Total annual income</label><input id="inc" required>
+    <label><input type="checkbox" id="agree" required> I have read and agree to the terms and authorize a credit check</label>
+    <p>By clicking Submit application, you authorize Example Bank to obtain your credit report.</p>
+    <button type="button" class="send">Submit application</button>`;
+  const READ_APPLICATION = `({ step: document.querySelector("section:not([hidden])")?.dataset.step, fn: fn.value, em: em.value, ssn: document.getElementById("ssn")?.value ?? null, inc: document.getElementById("inc")?.value ?? null, agree: document.getElementById("agree")?.checked ?? null, submitted: window.submitted })`;
+  const quiet = { ...ctx, handOff: async () => undefined };
+
+  await check("a hard-pull application's real run fills it up to the step that sends it and clicks nothing there: its consent box is the user's", async () => {
+    await cdp.goto(application(SUBMIT_STEP));
+    assert.equal(await fillApplication(quiet), "final-step");
+    assert.deepEqual(await cdp.evaluate(READ_APPLICATION), { step: "3", fn: testProfile.firstName, em: testProfile.email, ssn: testProfile.ssn, inc: "85000", agree: false, submitted: false });
+  });
+
+  await check("a hard-pull application's test run stops before filling the step that sends it", async () => {
+    await cdp.goto(application(SUBMIT_STEP));
+    assert.equal(await fillApplication({ ...quiet, testRun: true }), "final-step");
+    assert.deepEqual(await cdp.evaluate(READ_APPLICATION), { step: "3", fn: testProfile.firstName, em: testProfile.email, ssn: "", inc: "", agree: false, submitted: false });
+  });
+
+  await check("a hard-pull application is never submitted, whatever the run says: an older app's allowSubmit and prequalSubmit count for nothing", async () => {
+    await cdp.goto(application(SUBMIT_STEP));
+    const reports: SubmitReport[] = [];
+    assert.equal(await fillApplication({ ...quiet, allowSubmit: true, prequalSubmit: { phrases: ["authorize"], report: (r) => reports.push(r) } }), "final-step");
+    assert.equal(await cdp.evaluate("window.submitted"), false);
+    assert.deepEqual(reports, []);
+    // The kind alone (AdapterContext.hardPull), with a sign-up's rules that would click create.
+    await cdp.goto(application(SUBMIT_STEP));
+    assert.equal(await fillSteps({ ...quiet, hardPull: true, allowSubmit: true }, { next: /^continue$/i, submit: /^submit application$/i, signUp: true }), "final-step");
+    assert.equal(await cdp.evaluate("window.submitted"), false);
+  });
+
+  await check("a hard-pull application's last step whose only button is Continue is never clicked: its wording says it sends", async () => {
+    await cdp.goto(application(`<h2>Review</h2><label for="inc">Total annual income</label><input id="inc" required>
+      <p>By continuing, you agree to the Card Agreement and certify that the information you provided is true.</p>
+      <button type="button" class="send">Continue</button>`));
+    assert.equal(await fillApplication(quiet), "final-step");
+    assert.deepEqual(await cdp.evaluate(`({ step: document.querySelector("section:not([hidden])").dataset.step, inc: inc.value, submitted: window.submitted })`), { step: "3", inc: "85000", submitted: false });
   });
 
   finish();

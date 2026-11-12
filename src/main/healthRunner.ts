@@ -110,6 +110,7 @@ export async function checkSite(adapter: Adapter, deps: HealthDeps, stop: AbortS
     profile: deps.profile,
     allowSubmit: false,
     testRun: true,
+    hardPull: adapter.kind === "hardpull",
     log: () => {},
     siteQuestions: deps.profile.siteQuestions.filter((q) => q.site === adapter.id),
     captchaAtSubmit: !!adapter.captchaAtSubmit,

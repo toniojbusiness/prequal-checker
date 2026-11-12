@@ -101,8 +101,8 @@ test("a request's outcomes are added a site at a time: its counts, its categorie
     ],
   })!;
   const [acme, zen] = additionsOf(asked, "2026-10-28T15:30:00Z");
-  assert.deepEqual([acme?.siteId, acme?.counts, acme?.categories, acme?.samples.size], ["acme-signup", { made: 1, exists: 0, skipped: 0, failed: 2, needsYou: 0 }, { "page-changed": 2 }, 1]);
-  assert.deepEqual([zen?.siteId, zen?.counts, zen?.categories], ["zen-signup", { made: 0, exists: 0, skipped: 1, failed: 0, needsYou: 1 }, { "bot-check": 1, code: 1 }]);
+  assert.deepEqual([acme?.siteId, acme?.counts, acme?.categories, acme?.samples.size], ["acme-signup", { made: 1, exists: 0, ready: 0, skipped: 0, failed: 2, needsYou: 0 }, { "page-changed": 2 }, 1]);
+  assert.deepEqual([zen?.siteId, zen?.counts, zen?.categories], ["zen-signup", { made: 0, exists: 0, ready: 0, skipped: 1, failed: 0, needsYou: 1 }, { "bot-check": 1, code: 1 }]);
   assert.equal(sampleSlot("page-changed", "Couldn't find the email box"), sampleSlot("page-changed", "Couldn't find the email box"));
   for (let i = 0; i < 50; i++) assert.ok(sampleSlot("error", `reason ${i}`) < SAMPLE_SLOTS);
 });
@@ -187,7 +187,7 @@ function memoryOutcomes() {
       for (const addition of additions) {
         const day = at.toISOString().slice(0, 10);
         const id = `${test}#${day}#${addition.siteId}`;
-        const held = days.get(id) ?? { test, siteId: addition.siteId, day, made: 0, exists: 0, skipped: 0, failed: 0, needsYou: 0, categories: {}, samples: [], lastAt: stamp, lastCatalog: null };
+        const held = days.get(id) ?? { test, siteId: addition.siteId, day, made: 0, exists: 0, ready: 0, skipped: 0, failed: 0, needsYou: 0, categories: {}, samples: [], lastAt: stamp, lastCatalog: null };
         for (const name of ["made", "exists", "skipped", "failed", "needsYou"] as const) held[name] += addition.counts[name];
         for (const [category, n] of Object.entries(addition.categories)) held.categories[category as keyof typeof held.categories] = (held.categories[category as keyof typeof held.categories] ?? 0) + n;
         held.samples.push(...addition.samples.values());
@@ -292,7 +292,7 @@ test("only the owner reads the Site problems panel (403 owner_required otherwise
 });
 
 /** A site's day, as read: `counts` and what else is given. */
-const dayOf = (siteId: string, day: string, counts: Partial<OutcomeDay>): OutcomeDay => ({ siteId, day, made: 0, exists: 0, skipped: 0, failed: 0, needsYou: 0, categories: {}, samples: [], lastAt: `${day}T12:00:00Z`, lastCatalog: CATALOG, ...counts });
+const dayOf = (siteId: string, day: string, counts: Partial<OutcomeDay>): OutcomeDay => ({ siteId, day, made: 0, exists: 0, ready: 0, skipped: 0, failed: 0, needsYou: 0, categories: {}, samples: [], lastAt: `${day}T12:00:00Z`, lastCatalog: CATALOG, ...counts });
 
 test("the panel lists the sites whose recent runs went worse than their usual first, the most first, then those failing most this week; a site going as usual, or with too few runs to tell, isn't changed", () => {
   const days: OutcomeDay[] = [];
@@ -323,7 +323,7 @@ test("the panel lists the sites whose recent runs went worse than their usual fi
     ["asks-signup", false],
   ]);
   const broke = panel.sites[0]!;
-  assert.deepEqual([broke.usualRate, broke.recentRate, broke.recent, broke.week.failed], [1, 0.25, { made: 1, exists: 0, skipped: 0, failed: 3, needsYou: 0 }, 3]);
+  assert.deepEqual([broke.usualRate, broke.recentRate, broke.recent, broke.week.failed], [1, 0.25, { made: 1, exists: 0, ready: 0, skipped: 0, failed: 3, needsYou: 0 }, 3]);
   assert.deepEqual(broke.categories, [{ category: "page-changed", count: 3 }]);
   assert.deepEqual([broke.samples.length, broke.lastProblemAt, broke.lastCatalog], [1, "2026-10-28T12:00:00Z", CATALOG]);
   const flaky = panel.sites[2]!;
@@ -332,4 +332,26 @@ test("the panel lists the sites whose recent runs went worse than their usual fi
   // The sites run in the 30 days, the one before them left out.
   assert.equal(panel.totals.sites, 6);
   assert.ok(!panel.sites.some((site) => site.siteId === "gone-signup" || site.siteId === "fine-signup"));
+});
+
+test("a hard-pull application filled for the user to submit is ready: no category or reason, counted apart, and a run that worked", () => {
+  const asked = outcomesOf({ app, outcomes: [{ siteId: "acme-apply", catalog: CATALOG, kind: "ready", reason: "Application filled for Jordan" }] })!;
+  assert.deepEqual(asked.outcomes, [{ siteId: "acme-apply", catalog: CATALOG, kind: "ready", category: null, reason: null }]);
+  // A ready outcome has no category, as a made account has none.
+  assert.equal(outcomesOf({ app, outcomes: [{ siteId: "acme-apply", catalog: CATALOG, kind: "ready", category: "review" }] }), null);
+  const [acme] = additionsOf(asked, "2026-10-28T15:30:00Z");
+  assert.deepEqual(acme?.counts, { made: 0, exists: 0, ready: 1, skipped: 0, failed: 0, needsYou: 0 });
+  const update = additionUpdate("Table", false, "2026-10-28", acme!, "2026-10-28T15:30:00Z");
+  assert.match(update.UpdateExpression!, /ADD #k2 :k2/);
+  assert.deepEqual([update.ExpressionAttributeNames!["#k2"], update.ExpressionAttributeValues![":k2"]], ["ready", 1]);
+  assert.equal(outcomeDayOf({ siteId: "acme-apply", day: "2026-10-28", ready: 2 })?.ready, 2);
+  // Usually ready, now failing: changed, as a sign-up that stopped making accounts is.
+  const days: OutcomeDay[] = [];
+  for (let i = 4; i < 24; i++) days.push(dayOf("acme-apply", `2026-10-${String(28 - i).padStart(2, "0")}`, { ready: 1 }));
+  days.push(dayOf("acme-apply", "2026-10-28", { failed: 3, ready: 1, categories: { "page-changed": 3 } }));
+  // Always ready: not a problem.
+  for (let i = 0; i < 20; i++) days.push(dayOf("fine-apply", `2026-10-${String(28 - i).padStart(2, "0")}`, { ready: 2 }));
+  const panel = siteProblemsOf(days, NOW, false);
+  assert.deepEqual(panel.sites.map((site) => [site.siteId, site.changed, site.usualRate, site.recentRate]), [["acme-apply", true, 1, 0.25]]);
+  assert.equal(panel.totals.ready, 61);
 });

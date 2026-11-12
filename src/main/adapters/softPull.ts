@@ -25,7 +25,7 @@ const SOFT_PULL: readonly RegExp[] = [
 ];
 
 /** Wording that mentions a hard inquiry or hard pull, which keeps a page from being submitted, whatever it says beside it. */
-const HARD_INQUIRY = /\bhard[- ](credit[- ])?(pulls?|inquir(y|ies)|checks?)\b/i;
+export const HARD_INQUIRY = /\bhard[- ](credit[- ])?(pulls?|inquir(y|ies)|checks?)\b/i;
 
 /** Whether a YOLO run submits a prequalification's final step: with the wording that let it, or why not. */
 export type SubmitDecision = { submit: true; wording: string } | { submit: false; wording: string; why: string };

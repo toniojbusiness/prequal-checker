@@ -166,7 +166,7 @@ function runsOf(answer: AdminRuns): RunsFigures {
 /** A site's id as its file is named (scripts/sites.mjs): what may be shown and linked to. */
 const SITE_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const share = (value: unknown) => (typeof value === "number" && value >= 0 && value <= 1 ? value : null);
-const countsOf = (counts: Partial<SiteOutcomeCounts> | undefined): SiteOutcomeCounts => ({ made: count(counts?.made), exists: count(counts?.exists), skipped: count(counts?.skipped), failed: count(counts?.failed), needsYou: count(counts?.needsYou) });
+const countsOf = (counts: Partial<SiteOutcomeCounts> | undefined): SiteOutcomeCounts => ({ made: count(counts?.made), exists: count(counts?.exists), ready: count(counts?.ready), skipped: count(counts?.skipped), failed: count(counts?.failed), needsYou: count(counts?.needsYou) });
 
 /** The site problems the panel can show, each site named by `name`. */
 function siteProblemsOf(answer: AdminSiteProblems, test: boolean, name: (siteId: string) => string | null): SiteProblemsFigures {

@@ -283,7 +283,7 @@ question is about one account, and a single query on the account's partition ans
 | Requested domain | `SITEREQUESTS` | `DOMAIN#<domain>` | | | `domain`, `name` (the first request's), `count` (the accounts that asked), `firstAt`, `lastAt`, `status` (`new`, `planned`, `added`, `declined`: the owner's), `statusChangedAt`, `statusBy` (the owner's user id) |
 | Problem report | `REPORTS` | `REPORT#<at>#<reportId>` | | | The index of a report sent with Report a problem (`POST /reports`, `POST /reports/signed-out`): `reportId`, `at`, `userId` (null signed out), `installationId`, `version`, `environment` and `platform`/`os` (the app's), `note`, `bytes`, `logs` (their names). The report whole is the reports bucket's `reports/<reportId>.json`. `expiresAt` (90 days, as the object's lifecycle rule) |
 | Report limit | `REPORTLIMIT#<kind>#<id>` | `DAY#<YYYY-MM-DD>` | | | A UTC day's reports by an `account`, an `installation`, a `network` (its hash) or everyone `signed-out` (`all`): `count`, `expiresAt` (a day after its day) |
-| Site's day of outcomes | `SITEOUTCOMES` (a test run's: `SITEOUTCOMES#TEST`) | `DAY#<YYYY-MM-DD>#SITE#<siteId>` | | | How a site's runs ended that UTC day (`POST /site-outcomes`), of no account: `siteId`, `day`, `made`, `exists`, `skipped`, `failed`, `needsYou` (counts, added), `category_<category>` (its problems, added), `sample0` to `sample4` (a recent reason each: `at`, `kind`, `category`, `reason`, `appVersion`, `platform`, `catalog`), `lastAt`, `lastCatalog`, `expiresAt` (30 days after its day) |
+| Site's day of outcomes | `SITEOUTCOMES` (a test run's: `SITEOUTCOMES#TEST`) | `DAY#<YYYY-MM-DD>#SITE#<siteId>` | | | How a site's runs ended that UTC day (`POST /site-outcomes`), of no account: `siteId`, `day`, `made`, `exists`, `ready`, `skipped`, `failed`, `needsYou` (counts, added), `category_<category>` (its problems, added), `sample0` to `sample4` (a recent reason each: `at`, `kind`, `category`, `reason`, `appVersion`, `platform`, `catalog`), `lastAt`, `lastCatalog`, `expiresAt` (30 days after its day) |
 | Site outcomes counted | `SITEOUTCOMELIMIT#<sub>` | `DAY#<YYYY-MM-DD>` | | | How many outcomes the account's apps sent that UTC day: `count` (10,000 at most), `expiresAt` (a day after its day) |
 | Open run | `OPENRUNS` | `<startedAt>#<sub>#<runId>` | | | A run whose money is at stake (its charge not settled, or charged and not begun): `userId`, `runId`, `startedAt`; deleted when it begins, is refused, refunded or given up. The hourly sweep reads those a day old. `expiresAt` (30 days, a backstop) |
 | Referral code | `REFERRALCODE#<code>` | `CODE` | | | `userId` (the account whose code it is), `createdAt`: put with the account's `referralCode`, each on condition there was none |
@@ -1008,7 +1008,7 @@ screenshot in the Light and Dark themes by `--snapshot` (`account-status-*`, `ac
 
 | Answer | The card |
 | --- | --- |
-| `TRIAL` | A panel: "Free trial: 27 of 30 sign-ups left" (`signupsLeft` of `signups`, never a countdown), what it covers (sign-ups and simple sign-ups, any number of profiles; prequalifications and quotes need a plan), and either plan's button; in the warning colour from 3 left, and with none left, its last sign-ups finishing |
+| `TRIAL` | A panel: "Free trial: 27 of 30 sign-ups left" (`signupsLeft` of `signups`, never a countdown), what it covers (sign-ups and simple sign-ups, any number of profiles; prequalifications, hard pull applications and quotes need a plan), and either plan's button; in the warning colour from 3 left, and with none left, its last sign-ups finishing |
 | `ACTIVE` | A line: "Pro plan · renews Nov 13" (`currentPeriodEnd`) |
 | `PAST_DUE`, `past_due_grace` | "Payment didn't go through": what happened, the grace counted down to `graceEndsAt`, and Fix payment |
 | `PAST_DUE`, `payment_past_due` | "Pro is paused", and Fix payment |
@@ -1283,7 +1283,8 @@ the owner sees which sites fail or changed and decides what to fix; nothing turn
 
 - **Told after each site** (`src/main/siteOutcomes.ts`, `src/main/api/siteOutcomeService.ts`): a
   customer build's run, single or YOLO, says how it left its site: `made` (an account made, a
-  prequalification or quote done), `account-exists`, `skipped` (a bot wall it ended at, or an
+  prequalification or quote done), `account-exists`, `ready` (a hard-pull application filled for
+  the user to submit, which the app never does), `skipped` (a bot wall it ended at, or an
   anti-spam list with the address), `failed` or `needs-you`, and for those a category in a word
   (a bot check, the connection blocked, an Access Denied page, the anti-spam list, the time limit,
   the site unreachable, the page not as the site's file expects, an emailed code, a question,

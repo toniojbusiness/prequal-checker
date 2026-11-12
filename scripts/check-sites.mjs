@@ -42,6 +42,22 @@ function sourceFiles(dir) {
   );
 }
 
+/**
+ * What keeps a hard-pull application (HardPullAdapter) from being one the app can never submit:
+ * its id ends in "-apply"; its file fills with fillApplication (src/main/adapters/kit/application.ts),
+ * which sets StepRules.hardPull, and never calls fillSteps itself nor sets anything that submits;
+ * and it declares no soft-pull wording, as it isn't one.
+ */
+function hardPullProblems(id, adapter, source) {
+  const problems = [];
+  if (!id.endsWith("-apply")) problems.push(`a hard-pull application's id must end in "-apply", not "${id}"`);
+  if (!/\bfillApplication\(/.test(source)) problems.push("a hard-pull application fills with fillApplication (adapters/kit/application.ts), which never submits it");
+  if (/\bfillSteps\(/.test(source)) problems.push("a hard-pull application never calls fillSteps itself: fillApplication does, with StepRules.hardPull");
+  if (/\b(allowSubmit|prequalSubmit|signUp)\b/.test(source) || /\bhardPull\s*:\s*false\b/.test(source)) problems.push("a hard-pull application never sets allowSubmit, prequalSubmit, signUp or hardPull: false");
+  if ("softPullPhrases" in adapter) problems.push("a hard-pull application has no softPullPhrases: it isn't a soft pull");
+  return problems;
+}
+
 /** A site file's source and its family file's, where it imports one: what the site's runs do. */
 function sourceOf(file, family) {
   return [`${SITES_DIR}/${file}`, ...(family ? [`${SITES_DIR}/families/${family}.ts`] : [])].map((f) => readFileSync(path.join(ROOT, f), "utf8")).join("\n");
@@ -70,6 +86,8 @@ export async function checkSites() {
     else byId.set(id, file);
     if (kind === "signup" && !id.endsWith("-signup")) problems.push(`${where}: a sign-up's id must end in "-signup", not "${id}"`);
     if (kind === "quote" && !id.endsWith("-quote")) problems.push(`${where}: a quote's id must end in "-quote", not "${id}"`);
+    if (kind === "hardpull") problems.push(...hardPullProblems(id, adapter, sourceOf(file, siteFamilies[file])).map((p) => `${where}: ${p}`));
+    else if (id.endsWith("-apply")) problems.push(`${where}: an id ending in "-apply" is a hard-pull application's: set \`kind: "hardpull"\``);
     let url = null;
     try {
       url = new URL(startUrl);
