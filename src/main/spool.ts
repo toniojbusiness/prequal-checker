@@ -138,8 +138,11 @@ export class Pace {
   }
 }
 
-/** Whether a platform will send an address a code now, `pending` being asked for meanwhile (codeQuota.ts). */
-export type QuotaOf = (platform: Platform, email: string, pending: number) => QuotaState;
+/**
+ * Whether a platform will send an address a code now, `pending` being asked for meanwhile with it,
+ * and `pendingHere` with any address, for a limit per computer (codeQuota.ts).
+ */
+export type QuotaOf = (platform: Platform, email: string, pending: number, pendingHere: number) => QuotaState;
 
 /**
  * The job to start now, of those waiting (`queued`, oldest first), beside those running: or why
@@ -186,13 +189,14 @@ export function nextJob(queued: readonly SpoolEntry[], running: readonly SpoolEn
       held(`a ${entry.platform.name} site started moments ago`);
       continue;
     }
-    const alone = quota(entry.platform, entry.email, 0);
+    const alone = quota(entry.platform, entry.email, 0, 0);
     if (!alone.open) {
       held(alone.reason);
       continue;
     }
+    const pendingHere = running.filter((r) => r.platform.id === entry.platform.id).length;
     const pending = running.filter((r) => r.platform.id === entry.platform.id && r.email === entry.email).length;
-    if (pending && !quota(entry.platform, entry.email, pending).open) {
+    if (pendingHere && !quota(entry.platform, entry.email, pending, pendingHere).open) {
       held(`${entry.platform.name} codes are being asked for this address`);
       continue;
     }

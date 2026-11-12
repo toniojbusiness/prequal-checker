@@ -113,6 +113,11 @@ test("a YOLO run's progress: sites done of all, the recent pace and the time lef
   const fresh = yoloProgress({ ...run, startedAt: at(2), sites: [ended(18, "done"), ...sites.slice(8)] }, now);
   assert.equal(fresh.perMinute, null);
   assert.equal(fresh.leftMs, null);
+  // Sites waiting for their platform (Koala's hour): their wait isn't the pace's, so no time left is said.
+  const waiting = sites.map((s, i) => (i === sites.length - 1 ? { ...s, deferred: { until: new Date(now + 60 * 60_000).toISOString(), reason: "Waits for Koala" } } : s));
+  const deferred = yoloProgress({ ...run, sites: waiting }, now);
+  assert.equal(deferred.perMinute, 0.5);
+  assert.equal(deferred.leftMs, null);
 });
 
 test("the pace and the time left, in words", () => {

@@ -33,6 +33,7 @@ const KNOWN: Array<{ id: string; name: string; families: RegExp }> = [
 const FAMILY_NAMES: Record<string, string> = {
   americommerce: "AmeriCommerce",
   "anf-join": "Abercrombie & Fitch Co.",
+  campushub: "CampusHub",
   "chicos-fas": "Chico's FAS",
   cornerstone: "Cornerstone Brands",
   "expedia-classic": "Expedia Group sign-in",
