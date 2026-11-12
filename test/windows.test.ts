@@ -59,15 +59,27 @@ test("the app ends once the process that started it has, on Windows by asking wh
 });
 
 test("a background launch on Windows keeps off the taskbar, shows unfocused, and its windows paint while covered", () => {
-  const calls: string[] = [];
-  const window = new Proxy({}, { get: (_t, name) => (...args: unknown[]) => void calls.push(`${String(name)}(${args.join(",")})`) });
-  showInBackground(window as Electron.BrowserWindow, "win32");
-  assert.deepEqual(calls, ["setOpacity(0)", "setIgnoreMouseEvents(true)", "setSkipTaskbar(true)", "showInactive()"]);
-  calls.length = 0;
-  showInBackground(window as Electron.BrowserWindow, "darwin");
-  assert.deepEqual(calls, ["setOpacity(0)", "setIgnoreMouseEvents(true)", "setHiddenInMissionControl(true)", "showInactive()"]);
+  const recorder = () => {
+    const calls: string[] = [];
+    const window = new Proxy({} as Record<string | symbol, unknown>, { get: (target, name) => target[name] ?? ((...args: unknown[]) => void calls.push(`${String(name)}(${args.join(",")})`)) });
+    return { calls, window: window as unknown as Electron.BrowserWindow };
+  };
+  const onWindows = recorder();
+  showInBackground(onWindows.window, "win32");
+  assert.deepEqual(onWindows.calls, ["setOpacity(0)", "setIgnoreMouseEvents(true)", "setSkipTaskbar(true)", "showInactive()"]);
+  const onMac = recorder();
+  showInBackground(onMac.window, "darwin");
+  assert.deepEqual(onMac.calls, ["setOpacity(0)", "setIgnoreMouseEvents(true)", "setHiddenInMissionControl(true)", "showInactive()"]);
   // macOS's activation policy and Dock aren't there to set on Windows.
-  assert.doesNotThrow(() => keepInBackground("win32"));
+  const policies: string[] = [];
+  const nothing = () => undefined;
+  keepInBackground("win32", {
+    app: { setActivationPolicy: (policy) => void policies.push(policy), focus: nothing, show: nothing, hide: nothing, whenReady: () => Promise.resolve(), on: nothing },
+    shell: { openExternal: async () => {}, openPath: async () => "", showItemInFolder: nothing },
+    dialog: { showOpenDialog: nothing, showOpenDialogSync: nothing, showSaveDialog: nothing, showSaveDialogSync: nothing, showMessageBox: nothing, showMessageBoxSync: nothing, showErrorBox: nothing, showCertificateTrustDialog: nothing },
+    notification: { show: nothing },
+  });
+  assert.deepEqual(policies, []);
   assert.deepEqual(chromiumSwitches("win32"), [["disable-features", "CalculateNativeWinOcclusion"]]);
   assert.deepEqual(chromiumSwitches("darwin"), []);
 });
