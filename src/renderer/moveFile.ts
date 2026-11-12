@@ -158,7 +158,7 @@ export function initMoveFile(api: Api, h: H, panel: HTMLElement, opts: Options):
     const go = h("button", { className: "primary", type: "submit", textContent: t("Open") });
     const form = h("form", { className: "move-form", noValidate: true },
       h("h3", { className: "move-title", textContent: t("Import profiles") }),
-      h("p", { className: "move-text" }, ...tf<Node>("From {file}. Type the passphrase it was exported with.", { file: h("strong", { textContent: file }) })),
+      h("p", { className: "move-text" }, ...tf<Node>("From {file}. Enter the passphrase you chose when you exported it.", { file: h("strong", { textContent: file }) })),
       pass.field,
       error,
       h("div", { className: "form-actions" }, cancelButton(), go),

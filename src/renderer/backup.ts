@@ -424,7 +424,7 @@ export function initBackup(api: Api, h: H, card: HTMLElement, opts: Options): Ba
       return el;
     };
     const banner = h("div", { className: "banner confirm backup-conflict", role: "group", ariaLabel: t("{profile} was changed on two computers", { profile: c.kept.name }) } as Partial<HTMLDivElement>,
-      h("p", {}, ...tf<Node>("{kept} was changed on two computers before they synced, so both versions are kept: {copy} has the changes made on {computer}. Switch between them in the profile menu to compare, then keep the one you want.", { kept: h("strong", { textContent: c.kept.name }), copy: h("strong", { textContent: c.copy.name }), computer: c.by })),
+      h("p", {}, ...tf<Node>("{kept} was changed on two computers before they synced, so both versions are kept. {copy} has the changes made on {computer}. Switch between them in the profile menu to compare, then keep the one you want.", { kept: h("strong", { textContent: c.kept.name }), copy: h("strong", { textContent: c.copy.name }), computer: c.by })),
       error,
       h("div", { className: "backup-choices" },
         keep(c.kept.name, "primary", "kept", t("Kept \"{kept}\", and deleted \"{copy}\".", { kept: c.kept.name, copy: c.copy.name })),

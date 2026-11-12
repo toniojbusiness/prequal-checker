@@ -22,6 +22,8 @@ const reports = { prepared: [] as string[], sent: [] as string[], shown: [] as b
 /** Other profiles' answers the editor is offered (testHooks.offer), and the profiles it saved. */
 let offers: OfferedAnswer[] = [];
 const savedProfiles: ProfileInput[] = [];
+/** The sites each YOLO plan runs and leaves out as done (testHooks.yoloPlan): none, unless a check sets them. */
+let yoloPlan = { count: 0, done: 0 };
 
 const profile = {
   firstName: "Sam", middleName: "", lastName: "Sample", nameSuffix: "", dateOfBirth: "1990-01-01", email: "sam@example.com", username: "",
@@ -113,7 +115,7 @@ const api: Api = {
   maxParallel: async () => 8,
   planYolo: async (section, profile) => {
     if (profile == null) planned.push(section);
-    return { kind: section, count: 0, done: 0, test: true };
+    return { kind: section, ...yoloPlan, test: true };
   },
   startYolo: async () => {},
   resumeYolo: async () => {},
@@ -324,4 +326,7 @@ contextBridge.exposeInMainWorld("testHooks", {
     offers = list;
   },
   savedProfiles: () => structuredClone(savedProfiles),
+  yoloPlan: (count: number, done: number) => {
+    yoloPlan = { count, done };
+  },
 });

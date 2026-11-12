@@ -219,6 +219,49 @@ app.whenReady().then(async () => {
       await js(`document.getElementById("yolo-cancel").click(); document.getElementById("tab-signup").click(); ${frame}`);
     });
 
+    await check("in a window of the app's least height, the YOLO confirmation stays inside the Sites card: what it runs scrolls, and Sites at once, Cancel and Start stay in sight and uncovered", async () => {
+      const resized = async (height: number) => {
+        win.setContentSize(1000, height);
+        for (let waited = 0; (await js<number>(`innerHeight`)) !== height; waited += 50) {
+          if (waited > 5000) throw new Error(`The window stayed ${await js<number>(`innerHeight`)}px tall, not ${height}px`);
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      };
+      // The app's window is at least 640px tall (main.ts minHeight).
+      await resized(640);
+      await js(`window.testHooks.yoloPlan(14, 3)`);
+      await js(`document.getElementById("yolo").click()`);
+      for (let waited = 0; await js<boolean>(`document.getElementById("yolo-confirm").hidden || !document.getElementById("yolo-go").textContent.includes("14")`); waited += 50) {
+        if (waited > 5000) throw new Error("YOLO showed no confirmation of its 14 sites");
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await js(frame);
+      const seen = await js<{ controls: Record<string, string>; card: number; confirm: number; scrolls: boolean; room: number }>(`(() => {
+        // In the window, and the topmost thing at its middle: nothing laid over it.
+        const shown = (id) => {
+          const el = document.getElementById(id);
+          const box = el.getBoundingClientRect();
+          const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return box.height > 0 && box.top >= 0 && box.bottom <= innerHeight && el.contains(top) ? "shown" : \`at \${Math.round(box.top)}-\${Math.round(box.bottom)} of \${innerHeight}, under \${top?.id || top?.className}\`;
+        };
+        const body = document.querySelector("#yolo-confirm .yolo-confirm-body");
+        return {
+          controls: { start: shown("yolo-go"), cancel: shown("yolo-cancel"), parallel: shown("yolo-parallel") },
+          card: Math.round(document.getElementById("sites-card").getBoundingClientRect().bottom),
+          confirm: Math.round(document.getElementById("yolo-confirm").getBoundingClientRect().bottom),
+          scrolls: body.scrollHeight > body.clientHeight,
+          room: body.clientHeight,
+        };
+      })()`);
+      assert.deepEqual(seen.controls, { start: "shown", cancel: "shown", parallel: "shown" });
+      assert.ok(seen.confirm <= seen.card, `the confirmation ends at ${seen.confirm}px, past the card's ${seen.card}px`);
+      assert.ok(seen.scrolls, "what the run does scrolls inside the confirmation");
+      assert.ok(seen.room >= 60, `what the run does has ${seen.room}px to show in`);
+      await js(`document.getElementById("yolo-cancel").click()`);
+      await js(`window.testHooks.yoloPlan(0, 0)`);
+      await resized(900);
+    });
+
     await check("a search that matches nothing says so, and Show all sites clears every filter", async () => {
       await js(`document.querySelector('#chips [data-chip="failed"]').click()`);
       await type("zzzz");

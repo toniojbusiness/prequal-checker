@@ -971,4 +971,14 @@ export const PHONE: Catalog = {
     pt: "Abra o OneProfile para ver as execuções do computador.",
     ru: "Откройте OneProfile, чтобы увидеть запуски компьютера.",
   },
+  "{ended} of {n} site|{ended} of {n} sites": {
+    es: { one: "{ended} de {n} sitio", other: "{ended} de {n} sitios" },
+    zh: "{ended}/{n} 个网站",
+    vi: "{ended}/{n} trang web",
+    tl: { one: "{ended} sa {n} site", other: "{ended} sa {n} na site" },
+    ko: "사이트 {n}개 중 {ended}개",
+    fr: { one: "{ended} sur {n} site", other: "{ended} sur {n} sites" },
+    pt: { one: "{ended} de {n} site", other: "{ended} de {n} sites" },
+    ru: { one: "{ended} из {n} сайта", few: "{ended} из {n} сайтов", many: "{ended} из {n} сайтов", other: "{ended} из {n} сайта" },
+  },
 };

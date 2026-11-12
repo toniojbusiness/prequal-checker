@@ -39,7 +39,8 @@ export function sourceFiles(root: string): string[] {
   return files.sort();
 }
 
-const CALL = /(?<![\w$.])(t|tf|tn|tfn|msg|msgn|mark)(?:<[^<>()]*>)?\(/g;
+// A call of its own or spread (...tf<Node>(...)), never a method of the same name (other.t(...)).
+const CALL = /(?<![\w$])(?<!(?<!\.\.)\.)(t|tf|tn|tfn|msg|msgn|mark)(?:<[^<>()]*>)?\(/g;
 /** How many English strings each takes, after how many other arguments. */
 const SHAPES: Record<string, { skip: number; strings: number }> = {
   t: { skip: 0, strings: 1 },

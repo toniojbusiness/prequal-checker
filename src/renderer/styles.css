@@ -712,12 +712,27 @@ fieldset.field legend {
   left: 0;
   right: 0;
   z-index: 5;
-  display: grid;
+  display: flex;
+  flex-direction: column;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: 0 8px 24px var(--shadow), 0 1px 3px var(--shadow);
+}
+
+.menu > * {
+  flex: none;
+}
+
+/* The profiles, above the actions: where the window is too short for them all, they scroll and the actions stay in sight (fitMenu). */
+.menu > .menu-choices {
+  display: grid;
+  flex: 0 1 auto;
+  min-height: calc(2 * var(--control-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .menu-item {
@@ -1579,7 +1594,9 @@ fieldset.field legend {
   inset: 0;
   z-index: 50;
   display: grid;
-  place-items: center;
+  /* Centred, but from the top and scrolling where the window is shorter than the card. */
+  place-items: safe center;
+  overflow-y: auto;
   padding: var(--space-6);
   background: color-mix(in srgb, var(--bg) 72%, transparent);
   backdrop-filter: blur(3px);
@@ -1642,7 +1659,7 @@ fieldset.field legend {
 
 .update-screen[open] {
   display: grid;
-  place-items: center;
+  place-items: safe center;
 }
 
 .update-screen::backdrop {
@@ -1873,7 +1890,7 @@ fieldset.field legend {
 
 .whats-new-screen[open] {
   display: grid;
-  place-items: center;
+  place-items: safe center;
 }
 
 .whats-new-screen::backdrop {
@@ -2005,7 +2022,7 @@ fieldset.field legend {
   inset: var(--notice-height, 0px) 0 0;
   z-index: 40;
   display: grid;
-  place-items: center;
+  place-items: safe center;
   overflow-y: auto;
   padding: var(--space-10) var(--space-6);
   background: var(--bg);
@@ -3227,11 +3244,12 @@ kbd {
   flex: none;
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 40px);
+  max-height: calc(100vh - var(--notice-height, 0px) - 40px);
 }
 
+/* It gives way first, to its last row, where a YOLO run's confirmation needs the card's room. */
 .sites-scroll {
-  flex: 1 1 auto;
+  flex: 1 10000 auto;
   min-height: 0;
   margin: 0 -6px;
   overflow-y: auto;
@@ -3264,7 +3282,8 @@ kbd {
   left: 0;
   right: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 104px 54px;
+  /* The button as wide as its word needs, at least 54px, the same in every row. */
+  grid-template-columns: minmax(0, 1fr) 104px minmax(54px, max-content);
   grid-template-rows: minmax(0, 1fr);
   align-items: center;
   column-gap: 8px;
@@ -3434,7 +3453,7 @@ kbd {
 .site .run {
   width: 100%;
   height: 28px;
-  padding: 0;
+  padding: 0 6px;
 }
 
 /* A row whose run waits on the user: its controls on a line of their own below, the pill in its column. */
@@ -3584,6 +3603,52 @@ kbd {
   font-weight: 600;
 }
 
+/*
+ * A YOLO run's confirmation keeps inside the Sites card at any window height and in any language:
+ * what it runs scrolls inside it, and Sites at once, Cancel and Start stay in sight below.
+ */
+.yolo-confirm {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.yolo-confirm > * {
+  flex: none;
+}
+
+.yolo-confirm > .yolo-confirm-body {
+  display: grid;
+  gap: 10px;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/*
+ * A shade at the edge with more past it, where macOS hides the scroll bar: each edge's cover moves
+ * with the content and hides its shade once scrolled to that end.
+ */
+.yolo-confirm-body,
+.yolo-profile-list,
+.menu > .menu-choices {
+  --edge-bg: var(--banner-bg);
+  --edge: var(--banner-border);
+  background:
+    linear-gradient(var(--edge-bg) 40%, transparent) top / 100% 18px no-repeat local,
+    linear-gradient(transparent, var(--edge-bg) 60%) bottom / 100% 18px no-repeat local,
+    linear-gradient(var(--edge), transparent) top / 100% 6px no-repeat scroll,
+    linear-gradient(transparent, var(--edge)) bottom / 100% 6px no-repeat scroll;
+}
+
+.menu > .menu-choices {
+  --edge-bg: var(--surface);
+  --edge: var(--border);
+}
+
 /* The confirmation's profiles: one a line, its sites counted, and where several run at once, its share of Sites at once. */
 .yolo-profiles {
   display: grid;
@@ -3602,9 +3667,14 @@ kbd {
   color: var(--muted);
 }
 
+/* Many profiles scroll in their own list, at most seven and a half lines, so what the run does stays in sight below them. */
 .yolo-profile-list {
   display: grid;
   gap: 2px;
+  max-height: calc(7.5 * 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .yolo-profile {
@@ -5460,10 +5530,25 @@ button.ov-row:focus-visible {
   color: var(--muted);
 }
 
+.ov-table-scroll {
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+
 .ov-table {
   width: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
+}
+
+/* The category's name stays at the left as the profiles' columns scroll. */
+.ov-table th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
 }
 
 .ov-table th,

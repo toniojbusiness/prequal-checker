@@ -63,6 +63,8 @@ const SPOTS: Spot[] = [
     labels: ["Not run", "Running", "Needs you", "Ready to submit", "Results shown", "Submitted", "Stopped", "Failed", "Skipped", "Needs SSN", "Marked done", "Account exists", "Account made", "Offers shown", "Approved", "Declined", "No decision"],
     room: CARD / 2.2 - 16,
   },
+  // A row's Run button grows to its word (6px of padding a side), past its 54px only so far that the site's name keeps its room.
+  { name: "a site row's Run button", size: 13, labels: ["Run"], room: 66 - 2 * 6 - 2 },
   // A waiting row's own buttons, on their own line under it: Reload, Skip and Continue (each 14px of padding a side, 6px apart).
   { name: "a waiting row's buttons", size: 13, labels: ["Reload", "Skip", "Continue"], room: CARD - 16 - 3 * 28 - 2 * 6, english: true },
   // ...which go onto a second line where a language's don't fit one.

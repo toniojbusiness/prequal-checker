@@ -887,6 +887,9 @@ async function loadProgress(): Promise<void> {
   progress = new Map(all.map((p) => [p.id, { accounts: new Set(p.accounts), done: new Set(p.done), skipped: new Set(p.skipped) }]));
 }
 
+/** The most profiles whose marks a row shows one by one; with more, the profile in use's and a count of the others' (renderMarks). */
+const MARKS_EACH = 3;
+
 /**
  * Each profile's short mark for the rows: its initials ("SS", "SSJ" for "Sam Sample Jr"),
  * or else its number in the list where two would read the same.
@@ -1130,15 +1133,19 @@ function renderAccountsMenu(list: SiteInfo[]): void {
 function renderLegend(marks: ReturnType<typeof profileMarks>): void {
   const legend = $("site-legend");
   legend.hidden = marks.length < 2;
-  // The struck-through mark is explained only where some profile left a site out.
-  const anySkipped = !legend.hidden && sites.some((s) => inSection(s, section) && marks.some((p) => progressOn(p.id, s.id) === "skipped"));
+  // With more than MARKS_EACH, the rows mark the profile in use and count the others (renderMarks).
+  const each = marks.length > MARKS_EACH ? marks.filter((p) => p.active) : marks;
+  const others = marks.length - each.length;
+  // The struck-through mark is explained only where a profile the rows mark left a site out.
+  const anySkipped = !legend.hidden && sites.some((s) => inSection(s, section) && each.some((p) => progressOn(p.id, s.id) === "skipped"));
   const signature = JSON.stringify([sectionKind(section), marks, anySkipped]);
   if (legend.hidden || legend.dataset.signature === signature) return;
   legend.dataset.signature = signature;
   legend.replaceChildren(
-    ...marks.map((p) => h("span", {}, h("span", { className: "mark", textContent: p.mark }), p.active ? t("{profile} (in use)", { profile: p.name }) : p.name)),
+    ...each.map((p) => h("span", {}, h("span", { className: "mark", textContent: p.mark }), p.active ? t("{profile} (in use)", { profile: p.name }) : p.name)),
+    ...(others ? [h("span", {}, h("span", { className: "mark count", textContent: `…/${formatNumber(others)}` }), sectionKind(section) === "signup" ? t("how many other profiles have an account") : t("how many other profiles are done"))] : []),
     h("span", {}, h("span", { className: "mark on", textContent: "✓" }), sectionKind(section) === "signup" ? t("has an account") : t("done")),
-    ...(anySkipped ? [h("span", {}, h("span", { className: "mark skipped", textContent: marks[0]!.mark }), t("skipped for that profile"))] : []),
+    ...(anySkipped ? [h("span", {}, h("span", { className: "mark skipped", textContent: each[0]!.mark }), t("skipped for that profile"))] : []),
   );
 }
 
@@ -1298,13 +1305,23 @@ function updateRow(row: SiteRow, site: SiteInfo, why: string): void {
   row.skip.title = skipTitle();
 }
 
-/** A row's marks with more than one profile: each profile's initials, ticked where it has an account (or is done). */
+/**
+ * A row's marks with more than one profile: each profile's initials, ticked where it has an
+ * account (or is done). With more than MARKS_EACH, the profile in use's, then how many of the
+ * others have one, so the row's narrow column holds them however many profiles there are.
+ */
 function renderMarks(el: HTMLElement, site: SiteInfo): void {
-  const marks = profileMarks();
-  if (marks.length < 2) {
+  const all = profileMarks();
+  if (all.length < 2) {
     el.replaceChildren();
     return;
   }
+  const marks = all.length > MARKS_EACH ? all.filter((p) => p.active) : all;
+  const others = all.length > MARKS_EACH ? all.filter((p) => !p.active) : [];
+  const made = others.filter((p) => madeOn(p.id, site.id));
+  const count = h("span", { className: `mark count${made.length === others.length ? " on" : ""}`, textContent: `${made.length ? "✓" : ""}${formatNumber(made.length)}/${formatNumber(others.length)}` });
+  count.title = [site.kind === "signup" ? t("Other profiles with an account here: {made} of {total}", { made: made.length, total: others.length }) : t("Other profiles done here: {made} of {total}", { made: made.length, total: others.length }), ...(made.length ? [formatList(made.map((p) => p.name))] : [])].join("\n");
+  count.setAttribute("aria-label", count.title);
   el.replaceChildren(...marks.map((p) => {
     const on = progressOn(p.id, site.id);
     const made = on === "account" || on === "done";
@@ -1314,7 +1331,7 @@ function renderMarks(el: HTMLElement, site: SiteInfo): void {
       : site.kind === "signup" ? t("{profile} has no account yet", { profile }) : t("{profile} isn't done yet", { profile });
     mark.setAttribute("aria-label", mark.title);
     return mark;
-  }));
+  }), ...(others.length ? [count] : []));
   el.title = site.kind === "signup" ? t("Which profiles have an account here") : t("Which profiles are done here");
 }
 
@@ -2677,10 +2694,11 @@ function overviewCategories(): HTMLElement | null {
     h("p", { className: "ov-note", textContent: marks.length > 1
       ? t("Each category's sites, and how many each profile has an account on (prequalifications: done). Click one to show its sites in the list.")
       : t("Each category's sites, and how many have an account (prequalifications: done). Click one to show its sites in the list.") }),
-    h("table", { className: "ov-table" },
+    // Many profiles' columns scroll sideways inside the card, the categories' names kept in sight.
+    h("div", { className: "ov-table-scroll" }, h("table", { className: "ov-table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col", textContent: t("Category") }), h("th", { scope: "col", className: "ov-num", textContent: t("Sites") }),
         ...marks.map((p) => h("th", { scope: "col", title: p.name }, p.name, ...(p.active && marks.length > 1 ? [h("span", { className: "ov-in-use", textContent: t("in use") })] : []))))),
-      h("tbody", {}, ...body)),
+      h("tbody", {}, ...body))),
   );
 }
 
