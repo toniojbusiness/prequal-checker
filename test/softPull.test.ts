@@ -21,6 +21,11 @@ const SOFT: string[] = [
   "No credit check required.",
   "See if I prequalify",
   "Check for Pre-Approval",
+  "See if I am pre-approved",
+  // Contractions: Capital One's final step (from 2026-11) and U.S. Bank's final button.
+  "By selecting See if I’m pre-approved, I’m confirming that:",
+  "See if you're pre-approved",
+  "See if you’re pre-qualified",
 ];
 
 for (const wording of SOFT) {
@@ -35,6 +40,7 @@ const PARKED: Array<[string, string, string]> = [
   ["Checking won't affect your credit score. Accepting an offer will result in a hard inquiry.", "it mentions a hard inquiry", "Accepting an offer will result in a hard inquiry."],
   ["No impact to your credit score. This is not a hard pull.", "it mentions a hard inquiry", "This is not a hard pull."],
   ["Submitting may lead to a hard credit inquiry", "it mentions a hard inquiry", "Submitting may lead to a hard credit inquiry"],
+  ["By selecting See if I’m pre-approved, I’m confirming that:\nAccepting an offer will trigger a hard inquiry.", "it mentions a hard inquiry", "Accepting an offer will trigger a hard inquiry."],
   ["Review your information and submit your application.", "it doesn't say checking won't affect your credit score", ""],
   ["Not all applicants qualify, and checking may affect your credit score.", "it doesn't say checking won't affect your credit score", ""],
   ["Submitting this application may impact your credit score.", "it doesn't say checking won't affect your credit score", ""],
