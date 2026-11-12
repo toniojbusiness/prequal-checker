@@ -96,6 +96,15 @@ export interface AdapterContext {
    */
   createClicked?(): void;
   /**
+   * A real sign-up on a platform that limits new accounts (codeQuota.ts KNOWN_LIMITS, BigCommerce's,
+   * Koala's): called by the site's code where the site answered its create button with its
+   * platform's limit (Koala's "Too many attempts"), so the platform is left at once rather than
+   * after a second refusal, and a YOLO run sets its sites aside until it makes accounts again. Set
+   * where the app does that; a site's code that finds it unset (an older app) keeps its own
+   * count of the platform's refusals (kit/accountLimit.ts).
+   */
+  platformRefused?(): void;
+  /**
    * In a YOLO run: the site whose CleanTalk listed this profile's address as a spam sender, by
    * name, or null where none has (antiSpam.ts). A CleanTalk page's form is then left unsent.
    */

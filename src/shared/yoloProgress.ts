@@ -16,7 +16,7 @@ export interface YoloProgress {
   failed: number;
   /** Sites ended a minute, at the recent rate; null until there's enough to tell. */
   perMinute: number | null;
-  /** Time left at that rate, ms; null with no rate. */
+  /** Time left at that rate, ms; null with no rate, or with sites waiting for their platform (YoloSite.deferred), whose wait the rate can't tell. */
   leftMs: number | null;
   /** The sites running now, in queue order. */
   running: YoloSite[];
@@ -68,6 +68,8 @@ export function yoloProgress(run: YoloRun, now: number): YoloProgress {
   const recent = run.sites.filter((s) => s.startedAt && s.endedAt && Date.parse(s.endedAt) >= from && Date.parse(s.startedAt) >= since).length;
   const minutes = (now - from) / 60_000;
   const perMinute = recent >= 2 && minutes > 0 ? recent / minutes : null;
+  // A platform's wait (Koala's hour, or its pace of a few accounts an hour) is longer than the rate says.
+  const deferred = run.sites.some((s) => s.state === "queued" && s.deferred && Date.parse(s.deferred.until) > now);
   return {
     ended: run.sites.length - left,
     total: run.sites.length,
@@ -75,7 +77,7 @@ export function yoloProgress(run: YoloRun, now: number): YoloProgress {
     needs: count("needs-user"),
     failed: count("failed"),
     perMinute,
-    leftMs: perMinute ? (left / perMinute) * 60_000 : null,
+    leftMs: perMinute && !deferred ? (left / perMinute) * 60_000 : null,
     running,
     section: sectionNow(run),
   };

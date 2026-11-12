@@ -72,6 +72,67 @@ test("a BigCommerce create refused is counted as a miss, so it closes the platfo
   assert.equal(!state.open && state.until, T0 + (62 + 120) * MIN, "an hour, doubled for the second refusal in a row");
 });
 
+test("Koala is paced at 4 new accounts a computer per 60 minutes, and its \"Too many attempts\" closes it at once for an hour", () => {
+  const koala: Platform = { id: "koala", name: "Koala", shared: true };
+  assert.equal(countsAccounts(koala), true);
+  const limit = { ...KNOWN_LIMITS.koala!, source: "known" as const };
+  assert.equal(limit.per, "computer");
+  // 2026-11-12: Allora, Amato's, Aqui es Texcoco, Avanti and Awake made at 05:13-05:16 UTC, every brand after refused.
+  const four = [0, 1, 2, 3].map((m) => asked(m, "received", `brand${m}-signup`));
+  assert.deepEqual(quotaState(koala, four.slice(0, 3), limit, T0 + 4 * MIN), { open: true });
+  const paced = quotaState(koala, four, limit, T0 + 4 * MIN);
+  assert.equal(!paced.open && paced.until, T0 + 60 * MIN);
+  assert.equal(!paced.open && paced.computer, true, "said to wait for this computer, not this address");
+  assert.match(!paced.open ? paced.reason : "", /^Koala makes one computer about 4 new accounts per 1 h, and this one has had 4, so its sites wait until /);
+  assert.equal(quotaState(koala, four.slice(0, 2), limit, T0 + 4 * MIN, 2).open, false, "creates still going on this computer count too");
+  // Refused, saying it is Koala's limit, with fewer than 4 in the window (an older run used them):
+  // closed at once, where one refusal alone would be taken for the brand's own.
+  const said = [asked(0), { ...asked(1, "missing"), platform: true as const }];
+  const closed = quotaState(koala, said, limit, T0 + 2 * MIN);
+  assert.equal(!closed.open && closed.until, T0 + 61 * MIN, "an hour after the refusal");
+  assert.match(!closed.open ? closed.reason : "", /^Koala stopped making new accounts on this computer at .*, so its sites wait until /);
+  assert.deepEqual(quotaState(koala, [asked(0), asked(1, "missing")], limit, T0 + 2 * MIN), { open: true }, "a refusal it didn't say was its limit is the brand's");
+  const again = quotaState(koala, [...said, { ...asked(62, "missing"), platform: true as const }], limit, T0 + 63 * MIN);
+  assert.equal(!again.open && again.until, T0 + (62 + 120) * MIN, "doubled while it keeps saying so");
+});
+
+test("CampusHub isn't paced, but two refusals in a row close it for 2 hours", () => {
+  const campushub: Platform = { id: "campushub", name: "CampusHub", shared: true };
+  assert.equal(countsAccounts(campushub), true);
+  const limit = { ...KNOWN_LIMITS.campushub!, source: "known" as const };
+  // 2026-11-12: 25 stores made in 18 minutes once it took accounts again.
+  const many = Array.from({ length: 30 }, (_, i) => asked(i * 0.5, "received", `store${i}-signup`));
+  assert.deepEqual(quotaState(campushub, many, limit, T0 + 16 * MIN, 8), { open: true });
+  // One refusal can be the store's own (Los Angeles Harbor College's, among stores made).
+  assert.deepEqual(quotaState(campushub, [...many, asked(20, "missing")], limit, T0 + 21 * MIN), { open: true });
+  const two = quotaState(campushub, [...many, asked(20, "missing"), asked(21, "missing")], limit, T0 + 22 * MIN);
+  assert.equal(!two.open && two.until, T0 + (21 + 120) * MIN);
+  assert.match(!two.open ? two.reason : "", /^CampusHub stopped making new accounts on this computer at .* \(2 times in a row\), so its sites wait until /);
+});
+
+test("a limit per computer keeps one count for every address on it, and counts what is pending with any of them", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "pq-quota-"));
+  try {
+    const quotas = new CodeQuotas(() => quotaFile(dir), vault);
+    const koala: Platform = { id: "koala", name: "Koala", shared: true };
+    // 2026-11-10: two profiles made 5 between them before Koala refused both.
+    for (const [m, email] of [[0, "a@example.com"], [1, "b@example.com"], [2, "a@example.com"]] as const) quotas.record(koala, email, asked(m, "received", `brand${m}-signup`));
+    assert.equal(quotas.state(koala, "b@example.com", T0 + 3 * MIN).open, true);
+    assert.equal(quotas.state(koala, "b@example.com", T0 + 3 * MIN, 0, 1).open, false, "a create going on with the other address counts");
+    assert.equal(quotas.state(koala, "c@example.com", T0 + 3 * MIN, 1, 1).open, false);
+    quotas.record(koala, "b@example.com", asked(3, "received", "brand3-signup"));
+    const state = quotas.state(koala, "c@example.com", T0 + 4 * MIN);
+    assert.equal(!state.open && state.until, T0 + 60 * MIN, "every address waits for the first create to leave the window");
+    // A per-address platform still counts each address apart, whatever is pending elsewhere.
+    for (const m of [0, 1, 2]) quotas.record(shopify, "a@example.com", asked(m));
+    assert.equal(quotas.state(shopify, "b@example.com", T0 + 3 * MIN, 0, 4).open, true);
+    const saved = vault.decrypt(readFileSync(quotaFile(dir)));
+    assert.doesNotMatch(saved, /example\.com/, "no address is saved");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("codes being asked for count against the limit before their results are in", () => {
   const two = [0, 1].map((m) => asked(m, "unknown"));
   assert.equal(quotaState(shopify, two, shopifyLimit, T0 + 3 * MIN, 1).open, true);

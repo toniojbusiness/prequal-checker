@@ -756,9 +756,22 @@ async function loadLedger(): Promise<void> {
   renderSites();
 }
 
+/** Why a site waits in the YOLO run going on, for its platform to make accounts or send codes again (YoloSite.deferred); undefined where it doesn't. */
+function platformWait(id: string): string | undefined {
+  for (const run of [...Object.values(yoloRuns), ...(pass ? [pass] : [])]) {
+    const entry = isGoing(run) ? run.sites.find((s) => s.id === id) : undefined;
+    const deferred = entry && deferredOf(entry);
+    if (deferred) return deferred.reason;
+  }
+  return undefined;
+}
+
 /** A site's pill: its run going on, or else its last outcome, which survives a restart. */
 function siteState(site: SiteInfo): { state: RunState; className: string; label: string; title: string; at?: string } {
   const { id } = site;
+  // Set aside in the run going on, for its platform: waiting, not under Needs you, though its last run's status said so.
+  const waits = platformWait(id);
+  if (waits) return { state: "idle", className: "idle", label: t("Waiting"), title: localize(waits) };
   const live = states.get(id);
   const record = live === "running" || live === "needs-user" ? undefined : records.get(id);
   // A prequalification can't get far without the SSN, so while the profile has none it says so.
@@ -2357,7 +2370,7 @@ function summaryOf(run: YoloRun): string {
   const ended = going ? began
     : run.interrupted ? t("{began}; the app closed before it ended", { began })
     : count("queued") ? t("Stopped {when}", { when: timeOf(run.endedAt!) }) : t("Finished {when}", { when: timeOf(run.endedAt!) });
-  // Queued sites waiting for their platform's codes are counted as such, not as queued.
+  // Queued sites waiting for their platform's codes or new accounts are counted as such, not as queued.
   const deferred = run.sites.filter((s) => deferredOf(s)).length;
   const counted = (state: YoloState) => count(state) - (state === "queued" ? deferred : 0);
   // While it goes on, the progress over it counts the running, done, needing and failed sites, and those left.
@@ -2368,7 +2381,7 @@ function summaryOf(run: YoloRun): string {
   // Counted with the done ones too: the site has the account.
   const existed = run.sites.filter((s) => s.state === "done" && s.account === "existing").length;
   if (existed && !going) tally.push(tn(existed, "{n} account already existed", "{n} accounts already existed"));
-  if (deferred) tally.push(tn(deferred, "{n} waiting for codes", "{n} waiting for codes"));
+  if (deferred) tally.push(tn(deferred, "{n} waiting for its platform", "{n} waiting for their platform"));
   if (run.skipped) tally.push(tn(run.skipped, "{n} skipped as done", "{n} skipped as done"));
   // Stopped by itself (the free trial's sign-ups used): why, after the tally.
   const summary = joinTally([ended, ...tally]);
@@ -2567,8 +2580,9 @@ function renderPanel(): void {
   $("panel-close").hidden = running;
   // While it waits, what the run asks of the user; else its latest line, or how it last ended.
   const message = $("panel-message");
-  const text = localize(messages.get(site.id) ?? records.get(site.id)?.reason ?? "");
-  message.hidden = !text || state === "idle";
+  const waits = platformWait(site.id);
+  const text = localize(waits ?? messages.get(site.id) ?? records.get(site.id)?.reason ?? "");
+  message.hidden = !text || (state === "idle" && !waits);
   message.textContent = text;
   message.title = text;
   message.classList.toggle("asks", waiting);

@@ -123,6 +123,13 @@ export interface StepRules {
    */
   madeText?: RegExp;
   /**
+   * Sign-ups only: hears the site turn its create button down (the page stayed and nothing says
+   * the account was made), with what it said (its message, or its reply's; "" for nothing), before
+   * the page is handed to the user: a platform's limit on new accounts counted
+   * (kit/accountLimit.ts). It may throw, to end the run there.
+   */
+  createRefused?(said: string): void;
+  /**
    * Sign-ups only: CSS selector for what the site shows in place of its next step when the email
    * has an account, where no wording or button tells the two apart (Tory Burch's "Welcome back"
    * sign-in step ends in a "SUBMIT" like its create step). Read at the start of every step,
@@ -2864,6 +2871,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
           ctx = withUsername(ctx, suggested);
           continue;
         }
+        // The site's code hears it first: a platform's limit counted (kit/accountLimit.ts), which may end the run here.
+        rules.createRefused?.([alert, answer.said].filter(Boolean).join(" "));
         const said = itSaid(alert, answer.said);
         await handOff(msg("The site hasn't created the account yet.{@said}{@refusals} Fix anything it highlighted and click \"{button}\" in the panel yourself, then click Continue in the sidebar.", { said, refusals: refusals.join(""), button: create.text }));
       }

@@ -1412,6 +1412,8 @@ interface RunResult {
   prequal?: SubmitReport;
   /** A real run clicked the sign-up's create button (AdapterContext.createClicked), made or not. */
   createClicked?: boolean;
+  /** The site's code said its platform refused the account for its limit (AdapterContext.platformRefused). */
+  platformRefused?: boolean;
   /** An existing account the site's own words showed, where an adapter handed them off: its sentence (accountExists.ts). */
   accountSaid?: string;
 }
@@ -1559,6 +1561,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   let password: PasswordVariant | null = null;
   /** Whether the run clicked a sign-up's create button (AdapterContext.createClicked). */
   let createClicked = false;
+  /** Whether the site's code said its platform refused the account for its limit (AdapterContext.platformRefused). */
+  let platformRefused = false;
   /** What a YOLO run did on a prequalification's final step (ctx.prequalSubmit). */
   let prequal: SubmitReport | undefined;
   /** The emailed code the run asked the site for, when, and how it went (codeQuota.ts). */
@@ -1609,6 +1613,11 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     createClicked: () => {
       createClicked = true;
     },
+    // A real sign-up on a platform that limits new accounts (codeQuota.ts countsAccounts), which a
+    // YOLO run sets aside while it refuses them: the site's code says when the site said so.
+    ...(adapter.kind === "signup" && !testing && countsAccounts(sitePlatform(adapter)) ? { platformRefused: () => {
+      platformRefused = true;
+    } } : {}),
     // A YOLO run leaves a CleanTalk page's form unsent once CleanTalk listed the profile's address.
     ...(park && !testing ? { cleantalkListed: () => cleantalkListedBy(ledger.records(profile.email), (id) => adapters.find((a) => a.id === id)?.name ?? id) } : {}),
     log: (message) => status("running", message),
@@ -1803,6 +1812,7 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   }
   if (password) result.password = password;
   if (createClicked) result.createClicked = true;
+  if (platformRefused) result.platformRefused = true;
   if (code) recordCode(adapter, profile, code);
   if (test) {
     // Its page is cleared, so nothing a test stopped short of can be sent from it; the run's last
@@ -1973,14 +1983,16 @@ function recordOutcome(adapter: Adapter, profile: Profile, ran: RunResult, mode:
   const counted = !trial && makesAccounts && countsAccounts(platform)
     ? accountResult({ clicked: !!result.createClicked, created: account === "created", outcome: result.outcome, state: result.state })
     : null;
-  if (counted) quotas.record(platform, profile.email, { at: Date.parse(startedAt), site: adapter.id, result: counted });
+  if (counted) quotas.record(platform, profile.email, { at: Date.parse(startedAt), site: adapter.id, result: counted, ...(counted === "missing" && result.platformRefused ? { platform: true as const } : {}) });
   // Refused by its platform, which now makes this address no new accounts for a while: in a YOLO
   // run that may (`defer`), the site waits for it in the queue, its ledger entry left as it was.
   if (counted === "missing" && defer && park) {
     const quota = quotas.state(platform, profile.email);
     if (!quota.open) {
-      const clock = new Date(quota.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-      const waits = msg("{platform} didn't make the account, because it limits how many new accounts one address gets. It runs again when {platform} allows this address new accounts, about {time}.", { platform: platform.name, time: clock });
+      const params = { platform: platform.name, time: new Date(quota.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) };
+      const waits = quota.computer
+        ? msg("{platform} didn't make the account, because it limits how many new accounts it makes on one computer. It runs again when {platform} makes new accounts on this computer again, about {time}.", params)
+        : msg("{platform} didn't make the account, because it limits how many new accounts one address gets. It runs again when {platform} allows this address new accounts, about {time}.", params);
       return { state: "queued", reason: waits, deferred: { until: new Date(quota.until).toISOString(), reason: waits } };
     }
   }
@@ -2545,7 +2557,7 @@ async function runYolo(part: YoloPart, charge: StartedRun, group: QueueGroup): P
     await runQueue<Lane>(run, {
       adapter: findAdapter,
       platformOf: sitePlatform,
-      quota: async (adapter, pending) => quotas.state(sitePlatform(adapter), await runEmail(), Date.now(), pending),
+      quota: async (adapter, pending, pendingHere) => quotas.state(sitePlatform(adapter), await runEmail(), Date.now(), pending, pendingHere),
       // Read for each site, as the profile can change while the queue runs.
       runSite: async (adapter, lane, entry) => {
         started = true;
@@ -6820,7 +6832,7 @@ async function runSpool(dir: string): Promise<void> {
       const { email } = await withProfile(job.profile, profileForRun);
       return { job, platform: sitePlatform(adapter), senders: sendersOf(adapter), email };
     },
-    quota: (platform, email, pending) => quotas.state(platform, email, Date.now(), pending),
+    quota: (platform, email, pending, pendingHere) => quotas.state(platform, email, Date.now(), pending, pendingHere),
     run: async (entry, say, files) => {
       const evidence: string[] = [];
       await spoolAccount();

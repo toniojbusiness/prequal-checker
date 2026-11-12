@@ -55,8 +55,12 @@ export interface QueueDeps<L> {
   /** The site of a queue entry: throws for one no longer in the app. */
   adapter(id: string): Adapter;
   platformOf(adapter: Adapter): Platform;
-  /** Whether the site's platform will send the run's address a code now, `pending` codes being asked for meanwhile. */
-  quota(adapter: Adapter, pending: number): Promise<QuotaState> | QuotaState;
+  /**
+   * Whether the site's platform will send the run's address a code now, `pending` codes being asked
+   * for meanwhile with it, and `pendingHere` with any address on this computer (every profile's
+   * queue): a limit per computer counts those (CodeLimit.per).
+   */
+  quota(adapter: Adapter, pending: number, pendingHere: number): Promise<QuotaState> | QuotaState;
   /** Runs one site, in one of the lanes, and says how it left it; `entry` is its place in the run. */
   runSite(adapter: Adapter, lane: L, entry: YoloSite): Promise<Settled>;
   /** Where sites run, one at a time each: as many as the run takes at once. The first may be the site panel. */
@@ -208,7 +212,8 @@ export type NextStep =
  * The queue's next step, its entries in order: the first that may start beside those running
  * (`running`, those of its inbox), and those running for other profiles' inboxes (`elsewhere`):
  * not the same site as any, no sender one of `running` may also get an email from, and its
- * platform able to send the address one more code than those running on it may be asking for.
+ * platform able to send the address one more code than those running on it may be asking for
+ * (for a limit per computer, those running on it in every queue).
  * An entry whose platform won't send the address a code even with none asked for is marked as
  * waiting for codes (`deferred`), with why; one held back only by a running site isn't. One whose
  * shared platform had a site start less than `platformSpacingMs` ago (`platformStarts`) waits
@@ -238,15 +243,19 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
       spaced = Math.min(spaced, platformFree);
       continue;
     }
-    const alone = await deps.quota(adapter, 0);
+    const alone = await deps.quota(adapter, 0, 0);
     if (!alone.open) {
-      const clock = new Date(alone.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-      entry.deferred = { until: new Date(alone.until).toISOString(), reason: alone.accounts ? msg("Waits for {platform} to make this address new accounts again, about {time}.", { platform: platform.name, time: clock }) : msg("Waits for {platform} to send this address codes again, about {time}.", { platform: platform.name, time: clock }) };
+      const params = { platform: platform.name, time: new Date(alone.until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) };
+      const reason = alone.computer ? msg("Waits for {platform} to make new accounts on this computer again, about {time}.", params)
+        : alone.accounts ? msg("Waits for {platform} to make this address new accounts again, about {time}.", params)
+        : msg("Waits for {platform} to send this address codes again, about {time}.", params);
+      entry.deferred = { until: new Date(alone.until).toISOString(), reason };
       if (!soonest || alone.until < soonest.until) soonest = alone;
       continue;
     }
     const pending = running.filter((a) => deps.platformOf(a).id === platform.id).length;
-    if (pending && !(await deps.quota(adapter, pending)).open) {
+    const pendingHere = pending + elsewhere.filter((a) => deps.platformOf(a).id === platform.id).length;
+    if (pendingHere && !(await deps.quota(adapter, pending, pendingHere)).open) {
       held = true;
       continue;
     }
