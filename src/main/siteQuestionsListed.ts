@@ -29,14 +29,5 @@ export const SITE_QUESTIONS_LISTED: { version: number; questions: SiteQuestionEn
       answer: "",
       note: msg("Used only where your profile's title is not set, or is Miss or Dr."),
     },
-    {
-      site: "us-bank-loan",
-      siteName: "U.S. Bank Personal Loan",
-      question: "Are you a current U.S. Bank client?",
-      control: "choice",
-      options: ["Yes", "No"],
-      answer: "",
-      note: msg("Asked before its rate check starts. A client may be sent to log in instead of the guest form."),
-    },
   ],
 };

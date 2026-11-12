@@ -7231,16 +7231,6 @@ export const MESSAGES: Catalog = {
     pt: "Usado só quando o tratamento do seu perfil não está definido, ou é Miss ou Dr.",
     ru: "Используется, только если обращение в профиле не указано либо это Miss или Dr.",
   },
-  "Asked before its rate check starts. A client may be sent to log in instead of the guest form.": {
-    es: "Se pregunta antes de que empiece su consulta de tarifas. A un cliente se le puede pedir iniciar sesión en lugar del formulario de invitado.",
-    zh: "在其费率查询开始前询问。已有客户可能会被要求登录，而不是填写访客表单。",
-    vi: "Được hỏi trước khi bắt đầu kiểm tra mức giá. Khách hàng cũ có thể được chuyển đến đăng nhập thay vì biểu mẫu khách.",
-    tl: "Itinatanong bago magsimula ang rate check nito. Baka papuntahin sa pag-log in ang isang client sa halip na sa guest form.",
-    ko: "요금 확인을 시작하기 전에 묻습니다. 기존 고객은 게스트 양식 대신 로그인으로 안내될 수 있습니다.",
-    fr: "Demandé avant le début de sa vérification de tarifs. Un client peut être invité à se connecter au lieu du formulaire invité.",
-    pt: "Perguntado antes de começar a consulta de tarifas. Um cliente pode ser enviado para entrar em vez do formulário de visitante.",
-    ru: "Спрашивается до начала проверки тарифа. Клиента могут отправить на вход вместо гостевой формы.",
-  },
   "Blocked navigation to a file on this computer": {
     es: "Se bloqueó la navegación a un archivo de esta computadora",
     zh: "已阻止导航到这台电脑上的文件",

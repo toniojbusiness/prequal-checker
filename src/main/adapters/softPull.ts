@@ -9,8 +9,8 @@ import { PREQUAL_RESULTS, type PrequalOutcome, type PrequalResult } from "../../
  * Wording that says checking is a soft pull: it won't affect the credit score ("Checking won't
  * affect your credit score", "with no impact to your credit score", "Your credit score has not
  * been impacted"), it is a soft pull or soft inquiry, it is a prequalification or preapproval check
- * ("See if I prequalify", "Check for Pre-Approval"), or it needs no credit check. Read a sentence
- * at a time.
+ * ("See if I prequalify", "Check for Pre-Approval", "See if I’m pre-approved"), or it needs no
+ * credit check. Read a sentence at a time.
  */
 const SOFT_PULL: readonly RegExp[] = [
   // A few words at most between the "not" and the verb, and no "may" or "could" among them:
@@ -19,7 +19,7 @@ const SOFT_PULL: readonly RegExp[] = [
   /\bcredit( score| scores| rating| report)?( has| have| will| would| is| was)?( not|n['’]t| never) (be |been )?(impacted|affected|harmed|hurt|lowered)\b/i,
   /\bno (negative )?credit( score)? (impact|effect|harm)\b/i,
   /\bsoft[- ](credit[- ])?(pulls?|inquir(y|ies)|checks?)\b/i,
-  /\b(check|see|find out) (if|whether) (you|i) (pre-?qualify|are pre-?(approved|qualified)|am pre-?(approved|qualified)|['’]re pre-?(approved|qualified)|['’]m pre-?(approved|qualified))\b/i,
+  /\b(check|see|find out) (if|whether) (you|i)( pre-?qualify| are pre-?(approved|qualified)| am pre-?(approved|qualified)|['’]re pre-?(approved|qualified)|['’]m pre-?(approved|qualified))\b/i,
   /\bcheck for pre-?(approval|qualification)\b|\bpre-?(qualification|approval) (check|request)\b|\b(this|it) is (only |just )?an? pre-?(qualification|approval)\b/i,
   /\bno credit check\b|\bwithout (a |any )?credit check\b|\b(doesn['’]t|does not|won['’]t|will not)( \w+)? (require|need|involve|include|run|do|perform) (a |any )?credit check\b|\bno credit (check |inquiry )?(is )?(needed|required)\b/i,
 ];

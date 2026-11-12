@@ -11,8 +11,11 @@ const FORM_FRAME = /^https:\/\/cards\.barclaycardus\.com\/credit-card\//;
  * inquiry ("I understand that this will not affect my credit score."), and Submit does nothing
  * until it is ticked: the global creditReportConsent, which ticks it only where the profile agrees.
  */
-const QUESTIONS: SiteQuestion[] = [
+export const QUESTIONS: SiteQuestion[] = [
   { id: "creditReportConsent", ask: [/^credit inquiry authori[sz]ation\b/i], controls: ["checkbox"], answer: (p) => (p.agreeToTerms === "yes" ? check() : null) },
+  // Some cards' pages (Breeze Easy, from 2026-11) label the electronic delivery box below with its
+  // own paragraph: ticked as the global paperless question ticks an electronic delivery box.
+  { id: "paperless", ask: [/\bagree to receive any required notices or disclosures\b.*\belectronically\b/i], controls: ["checkbox"], answer: () => check() },
 ];
 
 /**
@@ -20,11 +23,12 @@ const QUESTIONS: SiteQuestion[] = [
  * agree to receive any required notices or disclosures related to this pre-qualification request
  * electronically": Submit does nothing until it too is ticked, as the global paperless question
  * ticks an electronic delivery box. No question can know it without a label, so it is ticked here,
- * with its own click(), when it shows unticked. Says whether it ticked it.
+ * with its own click(), when it is there unticked, also while its "Electronic delivery consent"
+ * section is folded away (Breeze Easy's, from 2026-11). Says whether it ticked it.
  */
-const TICK_DELIVERY_CONSENT = `(() => {
+export const TICK_DELIVERY_CONSENT = `(() => {
   const box = document.getElementById("preQualElectronicDeliveryConsent");
-  if (!box || box.type !== "checkbox" || box.checked || box.disabled || !box.getClientRects().length) return false;
+  if (!box || box.type !== "checkbox" || box.checked || box.disabled) return false;
   box.click();
   return box.checked;
 })()`;
