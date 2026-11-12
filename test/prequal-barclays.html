@@ -1,0 +1,55 @@
+<!doctype html>
+<!--
+  Barclays' storefront pre-qualification (src/main/sites/families/barclays.ts), its form's last
+  part in the older layout: the credit inquiry box, labelled only "Credit inquiry authorization
+  checkbox", and the electronic delivery box in a section folded away (display: none). Submit
+  checks both and, with either unticked, flags it (aria-invalid) with its error under it, tied by
+  aria-describedby, and stays: under the folded box, nothing shows. With ?opens the delivery box
+  isn't there at first, and its section opens with it once the credit box is ticked.
+-->
+<meta charset="utf-8">
+<title>Fixture Barclays prequalification</title>
+<h2>See if you pre-qualify in seconds</h2>
+<form id="f" onsubmit="return false">
+  <label for="firstName">Legal first name</label>
+  <input id="firstName" aria-describedby="firstName-errors"><div id="firstName-errors"></div>
+  <h4>Confirm the following statements:</h4>
+  <div id="creditInquiryAuthorization-accordion">
+    <h4>Credit inquiry authorization</h4>
+    <p>By selecting "Submit," I authorize Barclays to obtain my personal credit report from a credit reporting agency to determine if I am pre-qualified for any credit card offers. I understand that this will not affect my credit score.</p>
+    <input type="checkbox" id="creditInquiryAuthorization" aria-label="Credit inquiry authorization checkbox" aria-describedby="creditInquiryAuthorization-errors">
+    <div id="creditInquiryAuthorization-errors"></div>
+  </div>
+  <div id="electronicDeliveryConsent-accordion">
+    <h4>Electronic delivery consent</h4>
+    <div id="edc" class="accordion-content hidden" style="display: none"></div>
+  </div>
+  <button type="submit" id="continue">Submit</button>
+</form>
+<script>
+  window.submitted = false;
+  const opens = location.search.includes("opens");
+  const edc = document.getElementById("edc");
+  const box = '<input type="checkbox" id="preQualElectronicDeliveryConsent" aria-label="Electronic Delivery Consent checkbox" aria-describedby="preQualElectronicDeliveryConsent-errors"><div id="preQualElectronicDeliveryConsent-errors"></div>';
+  if (!opens) edc.innerHTML = box;
+  document.getElementById("creditInquiryAuthorization").addEventListener("change", (e) => {
+    if (!opens || !e.target.checked || edc.innerHTML) return;
+    edc.innerHTML = box;
+    edc.style.display = "block";
+  });
+  document.getElementById("continue").addEventListener("click", () => {
+    let ok = true;
+    for (const id of ["firstName", "creditInquiryAuthorization", "preQualElectronicDeliveryConsent"]) {
+      const el = document.getElementById(id);
+      const bad = !el || (el.type === "checkbox" ? !el.checked : !el.value);
+      if (el) {
+        el.setAttribute("aria-invalid", String(bad));
+        document.getElementById(id + "-errors").textContent = !bad ? "" : el.type === "checkbox" ? "Error: Please check the box to agree to the given acknowledgement." : "Error: This is a required field.";
+      }
+      ok = ok && !bad;
+    }
+    if (!ok) return;
+    window.submitted = true;
+    setTimeout(() => (document.body.innerHTML = "<h1>Good news</h1><p>Congratulations, you're pre-qualified for the card.</p>"), 300);
+  });
+</script>
