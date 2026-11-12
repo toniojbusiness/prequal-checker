@@ -24,7 +24,7 @@ export interface ReleaseNotes {
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
     version: "1.4.0",
-    date: "2026-11-11",
+    date: "2026-11-12",
     notes: [
       mark("New Hard pull section: banks' and stores' own credit applications. The app fills each one, and you submit it yourself. Each one you submit is a hard credit check."),
       mark("With many profiles, the YOLO confirmation now fits the window and scrolls, so you can always reach Sites at once and start the run."),
