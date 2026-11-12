@@ -1,4 +1,4 @@
-import { magentoSignup } from "./families/magento";
+import { shopifyAccountsSignup } from "./families/shopify-accounts";
 
-/** MALIN+GOETZ, on Magento: "sign up" creates the account. */
-export default magentoSignup("malin-goetz-signup", "MALIN+GOETZ", "https://www.malinandgoetz.com/customer/account/create/", { submit: /^sign up$/i });
+/** MALIN+GOETZ (malinandgoetz.com) moved from Magento to Shopify's new customer accounts. */
+export default shopifyAccountsSignup("malin-goetz-signup", "MALIN+GOETZ", "malinandgoetz.com", "shopify.com", "64313983073");

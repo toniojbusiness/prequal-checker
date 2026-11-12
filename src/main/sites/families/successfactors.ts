@@ -1,3 +1,4 @@
+import { declineCookies } from "../../adapters/kit/cookieBanner";
 import { withPasswordRule } from "../../adapters/kit/password";
 import { choice, type SiteQuestion } from "../../adapters/questions";
 import { clickButton, fillSteps } from "../../adapters/stepFiller";
@@ -73,6 +74,9 @@ export function successFactorsSignup(id: string, name: string, startUrl: string,
     category: "services",
     async fill(ctx) {
       await waitForCreateForm(ctx, startUrl);
+      // A tenant's cookie banner ("Reject All Cookies", Los Angeles Unified's) covers the
+      // statement's link at the foot of the form.
+      await declineCookies(ctx.cdp, { timeoutMs: 3000 });
       await ctx.cdp.select(COUNTRY, "United States");
       const accepted = () => ctx.cdp.evaluate<boolean>(`!!document.querySelector('${PRIVACY_ACCEPTED}')?.value`);
       if (!(await accepted())) {
@@ -81,10 +85,16 @@ export function successFactorsSignup(id: string, name: string, startUrl: string,
         await ctx.cdp.waitUntil(`!!document.querySelector('${PRIVACY_ACCEPTED}')?.value`, 15_000, "the Data Privacy Statement accepted");
         ctx.log("Accepted the Data Privacy Statement the create button needs");
       }
+      // A tenant's own policy, where the form lists it ("Password must not be longer than 18
+      // characters.", Avanos' and Los Angeles Unified's): its longest length too.
+      const policy = await ctx.cdp.evaluate<string>(`document.getElementById("rcmPwdPolicyAnchor")?.textContent ?? ""`);
+      const longest = Number(/\bnot be longer than (\d+) characters\b/i.exec(policy)?.[1] ?? 0);
       const fill = withPasswordRule(
         ctx,
-        tenant.passwordRule ?? /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/,
-        tenant.passwordTakes ?? "SuccessFactors career sites take passwords of 8 or more characters with upper and lower case letters and a number",
+        tenant.passwordRule ?? ((pw: string) => /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/.test(pw) && (!longest || pw.length <= longest)),
+        tenant.passwordTakes ?? (longest
+          ? `This SuccessFactors career site takes only passwords of 8 to ${longest} characters with upper and lower case letters and a number`
+          : "SuccessFactors career sites take passwords of 8 or more characters with upper and lower case letters and a number"),
       );
       // One form, so there is never a button to advance with.
       return fillSteps(fill, { next: /(?!)/, submit: /^create account$/i, signUp: true, form: "form#careerform", questions: QUESTIONS, maxSteps: 2 });

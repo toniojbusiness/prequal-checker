@@ -1,3 +1,4 @@
+import { closeKlaviyoPopup } from "../../adapters/kit/popups";
 import { text, type SiteQuestion } from "../../adapters/questions";
 import { fillSteps } from "../../adapters/stepFiller";
 import type { Category } from "../../../shared/categories";
@@ -39,7 +40,18 @@ export function americommerceSignup(id: string, name: string, domain: string, ca
       await ctx.cdp.waitFor(`${form} #txtPassword2`, 30_000);
       await ctx.cdp.evaluate(`(Object.entries(${JSON.stringify(NAMES)}).forEach(([id, name]) => document.getElementById(id)?.setAttribute("aria-label", name)), true)`);
       // One page, so there is never a button to advance with.
-      return fillSteps(ctx, { next: /(?!)/, submit: /^continue$/i, signUp: true, questions: QUESTIONS, form, maxSteps: 2 });
+      // A store's Klaviyo offer pop-up (Haymaker Coffee's) opens over the form: it is closed.
+      return fillSteps(ctx, {
+        next: /(?!)/,
+        submit: /^continue$/i,
+        signUp: true,
+        questions: QUESTIONS,
+        form,
+        maxSteps: 2,
+        beforePage: async (step) => {
+          await closeKlaviyoPopup(step, 3000);
+        },
+      });
     },
   };
 }

@@ -19,6 +19,6 @@ export default {
     // The header's "My Account Sign-in" opens its sign-in panel.
     if (!(await clickButtonIfShown(ctx.cdp, /my account sign-?in/i, 15_000))) await clickLink(ctx.cdp, /my account sign-?in/i);
     await waitForBox(ctx, /e-?mail/i);
-    return fillSteps(ctx, { next: /^continue$/i, submit: /^(create account|sign up|continue|finish)$/i, signUp: true, maxSteps: 4 });
+    return fillSteps(ctx, { next: /^continue$/i, submit: /^(create account|sign up|continue|finish|submit)$/i, signUp: true, maxSteps: 4 });
   },
 } satisfies SignupAdapter;
