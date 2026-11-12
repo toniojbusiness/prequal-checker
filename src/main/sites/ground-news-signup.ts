@@ -15,6 +15,6 @@ export default {
   category: "entertainment",
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
+    return fillSteps(ctx, { next: /^continue with email$/i, submit: /^create account$/i, signUp: true, maxSteps: 3 });
   },
 } satisfies SignupAdapter;

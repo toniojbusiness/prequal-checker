@@ -163,6 +163,24 @@ test("a reason is sent as one short line: no page's words, link's path or query,
   assert.equal(reasonOf("x".repeat(REASON_LENGTH * 3), context).length, REASON_LENGTH);
 });
 
+test("what a site said is sent as its kind alone, a fixed label beside the \"…\", never its words", () => {
+  const context = contextOf(PROFILE);
+  const said = (words: string) => reasonOf(`The site hasn't created the account yet. It says: "${words}" Fix anything it highlighted and click "Create" in the panel yourself.`, context);
+  assert.equal(said("An account is already registered with <email>. Please log in or use a different email address."), "The site hasn't created the account yet. It says: … [email registered]");
+  assert.equal(said("This phone number is already registered."), "The site hasn't created the account yet. It says: … [person registered]");
+  assert.equal(said("Password must be at least 12 characters and include a symbol."), "The site hasn't created the account yet. It says: … [password rules]");
+  assert.equal(said("Please enter a valid email address."), "The site hasn't created the account yet. It says: … [invalid email]");
+  assert.equal(said("reCAPTCHA verification failed, please try again."), "The site hasn't created the account yet. It says: … [bot check]");
+  assert.equal(said("Too many attempts. Try again later."), "The site hasn't created the account yet. It says: … [try again later]");
+  assert.equal(said("Something went wrong on our end."), "The site hasn't created the account yet. It says: … [site error]");
+  assert.equal(said("Zelinda, welcome aboard Quarrington Lines"), "The site hasn't created the account yet. It says: …");
+  // A box's own words, and a reply's.
+  assert.equal(reasonOf('The site hasn\'t created the account yet. For "Phone" it says: Enter a valid phone number.', context), 'The site hasn\'t created the account yet. For "…" it says: … [phone]');
+  assert.equal(reasonOf('The site hasn\'t created the account yet. It answered: "Email <email> has already been taken".', context), "The site hasn't created the account yet. It answered: … [email registered]");
+  // Quoted words that aren't what a site said get no label: a button's, a box's.
+  assert.equal(reasonOf('Timed out waiting for "#phone"', context), 'Timed out waiting for "…"');
+});
+
 test("personal data never leaves: whatever a run's reason says of the profile, the request the backend gets holds none of it", async () => {
   const redact = redactor(PROFILE);
   // As runs end: their messages, the profile's values in them as a site writes them back, redacted for the profile as recordOutcome saves them.

@@ -28,10 +28,11 @@ const global = (id: string) => GLOBAL_QUESTIONS.find((q) => q.id === id)!;
 const QUESTIONS: SiteQuestion[] = [
   // The date of birth is three lists ("Jan" to "Dec", 1 to 31, the years), named "month_dropdown"
   // and so on; since October 2026 buttons that open a listbox, "Month", "Date" and "Year" over
-  // their placeholders ("MM", "DD", "YYYY"), known by those words alone.
-  { ...global("birthMonth"), ask: [/\bmonth_dropdown\b/, /^month( \||$)/] },
-  { ...global("birthDay"), ask: [/\bdate_dropdown\b/, /^date( \||$)/] },
-  { ...global("birthYear"), ask: [/\byear_dropdown\b/, /^year( \||$)/] },
+  // their placeholders ("MM", "DD", "YYYY"), known by those words alone, now with
+  // "required" after them ("Month required").
+  { ...global("birthMonth"), ask: [/\bmonth_dropdown\b/, /^month( required)?( \||$)/] },
+  { ...global("birthDay"), ask: [/\bdate_dropdown\b/, /^date( required)?( \||$)/] },
+  { ...global("birthYear"), ask: [/\byear_dropdown\b/, /^year( required)?( \||$)/] },
 ];
 
 /**

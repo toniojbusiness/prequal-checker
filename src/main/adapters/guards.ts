@@ -150,6 +150,13 @@ const BLOCKER_PROBE = (blockers: readonly SiteBlocker[]) => `(() => {
   return "";
 })()`;
 
+/**
+ * Page-side: what the page is showing that only a person should complete, by the global checks
+ * alone (BLOCKER_PROBE without a site's own), or "" for nothing: for reading the page a run
+ * failed on, once its Cdp is gone.
+ */
+export const GLOBAL_BLOCKER_PROBE = BLOCKER_PROBE([]);
+
 /** What the page is showing that only a person should complete ("a CAPTCHA"), or "" for nothing. */
 export function blockerShowing(cdp: Cdp, blockers: readonly SiteBlocker[] = []): Promise<string> {
   return cdp.evaluate<string>(BLOCKER_PROBE(blockers));

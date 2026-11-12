@@ -2122,13 +2122,15 @@ async function siteMessage(ctx: AdapterContext, field: PageField, redact: (s: st
 
 /**
  * Page-side: what the page announces as its alerts and errors, shown: role=alert and live
- * regions, and boxes its site names as errors, of 10 to 300 characters, holding no field.
+ * regions, and boxes its site names as errors (Zen Cart's and osCommerce's "messageStackError",
+ * Magento's "message-error", BigCommerce's "alertBox--error", Bootstrap's "invalid-feedback"), of
+ * 10 to 300 characters, holding no field.
  */
 const ALERTS = `(() => {
   ${DEEP}
   const shown = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   const textOf = el => (el.innerText || "").trim().replace(/\\s+/g, " ");
-  const found = deepAll('[role=alert], [aria-live=assertive], [aria-live=polite], [class*="error-message" i], [class*="errormessage" i], [class*="alert-danger" i], [class*="form-error" i]')
+  const found = deepAll('[role=alert], [aria-live=assertive], [aria-live=polite], [class*="error" i], [class*="alert-danger" i], [class*="invalid-feedback" i]')
     .filter(el => shown(el) && !el.matches(${JSON.stringify(HOLDS_VALUE)}) && !el.querySelector(${JSON.stringify(HOLDS_VALUE)}) && textOf(el).length >= 10 && textOf(el).length <= 300)
     .map(textOf);
   return [...new Set(found)];

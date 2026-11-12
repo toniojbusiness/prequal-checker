@@ -5,7 +5,7 @@ import type { SignupAdapter } from "../../adapters/types";
 /** BV Commerce's new-user block with its button (which some themes put outside the fields' panel), inside the page's one ASP.NET form beside the sign-in block. */
 const BLOCK = "#ctl00_MainContentHolder_pnlNewUser";
 
-/** Its create button: a "Create" submit on some themes, a "Create New" image without text on others. */
+/** Its create button: a "Create" or "Create Account" submit on some themes, a "Create New" image without text on others. */
 const BUTTON = "#ctl00_MainContentHolder_NewUserControl1_btnSaveChanges";
 
 /**
@@ -41,7 +41,7 @@ export function bvCommerceSignup(id: string, name: string, startUrl: string, cat
       // One page, so there is never a button to advance with.
       return fillSteps(ctx, {
         next: /(?!)/,
-        submit: /^create( new)?$/i,
+        submit: /^create( new| account)?$/i,
         signUp: true,
         form: BLOCK,
         maxSteps: 2,

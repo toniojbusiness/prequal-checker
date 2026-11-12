@@ -8,7 +8,7 @@ const QUESTIONS: SiteQuestion[] = [{ id: "referral", ask: [/\breferr?al\b/, /\br
 
 /**
  * Havenly's free account (online interior design): "Sign Up And Get Matched" asks name, email and
- * password. "Sign Up to Get Started" makes it.
+ * password. "Create account" ("Sign Up to Get Started" before) makes it.
  */
 export default {
   kind: "signup",
@@ -19,6 +19,6 @@ export default {
   category: "services",
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
-    return fillSteps(ctx, { next: /(?!)/, submit: /^sign up to get started$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^(sign up to get started|create account)$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
   },
 } satisfies SignupAdapter;

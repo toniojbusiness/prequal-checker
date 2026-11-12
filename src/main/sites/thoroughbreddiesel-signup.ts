@@ -1,3 +1,4 @@
+import { clickIfShown } from "../adapters/kit/popups";
 import { choice, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -22,7 +23,18 @@ export default {
   category: "retail-tools",
   async fill(ctx) {
     await ctx.cdp.waitFor("#CT_Main_0_txtConfirmPassword", 30_000);
-    // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^register$/i, signUp: true, form: "form#main", maxSteps: 2, questions: QUESTIONS });
+    // One page, so there is never a button to advance with. Its Omnisend offer pop-up ("Sign Up
+    // For Early VIP Access") opens over the form a few seconds in, and is closed.
+    return fillSteps(ctx, {
+      next: /(?!)/,
+      submit: /^register$/i,
+      signUp: true,
+      form: "form#main",
+      maxSteps: 2,
+      questions: QUESTIONS,
+      beforePage: async ({ cdp }) => {
+        await clickIfShown(cdp, '[class*="omnisend-form"][class$="-close-action"]', 6000);
+      },
+    });
   },
 } satisfies SignupAdapter;

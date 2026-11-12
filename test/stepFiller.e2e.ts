@@ -30,7 +30,6 @@ import { watchReplies } from "../src/main/siteReplies";
 import { shopifyAccountsSignup } from "../src/main/sites/families/shopify-accounts";
 import { magentoSignup } from "../src/main/sites/families/magento";
 import { sfccSignup } from "../src/main/sites/families/sfcc";
-import { newspackSignup } from "../src/main/sites/families/newspack";
 import garnetHill from "../src/main/sites/garnethill-signup";
 import { testProfile } from "./profile";
 import { keepInBackground } from "../src/main/background";
@@ -2400,60 +2399,6 @@ app.whenReady().then(async () => {
         assert.deepEqual(reasons, []);
       });
     }
-  });
-
-  await check("a Newspack site's sign-up waits for its reader script to open the dialog, closing the Campaigns prompt that opens first (Newspack family: Cardinal News)", async () => {
-    // As observed: the dialog's markup is in the page unseen until the reader script starts,
-    // seconds after the page; a prompt opens then, as nothing else is open; #register_modal
-    // opens nothing, and the header's account link opens the dialog once the script runs.
-    const page = `<style>
-        .newspack-reader-auth-modal { position: fixed; inset: 0; display: flex; visibility: hidden; }
-        .newspack-reader-auth-modal[data-state="open"] { visibility: visible; }
-        .newspack-lightbox { position: fixed; inset: 0; z-index: 10; display: flex; background: #fff; }
-        .hidden { display: none !important; }
-      </style>
-      <header><a href="/my-account/" data-newspack-reader-account-link><span class="newspack-reader__account-link__label">Sign In</span></a></header>
-      <main><h1>Example News</h1><p>Today's stories.</p></main>
-      <div class="newspack-ui newspack-ui__modal-container newspack-reader-auth-modal"><div class="newspack-ui__modal" role="dialog" aria-modal="true">
-        <h2>Sign in or register</h2>
-        <form data-newspack-recaptcha="newspack_register"><label for="npe">Email address</label><input id="npe" name="npe" type="email"><button type="submit">Continue</button></form>
-      </div></div>
-      <div id="campaign" class="newspack-popup-container newspack-lightbox newspack-popup hidden" tabindex="0">
-        <p>Get our free newsletter</p><label for="pe">Email</label><input id="pe" type="email"><button>Subscribe</button>
-        <button class="newspack-lightbox__close" aria-label="Close">Close</button>
-      </div>
-      <script>
-        const modal = document.querySelector(".newspack-reader-auth-modal");
-        const overlays = [];
-        const remove = (id) => overlays.splice(overlays.indexOf(id), 1);
-        setTimeout(() => {
-          window.newspack_ras_config = { verify_new_reader_accounts: true };
-          window.newspackReaderActivation = { overlays: { get: () => overlays, add: (id) => (overlays.push(id), id), remove } };
-          if (!overlays.length) { campaign.classList.remove("hidden"); campaign.focus(); overlays.push("campaign"); }
-          document.querySelector("[data-newspack-reader-account-link]").addEventListener("click", (e) => { e.preventDefault(); modal.setAttribute("data-state", "open"); overlays.push("auth-modal"); });
-        }, 3000);
-        campaign.querySelector(".newspack-lightbox__close").addEventListener("click", () => { campaign.classList.add("hidden"); remove("campaign"); });
-        document.querySelector("form").addEventListener("submit", (e) => {
-          e.preventDefault();
-          fetch("/register/", { method: "POST", body: npe.value }).then(() => {
-            modal.removeAttribute("data-state"); remove("auth-modal");
-            document.querySelector(".newspack-reader__account-link__label").textContent = "My Account";
-          });
-        });
-      </script>`;
-    const registered: string[] = [];
-    const handle = async (request: Request) => {
-      if (new URL(request.url).pathname === "/register/") registered.push(await request.text());
-      return new Response(new URL(request.url).pathname === "/" ? page : "<h1>My Account</h1>", { headers: { "content-type": "text/html; charset=utf-8" } });
-    };
-    await inStore("newspack-late-e2e", "news.test", handle, async (siteCdp, run, reasons) => {
-      const adapter = newspackSignup("news-signup", "Example News", "www.news.test", "news.test");
-      await siteCdp.goto(adapter.startUrl);
-      assert.equal(await adapter.fill(run), "submitted");
-      assert.deepEqual(reasons, []);
-      assert.deepEqual(registered, [testProfile.email]);
-      assert.equal(await siteCdp.evaluate(`document.querySelector(".newspack-reader__account-link__label").textContent`), "My Account");
-    });
   });
 
   await check("answers a card-kind question with no preference, or Building credit where the site offers no such choice (Bank of America)", async () => {

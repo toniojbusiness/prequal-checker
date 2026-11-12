@@ -1,3 +1,4 @@
+import { declineCookies } from "../adapters/kit/cookieBanner";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -14,6 +15,8 @@ export default {
   allowedDomains: ["kuhl.com"],
   async fill(ctx) {
     await ctx.cdp.waitFor("#id_email_register", 30_000);
+    // Its OneTrust cookie banner opens over the page, modal, and the form can't be reached under it.
+    await declineCookies(ctx.cdp, { oneTrust: true });
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^sign up$/i, signUp: true, form: "form:has(#id_email_register)", maxSteps: 2 });
   },

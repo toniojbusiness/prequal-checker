@@ -1,4 +1,4 @@
-import { magentoSignup } from "./families/magento";
+import { shopifyAccountsSignup } from "./families/shopify-accounts";
 
-/** Baker Creek Heirloom Seeds, on Magento: its create form at /customer/account/create/. */
-export default { ...magentoSignup("rareseeds-signup", "Baker Creek Heirloom Seeds", "https://www.rareseeds.com/customer/account/create/"), category: "retail-home" };
+/** Baker Creek Heirloom Seeds (rareseeds.com) moved from Magento to Shopify's new customer accounts. */
+export default shopifyAccountsSignup("rareseeds-signup", "Baker Creek Heirloom Seeds", "rareseeds.com", "shopify.com", "99922805022");
