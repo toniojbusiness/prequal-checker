@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fillSteps } from "../src/main/adapters/stepFiller";
-import type { Adapter, SignupAdapter } from "../src/main/adapters/types";
+import type { Adapter, AdapterContext, SignupAdapter } from "../src/main/adapters/types";
 import type { QuotaState } from "../src/main/codeQuota";
 import { healthProfile, type Fingerprint } from "../src/main/healthCheck";
 import { runHealthCheck, type HealthDeps } from "../src/main/healthRunner";
@@ -206,6 +206,30 @@ app.whenReady().then(async () => {
     assert.deepEqual(waits, ["denied-signup showed a bot check, so the next site waits a while, in case sites are flagging this network."]);
     assert.equal(byId(run)["create-signup"]!.state, "queued", "the next site hadn't started a minute later");
   });
+
+  await check("counts a bot manager's empty error page as a block page, not a page that never loaded (People Inc.'s empty 405)", async () => {
+    const server = createServer((req, res) => {
+      if (req.url === "/walled") return res.writeHead(405).end();
+      res.writeHead(404, { "content-type": "text/html" }).end("<!doctype html><title>Not found</title><h1>Not found</h1><p>No such page here.</p>");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const waitForForm = async (ctx: AdapterContext) => {
+        await ctx.cdp.waitFor("input", 3000);
+        return "submitted" as const;
+      };
+      const sites = [site("walled-signup", `${base}/walled`, waitForForm), site("missing-signup", `${base}/missing`, waitForForm)];
+      const run = newCheck(sites);
+      await runHealthCheck(run, deps(sites, { concurrency: 1 }), new AbortController().signal);
+      const got = byId(run);
+      assert.deepEqual([got["walled-signup"]!.outcome, got["walled-signup"]!.reason], ["bot-check", "The site showed an Access Denied page."]);
+      // An error page that says something is the site's own: not a wall.
+      assert.notEqual(got["missing-signup"]!.outcome, "bot-check");
+    } finally {
+      server.close();
+    }
+  }, 120_000);
 
   // A customer's build has no test address: its check fills in the customer's own profile, and
   // no request carries its email, phone or SSN, so no site is asked for a code.
