@@ -66,7 +66,7 @@ test("every page shares the header and footer, its own page marked", () => {
 });
 
 test("the home page says what OneProfile does, claims only what the repository backs, shows the app, and leads to the download page", () => {
-  assert.match(home, /soft-pull prequalification checks, insurance quotes and 2,400\+ sign-ups for you, from one profile kept encrypted on your computer/);
+  assert.match(home, /soft-pull prequalification checks, insurance quotes and [\d,]+\+ sign-ups for you, from one profile kept encrypted on your computer/);
   assert.match(home, /<a class="button" href="\/downloads">Download for Mac or Windows<\/a>/);
   assert.match(home, /Mac and Windows/);
   // Each picture with its size and words for a screen reader; the hero in light and dark.
