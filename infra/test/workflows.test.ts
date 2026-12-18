@@ -8,10 +8,10 @@ const workflow = (name: string) => readFileSync(new URL(`../../.github/workflows
 /** The events that start it: the keys under `on:`. */
 const triggers = (text: string) => [...(/^on:\n((?: {2}.*\n)+)/m.exec(text)?.[1] ?? "").matchAll(/^ {2}(\w+):/gm)].map((match) => match[1]);
 
-test("dev deploys on each push to master; staging, prod and releases only when run by hand", () => {
+test("dev deploys on each push to master; staging, prod, releases and the notice only when run by hand", () => {
   assert.deepEqual(triggers(workflow("deploy-dev.yml")), ["push", "workflow_dispatch"]);
   assert.match(workflow("deploy-dev.yml"), /push:\n {4}branches: \[master\]\n/);
-  for (const name of ["deploy-staging.yml", "deploy-prod.yml", "release.yml"]) assert.deepEqual(triggers(workflow(name)), ["workflow_dispatch"], name);
+  for (const name of ["deploy-staging.yml", "deploy-prod.yml", "release.yml", "notice.yml"]) assert.deepEqual(triggers(workflow(name)), ["workflow_dispatch"], name);
   assert.deepEqual(triggers(workflow("deploy.yml")), ["workflow_call"]);
 });
 
@@ -34,6 +34,24 @@ test("a deploy or a release runs from master alone, in the GitHub environment it
   }
   assert.match(workflow("deploy-dev.yml"), /environment: dev\n {6}confirm: dev\n/);
   for (const env of ["staging", "prod"]) assert.match(workflow(`deploy-${env}.yml`), new RegExp(`environment: ${env}\\n {6}confirm: \\$\\{\\{ inputs\\.confirm \\}\\}\\n`), env);
+});
+
+test("the notice is published from master alone, in the GitHub environment it names, with its name typed to confirm, as the deployer", () => {
+  const text = workflow("notice.yml");
+  assert.match(text, /\n {6}environment:\n(?: {8}.*\n)* {8}type: choice\n {8}options: \[dev, staging, prod\]\n {8}required: true\n/);
+  assert.match(text, /\n {6}confirm:\n(?: {8}.*\n)* {8}required: true\n/);
+  assert.match(text, /if \[ "\$REF" != "refs\/heads\/master" \]; then echo "::error::\w+ come from master/);
+  assert.match(text, /if \[ "\$CONFIRM" != "\$PQ_ENV" \]; then/);
+  assert.match(text, /environment: \$\{\{ inputs\.environment \}\}\n/);
+  assert.match(text, /PQ_ENV: \$\{\{ inputs\.environment \}\}\n/);
+  // The deployer alone, which may put and delete notice.json: no AWS key and no secret.
+  assert.deepEqual([...text.matchAll(/role-to-assume: (.*)\n/g)].map((role) => role[1]), ["arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/prequal-checker-${{ inputs.environment }}-deployer"]);
+  assert.doesNotMatch(text, /secrets\.|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY/);
+  assert.ok(text.indexOf("Notices come from master") < text.indexOf("role-to-assume") && text.indexOf("role-to-assume") < text.indexOf("node scripts/notice.mjs"), "the checks, then the role, then the notice");
+  // What was typed is an environment variable of its step, never written into a script's text.
+  for (const [, script] of text.matchAll(/\n {8}run: \|\n((?: {10}.*\n)+)/g)) assert.doesNotMatch(script!, /\$\{\{/, "no input in a script's text");
+  assert.doesNotMatch(text, /run: .*\$\{\{/);
+  assert.match(text, /node scripts\/notice\.mjs "\$PQ_ENV" "\$@"\n/);
 });
 
 test("a pushed site publishes the catalog alone, from master, to dev, then staging, then prod, with each one's publisher role", () => {

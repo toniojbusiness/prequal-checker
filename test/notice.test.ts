@@ -111,6 +111,9 @@ test("npm run notice refuses what the app would show as no notice", () => {
 test("npm run notice takes the environment first, then the text or --clear", () => {
   assert.deepEqual((script(`(n) => n.parseArgs(["prod", "Hello", "--url", "https://t.me/x"])`) as { value: unknown }).value, { env: "prod", text: "Hello", url: "https://t.me/x", clear: false, dryRun: false });
   assert.deepEqual((script(`(n) => n.parseArgs(["dev", "--clear", "--dry-run"])`) as { value: unknown }).value, { env: "dev", clear: true, dryRun: true });
+  // --telegram is the contact's notice, the app's own TELEGRAM_NOTICE, which the workflow publishes where no text is typed.
+  assert.deepEqual((script(`(n) => n.parseArgs(["prod", "--telegram"])`) as { value: unknown }).value, { env: "prod", ...TELEGRAM_NOTICE, clear: false, dryRun: false });
+  for (const argv of [["dev", "--telegram", "Hi"], ["dev", "--telegram", "--clear"], ["dev", "--telegram", "--url", "https://t.me/x"]]) assert.ok((script(`(n) => n.parseArgs(${JSON.stringify(argv)})`) as { error?: string }).error, JSON.stringify(argv));
   for (const argv of [[], ["beta", "Hi"], ["dev", "Hi", "there"], ["dev", "--clear", "Hi"], ["dev", "--url", "https://t.me/x"], ["dev", "Hi", "--url"], ["dev", "--force"]]) {
     assert.ok((script(`(n) => n.parseArgs(${JSON.stringify(argv)})`) as { error?: string }).error, JSON.stringify(argv));
   }

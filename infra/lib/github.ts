@@ -41,8 +41,9 @@ export function gitHubPrincipal(github: GitHubEnvironment): FederatedPrincipal {
  * role (it may not assume the bootstrap's deploy role, which could deploy any stack of the
  * account, so the CDK CLI goes on with its own credentials), and uploads the stack's code to the
  * bootstrap's bucket. After a deploy it may read the catalog key's public key (for
- * config/backend.json) and publish the terms, the billing pages, the site (its pages, pictures and the Reddit ads' files) and the phone app to the downloads bucket. The
- * app's releases are the releaser's (Releaser), not its.
+ * config/backend.json) and publish the terms, the billing pages, the site (its pages, pictures and the Reddit ads' files) and the phone app to the downloads bucket. It
+ * may also publish and clear the notice (.github/workflows/notice.yml), the one file notice.json:
+ * the only thing of the bucket it may delete. The app's releases are the releaser's (Releaser), not its.
  */
 export class Deployer extends Construct {
   readonly role: Role;
@@ -86,6 +87,8 @@ export class Deployer extends Construct {
 
     allow(["kms:GetPublicKey"], [catalogKey.keyArn]);
     allow(["s3:PutObject"], [downloads.arnForObjects("legal/*"), downloads.arnForObjects("billing/*"), downloads.arnForObjects("index.html"), downloads.arnForObjects("pricing"), downloads.arnForObjects("downloads"), downloads.arnForObjects("contact"), downloads.arnForObjects("site/*"), downloads.arnForObjects("phone/*"), downloads.arnForObjects("ads/reddit/*")]);
+    // The notice (scripts/notice.mjs): the one file, uploaded and removed.
+    allow(["s3:PutObject", "s3:DeleteObject"], [downloads.arnForObjects("notice.json")]);
   }
 }
 
