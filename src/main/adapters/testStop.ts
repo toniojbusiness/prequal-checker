@@ -33,7 +33,8 @@ export interface StepWording {
  * obtain consumer reports".
  */
 export const SENDS_CHECK = [
-  /\bsoft (credit )?(inquiry|inquiries|pull|check)\b/i,
+  // Also where "soft" is quoted or bracketed: Mariner's “soft” credit inquiry, Upstart's (soft) inquiry.
+  /\bsoft["”’')\]]*[- ](credit[- ])?(inquiry|inquiries|pull|check)\b/i,
   /\bcredit reports?\b/i,
   /\bconsumer (credit )?reports?\b|\bconsumer reporting agenc/i,
   /\binsurance (credit )?scores?\b/i,
@@ -65,8 +66,13 @@ export const SENDS_QUOTE = [
   /\b(used|needed) to (provide|give|generate|calculate|prepare|show) (you )?(with )?(your |an? )?(insurance )?(quotes?|prices?|premiums?)\b/i,
 ];
 
-/** A box that agrees to a credit or consumer-report check: State Farm's consumerReportConsent, a "credit authorization". */
-export const CHECK_CONSENT_BOX = /consumer ?reports?|credit ?(check|report|pull|inquiry|authori[sz]ation|consent)|insurance ?score|fcra/i;
+/**
+ * A box that agrees to a credit or consumer-report check: State Farm's consumerReportConsent, a
+ * "credit authorization", a "Credit Profile Authorization" (Happen Bank's and Regional Finance's
+ * boxes, whose labels run their links' names together: "...Privacy PolicyCredit Profile
+ * Authorization", so no word boundary is asked for).
+ */
+export const CHECK_CONSENT_BOX = /consumer ?reports?|credit ?(profile ?)?(check|report|pull|inquiry|authori[sz]ation|consent)|insurance ?score|fcra/i;
 
 /** What a step is to a test run: a prequalification's, or a quote's ("own-next" where the site gave its own `next`, which names a step). */
 export type GuardedStep = "prequal" | "quote" | "quote-own-next";
@@ -93,19 +99,27 @@ function firstSaying(texts: readonly string[], res: readonly RegExp[]): string {
 /**
  * Why a test run must not click the step's `button` (its text), as the step may be the final one
  * whatever the button says: a prequalification's CHECK_BUTTON or a quote's QUOTE_BUTTON (not where
- * the site's own `next` names it), SENDS_CHECK wording or a DISCLOSURE_NAME on screen or behind
- * something on it, a quote's SENDS_QUOTE wording, or a CHECK_CONSENT_BOX among `boxes` (the
+ * the site's own `next` names it), SENDS_CHECK wording, a hard inquiry (HARD_INQUIRY) or a
+ * DISCLOSURE_NAME on screen or behind something on it, a quote's SENDS_QUOTE wording, or a CHECK_CONSENT_BOX among `boxes` (the
  * step's checkboxes on screen, by their name and PageField.haystack). Empty when nothing says so.
+ *
+ * `standing` is a prequalification's own standing notice (StepRules.standingNotice): the sentences
+ * it matches are the same on every step of the flow, so they say nothing of this one and are read
+ * past, on screen and behind something. Only those sentences: the button, the boxes and every
+ * other sentence still count, a hard inquiry's among them.
  */
-export function testStopReason(step: GuardedStep, wording: StepWording, button: string, boxes: ReadonlyArray<{ name: string; haystack: string }> = []): string {
+export function testStopReason(step: GuardedStep, wording: StepWording, button: string, boxes: ReadonlyArray<{ name: string; haystack: string }> = [], standing?: RegExp): string {
   if (step === "prequal" && CHECK_BUTTON.test(button)) return msg("its button \"{button}\" names the check", { button });
   if (step === "quote" && QUOTE_BUTTON.test(button)) return msg("its button \"{button}\" shows the quote", { button });
   const box = boxes.find((b) => CHECK_CONSENT_BOX.test(b.haystack));
   if (box) return msg("it holds the box \"{box}\", which agrees to a credit or consumer report", { box: box.name.slice(0, 120) });
   const quote = step !== "prequal";
-  const said = firstSaying(wording.lines, [...SENDS_CHECK, DISCLOSURE_NAME, ...(quote ? SENDS_QUOTE : [])]);
+  // A standing notice is a prequalification's only: a quote's steps are read whole.
+  const past = (texts: readonly string[]) => (standing && !quote ? texts.map((text) => sentences(text).filter((s) => !standing.test(s)).join("\n")) : texts);
+  // A step that mentions a hard inquiry is never one a test run goes on from, whatever else it says.
+  const said = firstSaying(past(wording.lines), [...SENDS_CHECK, HARD_INQUIRY, DISCLOSURE_NAME, ...(quote ? SENDS_QUOTE : [])]);
   if (said) return msg("it says \"{said}\"", { said });
-  const behind = firstSaying(wording.behind, [...SENDS_CHECK, DISCLOSURE_NAME]);
+  const behind = firstSaying(past(wording.behind), [...SENDS_CHECK, HARD_INQUIRY, DISCLOSURE_NAME]);
   return behind ? msg("it holds \"{said}\" behind a link or button", { said: behind }) : "";
 }
 

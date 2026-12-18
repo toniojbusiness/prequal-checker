@@ -33,7 +33,8 @@ import { enterCode, followEmailedLink, LINK_OPENED, PASSWORD_SET } from "./adapt
 import { accountExistsSaid } from "./adapters/accountExists";
 import { antiSpamSkip, cleantalkListedBy } from "./adapters/antiSpam";
 import { beforeContinue, fillOrSignedIn, GLOBAL_BLOCKER_PROBE, handOffIfBlocked, parkedReason, requireSoftPullDisclosure } from "./adapters/guards";
-import { reviewMessage, submittedMessage } from "./adapters/softPull";
+import { isReviewOnly } from "./adapters/kit/rateCheck";
+import { rateCheckMessage, reviewMessage, submittedMessage } from "./adapters/softPull";
 import type { Adapter, AdapterContext, EmailReader, SubmitReport } from "./adapters/types";
 import { accountResult, CodeQuotas, countsAccounts, quotaFile, type CodeResult, type QuotaState } from "./codeQuota";
 import { checkOrder, HealthStore, healthFile, healthProfile, minutesFor } from "./healthCheck";
@@ -1414,6 +1415,8 @@ interface RunResult {
   password?: PasswordVariant;
   /** A YOLO run's prequalification: whether its final step was submitted, and how it came out, or why not. */
   prequal?: SubmitReport;
+  /** A review-only rate check's own soft-inquiry sentence on the step its run stopped on, "" where it showed none. */
+  rateCheckSaid?: string;
   /** A real run clicked the sign-up's create button (AdapterContext.createClicked), made or not. */
   createClicked?: boolean;
   /** The site's code said its platform refused the account for its limit (AdapterContext.platformRefused). */
@@ -1569,6 +1572,8 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   let platformRefused = false;
   /** What a YOLO run did on a prequalification's final step (ctx.prequalSubmit). */
   let prequal: SubmitReport | undefined;
+  /** A review-only rate check's own soft-inquiry sentence, on the step its run stopped on. */
+  let rateCheckSaid: string | undefined;
   /** The emailed code the run asked the site for, when, and how it went (codeQuota.ts). */
   let code: { at: number; result: CodeResult } | undefined;
   const codeAsked = (result: CodeResult, replace = false) => {
@@ -1593,8 +1598,13 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
     hardPull: adapter.kind === "hardpull",
     // Only a YOLO run submits a prequalification, and only where its final page says it is a soft
     // pull; a single run, a pass over Needs you and any test leave it to the user.
-    prequalSubmit: (adapter.kind === undefined || adapter.kind === "prequal") && park && !testing
+    // Never a review-only rate check, which the engine keeps from being submitted whatever is set here.
+    prequalSubmit: (adapter.kind === undefined || adapter.kind === "prequal") && !isReviewOnly(adapter) && park && !testing
       ? { phrases: adapter.softPullPhrases, report: (report) => (prequal = report) }
+      : undefined,
+    // A review-only rate check is filled for the user to submit: its message quotes the lender's soft-inquiry sentence.
+    rateCheckSaid: (adapter.kind === undefined || adapter.kind === "prequal") && isReviewOnly(adapter) && !testing
+      ? { phrases: adapter.softPullPhrases, report: (said) => (rateCheckSaid = said) }
       : undefined,
     saveAnswer: async (question, answer) => {
       await rememberAnswer(question, answer);
@@ -1767,10 +1777,14 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
       ? testing ? msg("This test run stopped before the application's step that sends it. A real run fills the application through that step, for you to review and submit yourself.")
       : review ? APPLICATION_PASS_REVIEWED : APPLICATION_READY
       : prequal ? (prequal.sent ? submittedMessage(prequal.wording, prequal.outcome) : reviewMessage(prequal.decision))
-      : review ? PASS_REVIEWED[outcome]! : linked ?? OUTCOME_MESSAGE[outcome];
+      : review ? PASS_REVIEWED[outcome]!
+      // A review-only rate check, filled for the user to submit: never the app's to submit.
+      : isReviewOnly(adapter) && outcome === "final-step" && !testing ? rateCheckMessage(rateCheckSaid ?? "", false)
+      : linked ?? OUTCOME_MESSAGE[outcome];
     status(OUTCOME_STATE[outcome], message);
     result.outcome = outcome;
     if (prequal) result.prequal = prequal;
+    if (rateCheckSaid !== undefined) result.rateCheckSaid = rateCheckSaid;
     if (outcome === "submitted" && (adapter.kind === "signup" || adapter.kind === "quote") && adapter.emailed && !testing) {
       // A link not opened, or a code Gmail couldn't read, leaves the account for the user to finish.
       if ("link" in adapter.emailed) result.emailed = linked === LINK_OPENED || linked === PASSWORD_SET ? "link opened" : "link unread";
@@ -1837,8 +1851,17 @@ async function runSiteNow(adapter: Adapter, profile: Profile, mode: RunMode, war
   const settled = recordOutcome(adapter, profile, result, mode, startedAt, !!queued.defer);
   const ended: Settled = { ...settled, ...(wall && result.state !== "cancelled" ? { wall } : {}) };
   // A hard-pull application filled for the user to submit: the site worked, whatever is left to the user.
-  tellOutcome(adapter, ended, !!limit?.passed(), adapter.kind === "hardpull" && result.outcome === "final-step" && result.state === "ready-to-submit");
+  tellOutcome(adapter, ended, !!limit?.passed(), filledForUser(adapter, result));
   return ended;
+}
+
+/**
+ * Whether a run left its site filled for the user to submit, as the app never submits it: a
+ * hard-pull application, or a review-only rate check (PrequalAdapter.reviewOnly). The site worked,
+ * whatever is left to the user: it is told as ready, and sits under Needs you to review.
+ */
+function filledForUser(adapter: Adapter, result: RunResult): boolean {
+  return (adapter.kind === "hardpull" || isReviewOnly(adapter)) && result.outcome === "final-step" && result.state === "ready-to-submit";
 }
 
 /**
@@ -1981,7 +2004,7 @@ function recordOutcome(adapter: Adapter, profile: Profile, ran: RunResult, mode:
   const account = !makesAccounts ? undefined : result.outcome === "existing-account" ? "existing" : result.outcome === "submitted" && state === "done" ? "created" : undefined;
   // Whatever the page's wording quoted in it says, a prequalification left unsubmitted is to review,
   // and so is a hard-pull application filled for the user to submit.
-  const ready = adapter.kind === "hardpull" && result.outcome === "final-step" && result.state === "ready-to-submit";
+  const ready = filledForUser(adapter, result);
   const need = state === "needs-user" ? (result.outcome === "review-before-submit" || ready ? "review" : needOf(reason)) : undefined;
   const prequal = result.prequal?.sent ? { ...result.prequal.outcome, said: redactReason(profile, result.prequal.outcome.said) } : undefined;
   // Which saved password to sign in with: only for an account the run made.
@@ -2255,7 +2278,7 @@ function savedYoloRuns(): Partial<Record<YoloScope, YoloRun>> {
  * has moved on to the next site. `attended`: a run the user watched, not one parked in a YOLO
  * run, so a prequalification's final step is in front of them in the panel.
  */
-function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequal, accountSaid }: RunResult, attended = false): [YoloState, string] {
+function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequal, accountSaid, rateCheckSaid }: RunResult, attended = false): [YoloState, string] {
   switch (state) {
     case "submitted":
       if (prequal?.sent) return ["done", message];
@@ -2273,6 +2296,8 @@ function yoloOutcome(adapter: Adapter, { state, message, outcome, emailed, prequ
       // A hard-pull application, filled for the user to submit: in front of them where they watched,
       // else under Needs you, to run again and submit.
       if (adapter.kind === "hardpull") return attended ? ["done", message] : ["needs-user", APPLICATION_PARKED];
+      // A review-only rate check, filled for the user to submit, the same: with the lender's own soft-inquiry sentence.
+      if (isReviewOnly(adapter) && outcome === "final-step") return attended ? ["done", message] : ["needs-user", rateCheckMessage(rateCheckSaid ?? "", true)];
       // A sign-up stops on its create button only in a test run; a prequalification always does.
       return adapter.kind === "signup" || adapter.kind === "quote" || attended
         ? ["done", message]

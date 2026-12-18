@@ -41,6 +41,11 @@ const PARKED: Array<[string, string, string]> = [
   ["No impact to your credit score. This is not a hard pull.", "it mentions a hard inquiry", "This is not a hard pull."],
   ["Submitting may lead to a hard credit inquiry", "it mentions a hard inquiry", "Submitting may lead to a hard credit inquiry"],
   ["By selecting See if I’m pre-approved, I’m confirming that:\nAccepting an offer will trigger a hard inquiry.", "it mentions a hard inquiry", "Accepting an offer will trigger a hard inquiry."],
+  // "Hard" quoted or bracketed, beside soft-pull wording: Upstart's footnote, Mariner's, Prosper's card.
+  ["This initial (soft) inquiry will not affect your credit score. If you accept your rate, we do another (hard) credit inquiry that will impact your credit score.", "it mentions a hard inquiry", "If you accept your rate, we do another (hard) credit inquiry that will impact your credit score."],
+  ["Checking your offers will not impact your credit score.\nIf you accept a loan offer, we make a “hard” pull of your credit report.", "it mentions a hard inquiry", "If you accept a loan offer, we make a “hard” pull of your credit report."],
+  ["Checking your offer won’t affect your credit score.\nIf you are approved, your credit report will reflect a hard credit posting.", "it mentions a hard inquiry", "If you are approved, your credit report will reflect a hard credit posting."],
+  ["No impact to your credit score.\nA 'hard' inquiry follows once you sign.", "it mentions a hard inquiry", "A 'hard' inquiry follows once you sign."],
   ["Review your information and submit your application.", "it doesn't say checking won't affect your credit score", ""],
   ["Not all applicants qualify, and checking may affect your credit score.", "it doesn't say checking won't affect your credit score", ""],
   ["Submitting this application may impact your credit score.", "it doesn't say checking won't affect your credit score", ""],
@@ -61,6 +66,19 @@ test("a site's own soft-pull phrases count, in any case", () => {
 test("a hard inquiry anywhere on the page outweighs any soft-pull wording, a site's own included", () => {
   const page = "Checking won't affect your credit score.\nFAQ\nIf you accept, we'll make a hard inquiry.";
   assert.equal(submitDecision(page, ["checking won't affect your credit score"]).submit, false);
+});
+
+test("a site's own phrase never outweighs a hard inquiry on the same page, bracketed or not", () => {
+  const page = "See your rate with no impact to your credit score.\nAfter you check your rate, you will need to consent to a (hard) credit inquiry.";
+  assert.equal(submitDecision(page, ["no impact to your credit score"]).submit, false);
+  // The same page without that sentence is submitted on the site's phrase.
+  assert.deepEqual(submitDecision("See your rate with no impact to your credit score.", ["no impact to your credit score"]), { submit: true, wording: "See your rate with no impact to your credit score." });
+});
+
+test("words that only sit beside hard don't read as a hard inquiry", () => {
+  for (const wording of ["Checking won't affect your credit score. It isn't hard: check your rate in minutes.", "Checking won't affect your credit score. We work hard, pulling the best offers for you."]) {
+    assert.equal(submitDecision(wording).submit, true, wording);
+  }
 });
 
 test("long wording is quoted cut at a word", () => {

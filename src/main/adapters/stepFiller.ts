@@ -10,7 +10,7 @@ import { missingFor, missingHandOff, plan, planSignUp, questionText, type Answer
 import { HOLDS_VALUE, redactor } from "./redact";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
 import { offerTerms } from "./offerTerms";
-import { prequalResult, submitDecision } from "./softPull";
+import { prequalResult, softPullSaid, submitDecision } from "./softPull";
 import { APPLICATION_CONSENT_BOX, applicationStopReason, STEP_WORDING, testStopReason, type StepWording } from "./testStop";
 import { describeReplies, type SiteReply } from "../siteReplies";
 import type { AdapterContext } from "./types";
@@ -86,6 +86,33 @@ export interface StepRules {
    * steps whatever it reads (LawnStarter's "SEE MY PRICE" asks for the property next).
    */
   quote?: { ownNext: boolean };
+  /**
+   * Prequalifications only, for a test run: wording the site repeats on every step of its flow, a
+   * footnote that says nothing of the step it is on (Upstart's "When you check your rate, we check
+   * your credit report. This initial (soft) inquiry will not affect your credit score ..." under
+   * each page). It would stop a test run on the first step, so the flow's last step could never be
+   * read. A test run reads each step without the sentences this matches (testStopReason), and only
+   * those: the SSN on screen, a box agreeing to a credit check, a button that names the check, any
+   * other credit wording and the site's `submit` button still stop it. Match the footnote's own
+   * sentences, whole and anchored, never a pattern that could find a step's consent ("By clicking
+   * ..."), and set it only for a flow whose last step carries one of those other stops. It changes
+   * nothing in a real run, whose final step is still read whole before anything is submitted
+   * (submitDecision).
+   */
+  standingNotice?: RegExp;
+  /**
+   * A review-only rate check (PrequalAdapter.reviewOnly; fillRateCheck, kit/rateCheck.ts, sets
+   * it): a lender's soft-pull rate check whose pages also say a hard inquiry follows once an offer
+   * is accepted. It is filled for the user to review and submit, and the app never submits it, in
+   * any mode, whatever the run says (runGuard): AdapterContext.allowSubmit and prequalSubmit count
+   * for nothing, an older app's included, and `signUp`, `quote` and `account` neither. A real run
+   * also stops, with the step filled, on the first step a test run would stop at (testRunStopsAt:
+   * the SSN on screen, a box agreeing to a credit check, a button that names the check, credit or
+   * hard-inquiry wording that isn't the site's standingNotice), so no button that may send the
+   * check is ever clicked. AdapterContext.rateCheckSaid hears the lender's soft-inquiry sentence
+   * on the step it stopped on.
+   */
+  reviewOnly?: boolean;
   /**
    * A hard-pull credit application (fillApplication, kit/application.ts, sets it; so does
    * AdapterContext.hardPull): nothing that may send it is ever clicked, in any mode. Each step is
@@ -2523,14 +2550,31 @@ function withUsername(ctx: AdapterContext, username: string): AdapterContext {
  * the saved password down, without a rule of its own declared (withPasswordRule), is filled once
  * more with the next saved password that fits the rule the site states (nextPassword), if any.
  */
-export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<FillOutcome> {
-  // A hard-pull application, said by the site's rules or the run's: never submitted, so nothing
-  // that submits, creates or asks for anything is allowed, whatever else the rules or run say.
+/**
+ * The run and rules fillSteps goes by, whatever it was called with: what is never submitted stays
+ * so, here, in the engine that ships with the sites, so no run's settings (an older app's
+ * included) can submit it.
+ * - A hard-pull application, said by the site's rules or the run's: nothing that submits, creates
+ *   or asks for anything is allowed, whatever else the rules or run say.
+ * - A review-only rate check (StepRules.reviewOnly): the run may not submit it (allowSubmit,
+ *   prequalSubmit), and its rules may not make it a sign-up or a quote, which click their final
+ *   button, nor go on through an account step by themselves.
+ */
+export function runGuard(ctx: AdapterContext, rules: StepRules): { ctx: AdapterContext; rules: StepRules; hardPull: boolean; reviewOnly: boolean } {
   const hardPull = !!(rules.hardPull || ctx.hardPull);
   if (hardPull) {
-    ctx = { ...ctx, hardPull: true, allowSubmit: false, prequalSubmit: undefined };
-    rules = { ...rules, hardPull: true, signUp: undefined, quote: undefined };
+    return { ctx: { ...ctx, hardPull: true, allowSubmit: false, prequalSubmit: undefined }, rules: { ...rules, hardPull: true, signUp: undefined, quote: undefined }, hardPull, reviewOnly: false };
   }
+  if (rules.reviewOnly) {
+    return { ctx: { ...ctx, allowSubmit: false, prequalSubmit: undefined }, rules: { ...rules, reviewOnly: true, signUp: undefined, quote: undefined, account: undefined }, hardPull, reviewOnly: true };
+  }
+  return { ctx, rules, hardPull, reviewOnly: false };
+}
+
+export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<FillOutcome> {
+  const guarded = runGuard(ctx, rules);
+  const { hardPull, reviewOnly } = guarded;
+  ({ ctx, rules } = guarded);
   const resultsPage = rules.resultsPage ?? DEFAULT_RESULTS_PAGE;
   const isNext = (b: PageScan["buttons"][number], page: PageScan) =>
     rules.next.test(b.text) && !rules.createPage?.test(page.url) && (!rules.nextOnlyAt || rules.nextOnlyAt.test(page.url))
@@ -2938,6 +2982,8 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
       const captcha = ctx.captchaAtSubmit ? await blockerShowing(ctx.cdp, blockers) : "";
       if (isCaptcha(captcha)) toFill.push(theBlocker(captcha));
       if (toFill.length) await handOff(needs(toFill));
+      // A review-only rate check: the user is shown the lender's own soft-inquiry sentence beside it.
+      if (reviewOnly) await tellRateCheckSaid(ctx);
       if (!ctx.prequalSubmit) return "final-step";
       // What the user filled is read again before anything is submitted (a YOLO run parks instead).
       if (toFill.length && handedOff !== scan.signature) {
@@ -2968,9 +3014,17 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
     // A test run never sends a step that may be the final one, whatever its button reads: it
     // stops there before anything on it goes to the user (State Farm's consumer report consent).
     // A hard-pull application's steps were judged by the stricter application guard above.
-    const stopAt = ctx.testRun && advance && !hardPull ? await testRunStopsAt(ctx, rules, scan, advance) : "";
-    if (stopAt) {
+    // A review-only rate check stops there in a real run too, once the step is filled: the app
+    // never clicks a button that may send the check, and what is left to answer goes to the user.
+    const stopAt = (ctx.testRun || reviewOnly) && advance && !hardPull ? await testRunStopsAt(ctx, rules, scan, advance) : "";
+    if (stopAt && ctx.testRun) {
       ctx.log(msg("Page {page}: test mode: stopped at the final step, as {@why}, so \"{button}\" isn't clicked", { page, why: redact(stopAt), button: advance!.text }));
+      return "final-step";
+    }
+    if (stopAt) {
+      ctx.log(msg("Page {page}: this step may send the prequalification, as {@why}, so \"{button}\" isn't clicked: it is yours to review and submit", { page, why: redact(stopAt), button: advance!.text }));
+      if (unknown.length) await handOff(needs(unknown));
+      await tellRateCheckSaid(ctx);
       return "final-step";
     }
     if (unknown.length && (await handOffIfBlocked(ctx, blockers))) continue;
@@ -3062,6 +3116,12 @@ export async function fillSteps(ctx: AdapterContext, rules: StepRules): Promise<
   throw new Error(msg("Form had more pages than expected; stopping"));
 }
 
+/** Tells a review-only rate check's run the lender's own soft-inquiry sentence on the step it stopped on (AdapterContext.rateCheckSaid). */
+async function tellRateCheckSaid(ctx: AdapterContext): Promise<void> {
+  if (!ctx.rateCheckSaid) return;
+  ctx.rateCheckSaid.report(softPullSaid((await scanPage(ctx.cdp)).text, ctx.rateCheckSaid.phrases));
+}
+
 /**
  * Why a test run (AdapterContext.testRun) must not click `button` on the step `scan`, as it may
  * be the final one whatever it says: a step that asks the SSN (on screen), a sign-up's step with a
@@ -3084,7 +3144,7 @@ async function testRunStopsAt(ctx: AdapterContext, rules: StepRules, scan: PageS
   const boxes: Array<{ name: string; haystack: string }> = [];
   for (const f of scan.fields) if (f.control === "checkbox" && (await onScreen(f))) boxes.push({ name: fieldName(f), haystack: f.haystack });
   const step = !rules.quote ? "prequal" : rules.quote.ownNext ? "quote-own-next" : "quote";
-  return testStopReason(step, await ctx.cdp.evaluate<StepWording>(STEP_WORDING), button.text, boxes);
+  return testStopReason(step, await ctx.cdp.evaluate<StepWording>(STEP_WORDING), button.text, boxes, rules.standingNotice);
 }
 
 /**

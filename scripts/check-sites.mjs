@@ -7,6 +7,8 @@
 // - a sign-up's file or family file shows something it needs beyond its form (a code box marked
 //   `emailed: true`, a government ID question, a test run that emails) that neither its `emailed`
 //   nor its `asks` says, so the simple sign-ups (src/main/simpleSignups.ts) never take it,
+// - a review-only rate check (PrequalAdapter.reviewOnly) doesn't fill with fillRateCheck, or sets
+//   something that submits,
 // - one shared platform (src/main/platforms.ts) holds more than 20% of the sign-ups.
 // It bundles the generated registry and loads it in plain Node, which exits with the message; an
 // equivalent check while Electron's main process loads would leave the app hanging instead.
@@ -63,6 +65,23 @@ function sourceOf(file, family) {
   return [`${SITES_DIR}/${file}`, ...(family ? [`${SITES_DIR}/families/${family}.ts`] : [])].map((f) => readFileSync(path.join(ROOT, f), "utf8")).join("\n");
 }
 
+/**
+ * What keeps a review-only rate check (PrequalAdapter.reviewOnly) one the app can never submit:
+ * its file (or family file) fills with fillRateCheck (src/main/adapters/kit/rateCheck.ts), which
+ * sets StepRules.reviewOnly, and never calls fillSteps itself nor sets anything that submits. And
+ * the other way: a file that fills with fillRateCheck declares `reviewOnly: true`, so the app
+ * shows it as filled for the user to submit.
+ */
+function reviewOnlyProblems(adapter, source) {
+  const problems = [];
+  const fills = /\bfillRateCheck\(/.test(source);
+  if (adapter.reviewOnly !== true) return fills ? ["a site that fills with fillRateCheck declares `reviewOnly: true`"] : [];
+  if (!fills) problems.push("a review-only rate check fills with fillRateCheck (adapters/kit/rateCheck.ts), which never submits it");
+  if (/\bfillSteps\(/.test(source)) problems.push("a review-only rate check never calls fillSteps itself: fillRateCheck does, with StepRules.reviewOnly");
+  if (/\b(allowSubmit|prequalSubmit|signUp)\b/.test(source) || /\breviewOnly\s*:\s*false\b/.test(source)) problems.push("a review-only rate check never sets allowSubmit, prequalSubmit, signUp or reviewOnly: false");
+  return problems;
+}
+
 export async function checkSites() {
   const problems = [];
   let loaded;
@@ -88,6 +107,8 @@ export async function checkSites() {
     if (kind === "quote" && !id.endsWith("-quote")) problems.push(`${where}: a quote's id must end in "-quote", not "${id}"`);
     if (kind === "hardpull") problems.push(...hardPullProblems(id, adapter, sourceOf(file, siteFamilies[file])).map((p) => `${where}: ${p}`));
     else if (id.endsWith("-apply")) problems.push(`${where}: an id ending in "-apply" is a hard-pull application's: set \`kind: "hardpull"\``);
+    if (kind === undefined || kind === "prequal") problems.push(...reviewOnlyProblems(adapter, sourceOf(file, siteFamilies[file])).map((p) => `${where}: ${p}`));
+    else if (adapter.reviewOnly !== undefined) problems.push(`${where}: only a prequalification can be a review-only rate check`);
     let url = null;
     try {
       url = new URL(startUrl);
