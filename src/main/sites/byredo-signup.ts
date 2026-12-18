@@ -10,10 +10,13 @@ const QUESTIONS: SiteQuestion[] = [
 ];
 
 /**
- * The form's password rule, in its own words under both boxes: "at least 8 characters with at
- * least one lowercase letter, one uppercase letter, one digit, and one special character".
+ * The form's password rule, from its register script: 8 to 16 characters with a digit, a
+ * lowercase and an uppercase letter and a character that is no letter, digit or underscore, and no
+ * space. The page says only "at least 8 characters with at least one lowercase letter, one
+ * uppercase letter, one digit, and one special character": a longer saved password that had all
+ * of those was flagged all the same, and "Create Account" stayed greyed out.
  */
-const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
+const PASSWORD_RULE = /^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*\W)(?!.* ).{8,16}$/;
 
 /**
  * Byredo's free account (US store, Puig group): email, name prefix, first and last name, mobile
@@ -29,7 +32,7 @@ export default {
   category: "retail-beauty",
   async fill(ctx) {
     await waitForBox(ctx, /e-?mail/i);
-    const run = withPasswordRule(ctx, PASSWORD_RULE, "Byredo takes only passwords of 8 or more characters with a lowercase and an uppercase letter, a digit and a special character");
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "Byredo takes only passwords of 8 to 16 characters with a lowercase and an uppercase letter, a digit and a special character, and no space");
     return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
