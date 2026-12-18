@@ -28,6 +28,7 @@ import { initPromotions } from "./promotions";
 import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
 import { initNotice } from "./notice";
+import { initOffers, type OffersBoard } from "./offers";
 import { initWhatsNew } from "./whatsNew";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
@@ -849,6 +850,8 @@ function nameParts(name: string): [string, string] {
 let healthCard: HealthCard | null = null;
 /** The owner's Admin view, once made (init). */
 let adminView: AdminView | null = null;
+/** The Offers board, once made (init). */
+let offersBoard: OffersBoard | null = null;
 /** Suggesting a site, once made (init): offered while the account may use the app. */
 let suggest: ReturnType<typeof initSuggestSite> | null = null;
 
@@ -1498,6 +1501,7 @@ function renderSites(): void {
     renderOverview();
     healthCard?.render();
     adminView?.render();
+    offersBoard?.render();
   });
   switcher?.render();
 }
@@ -2552,10 +2556,12 @@ function renderPanel(): void {
   const head = $("panel-head");
   const site = sites.find((s) => s.id === panel.siteId);
   head.hidden = !panel.open || !site;
-  // With no site page in the panel, the stage has the overview, or the owner's Admin view while open.
+  // With no site page in the panel, the stage has the overview, or the owner's Admin view or the Offers board while open.
   const admin = !!adminView?.isOpen();
-  $("overview").hidden = !head.hidden || admin;
+  const offers = !admin && !!offersBoard?.isOpen();
+  $("overview").hidden = !head.hidden || admin || offers;
   $("admin").hidden = !head.hidden || !admin;
+  $("offers").hidden = !head.hidden || !offers;
   if (!site) return;
   const { state, className, label } = siteState(site);
   const live = states.get(site.id);
@@ -3322,6 +3328,24 @@ async function openApp(): Promise<void> {
     },
     freeStage: () => {
       if (panel.open) api.closePanel();
+      offersBoard?.close();
+    },
+    changed: () => renderSites(),
+  });
+  // The Offers board takes the stage as the Admin view does: one of them at a time, and neither while a run holds the panel.
+  offersBoard = initOffers(api, h, $("offers"), $("offers-bar"), {
+    sites: () => sites,
+    record: (id) => records.get(id),
+    hasProfile: () => !!profile,
+    section: () => section,
+    state: (site) => siteState(site),
+    why: () => {
+      const live = panel.siteId ? states.get(panel.siteId) : undefined;
+      return panel.open && (live === "running" || live === "needs-user") ? t("Opens once the run in the site panel ends") : "";
+    },
+    freeStage: () => {
+      if (panel.open) api.closePanel();
+      adminView?.close();
     },
     changed: () => renderSites(),
   });

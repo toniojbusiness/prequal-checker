@@ -9,6 +9,7 @@ import { nameOf, nextPassword, ruleFromMessage, savedPasswords, withPassword } f
 import { missingFor, missingHandOff, plan, planSignUp, questionText, type Answer, type OptionalField, type Control, type FieldInfo, type LookupMatcher, type Matcher, type SiteQuestion } from "./questions";
 import { HOLDS_VALUE, redactor } from "./redact";
 import { answerControl, answerOf, findSiteQuestion, type AskedQuestion } from "./siteAnswers";
+import { offerTerms } from "./offerTerms";
 import { prequalResult, submitDecision } from "./softPull";
 import { APPLICATION_CONSENT_BOX, applicationStopReason, STEP_WORDING, testStopReason, type StepWording } from "./testStop";
 import { describeReplies, type SiteReply } from "../siteReplies";
@@ -3163,7 +3164,11 @@ async function submitPrequal(
     const page = await scanPage(ctx.cdp);
     const formStep = page.buttons.some((b) => formButton(b, page));
     const outcome = prequalResult(page.text, formStep);
-    if (outcome.result !== "no-decision" || formStep || Date.now() > deadline) return { ...outcome, said: redact(outcome.said) };
+    if (outcome.result !== "no-decision" || formStep || Date.now() > deadline) {
+      // What the page says about the offer, for the Offers board: read from its text with the profile's values taken out.
+      const terms = offerTerms(redact(page.text), outcome.result);
+      return { ...outcome, said: redact(outcome.said), ...(terms ? { terms } : {}) };
+    }
     await ctx.cdp.sleep(1000);
   }
 }

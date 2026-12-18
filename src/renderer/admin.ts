@@ -26,6 +26,8 @@ export interface AdminView {
   render(): void;
   /** Shows the panel `id`, its invite started with `email` where given (prefill). */
   go(id: string, email?: string): void;
+  /** Closes the view, where something else takes the stage (the Offers board). */
+  close(): void;
 }
 
 /**
@@ -124,5 +126,6 @@ export function initAdmin(h: H, root: HTMLElement, button: HTMLButtonElement, pa
       items.find((entry) => entry.panel === panel)?.item.scrollIntoView({ block: "nearest" });
       if (email !== undefined) panel.prefill?.(email);
     },
+    close: () => setOpen(false),
   };
 }
