@@ -154,7 +154,7 @@ Everything between the app and our servers is encrypted in transit (HTTPS), and 
 
 Whatever state you live in, you can:
 
-- **get a copy** of the information our servers hold about you, in the app: the Account card's **Your data**, **Download**, saves it as a file. To **correct** it, message us on Telegram: @toniojx (https://t.me/toniojx);
+- **get a copy** of the information our servers hold about you, in the app: the Account card's **Your data**, **Download**, saves it as a file. To **correct** it, message us on Telegram: @keionlv (https://t.me/keionlv);
 - **delete** your account and the information we hold, in the app: **Your data**, **Delete account**, with your password. It cancels your subscription first (at once, with no refund for the rest of its billing period), refunds a OneProfile Run run that was charged but never started, deletes your backup and your Stripe customer record and card, and can delete your profiles on that computer too. Stripe keeps its records of your payments, and section 9 says what else we keep and why;
 - **delete what's on your computer** by deleting profiles in the app (with their Inbox cleanup records), disconnecting Gmail, or uninstalling the app and deleting its data folder;
 - **delete your backup** in the app (**Backup… > Delete backup**): it is deleted from our servers at once, with every earlier version;
@@ -168,17 +168,17 @@ We answer requests made to us within 45 days. To protect your account, we confir
 
 We honor the rights below for every customer, whether or not a law requires it of a business our size.
 
-**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs, security signals, and site outcomes, which are kept naming no one); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in); and, if you turn on backup, your profiles in encrypted form, which we can't read. We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can get a copy of your information and delete your account yourself, in the app (section 11), or make a request by messaging us on Telegram: @toniojx (https://t.me/toniojx), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
+**California (CCPA, as amended by the CPRA).** In the last 12 months we have collected these categories of personal information, for the purposes in section 6, from the sources in section 4, and disclosed them to the service providers in section 7: identifiers (email address, account and installation ids, IP address, and the scrambled code of a computer a trial was used on); commercial information (plan, trial, subscription, run and payment records); internet or network activity (request logs, security signals, and site outcomes, which are kept naming no one); approximate geolocation (country); and account log-in details (email and password verifier, a sensitive category we use only to sign you in); and, if you turn on backup, your profiles in encrypted form, which we can't read. We have not sold or shared personal information, including of anyone under 16, and we don't use or disclose sensitive personal information for any purpose other than providing the Service. You have the right to know what we collect, use and disclose; to access, delete and correct it; and not to be discriminated against for using these rights. You can get a copy of your information and delete your account yourself, in the app (section 11), or make a request by messaging us on Telegram: @keionlv (https://t.me/keionlv), or through an authorized agent with your signed permission; we will confirm the request with you. Retention periods are in section 9.
 
-**Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by messaging us on Telegram: @toniojx (https://t.me/toniojx).
+**Nevada.** We do not sell covered information as Nevada law defines it. You may still ask us not to by messaging us on Telegram: @keionlv (https://t.me/keionlv).
 
-**Other states.** Residents of states with consumer privacy laws (such as Virginia, Colorado, Connecticut, Utah, Texas and Oregon) have similar rights to access, correct, delete and get a copy of their personal information, and to opt out of its sale, targeted advertising and profiling. We don't sell personal information or use it for targeted advertising or profiling. To make a request, message us on Telegram: @toniojx (https://t.me/toniojx). If we decline it, you can appeal by replying to our answer, and if we decline the appeal you can contact your state's attorney general.
+**Other states.** Residents of states with consumer privacy laws (such as Virginia, Colorado, Connecticut, Utah, Texas and Oregon) have similar rights to access, correct, delete and get a copy of their personal information, and to opt out of its sale, targeted advertising and profiling. We don't sell personal information or use it for targeted advertising or profiling. To make a request, message us on Telegram: @keionlv (https://t.me/keionlv). If we decline it, you can appeal by replying to our answer, and if we decline the appeal you can contact your state's attorney general.
 
 **Global Privacy Control and Do Not Track.** We don't track you across sites or sell your information, so there is nothing for these signals to turn off; we treat them as a request to opt out regardless.
 
 ## 13. Children
 
-The Service is for adults 18 and over in the United States. We don't knowingly collect information from anyone under 18. If you believe a child has created an account, message us on Telegram: @toniojx (https://t.me/toniojx), and we will delete it.
+The Service is for adults 18 and over in the United States. We don't knowingly collect information from anyone under 18. If you believe a child has created an account, message us on Telegram: @keionlv (https://t.me/keionlv), and we will delete it.
 
 ## 14. Changes to this policy
 
@@ -188,4 +188,4 @@ When we update this policy, we change its version at the top and tell you by ema
 
 OneProfile
 
-Questions and requests: Telegram: @toniojx (https://t.me/toniojx)
+Questions and requests: Telegram: @keionlv (https://t.me/keionlv)

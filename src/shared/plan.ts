@@ -1,3 +1,4 @@
+import { TELEGRAM_HANDLE } from "./contact";
 import { t, formatDate, formatMoney, formatTime, language, locale, mark, tn, tr } from "./i18n";
 import type { PlanView, ProfileClaimView, ProfileLimit, SwitchQuoteView, UpgradeAction } from "./types";
 
@@ -140,9 +141,9 @@ export function replaceQuestion(view: ProfileClaimView): string {
 }
 
 /** Where the terms say to reach us (legal/terms-of-service.md, section 3). */
-export const SUPPORT = "message us on Telegram: @toniojx";
+export const SUPPORT = `message us on Telegram: ${TELEGRAM_HANDLE}`;
 /** SUPPORT, in the language: Telegram and the handle stay as they are. */
-const support = () => t("message us on Telegram: {handle}", { handle: "@toniojx" });
+const support = () => t("message us on Telegram: {handle}", { handle: TELEGRAM_HANDLE });
 
 /**
  * A button of the card's: what it asks for (UpgradeService), and for a purchase, the plan and

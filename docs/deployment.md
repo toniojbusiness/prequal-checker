@@ -715,7 +715,7 @@ upload: no release and no deploy.
 ```sh
 export AWS_PROFILE=prequal-main
 npm run notice -- prod                     # shows the one published
-npm run notice -- prod "Questions or problems? Message me on Telegram: @toniojx (my Reddit, u/tonioreign, was banned)." --url https://t.me/toniojx
+npm run notice -- prod "Questions or problems? Message me on Telegram: @keionlv (my Reddit, u/tonioreign, was banned)." --url https://t.me/keionlv
 npm run notice -- prod --clear             # removes it
 ```
 
@@ -735,7 +735,7 @@ OneProfile's site, four pages: <https://oneprofileapp.com/> in prod (its domain,
 | `/` | `index.html` (the distribution's default root object) | The home page: what OneProfile does, with pictures of the app, its plans and prices, and the way to the download page |
 | `/pricing` | `pricing` | Each plan and its price, as the terms give them (section 4 and 5 of `legal/terms-of-service.md`), and the details of the trial, billing and cancelling |
 | `/downloads` | `downloads` | A button for each platform's newest installer with its version, how to open an app Apple and Microsoft don't know (the steps in section 12), and the Telegram community group |
-| `/contact` | `contact` | The Telegram community group and updates channel, @toniojx on Telegram (the terms' contact) and Reddit: no form and no email. The Telegram updates channel (`CHANNEL`) is on this page alone |
+| `/contact` | `contact` | The Telegram community group and updates channel, @keionlv on Telegram (the terms' contact) and Reddit: no form and no email. The Telegram updates channel (`CHANNEL`) is on this page alone |
 
 Each page's key is its address, uploaded as `text/html`, so the addresses are clean with nothing
 rewriting them; the releases', terms' and billing pages' keys are as they were. The pages share a

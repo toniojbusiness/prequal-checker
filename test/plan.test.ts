@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { machineIdOf, machineKeyOf, machineKeyReader, type MachineIdSources } from "../src/main/api/machineKey";
 import { atProfileLimit, claimRefusal, countdown, coversNote, intervalSwitch, lastDay, peopleIn, PLAN_PRICES, planStatus, profileLimitNote, profileLimitOf, profilesCount, replaceQuestion, RUN_EXPLAINED, runsSoFar, saveRefusal, termLines, TRIAL_SIGNUPS, trialLeft, YEARLY_SAVING } from "../src/shared/plan";
+import { TELEGRAM_HANDLE, TELEGRAM_URL } from "../src/shared/contact";
 import type { PlanView, SwitchQuoteView } from "../src/shared/types";
 
 const MAC_ID = "564D8B3C-1A2B-4C3D-9E8F-0123456789AB";
@@ -326,7 +327,7 @@ test("turned off: what it means and where to ask, with no button", () => {
   const off = status({ state: "DISABLED", plan: null, allowed: false, reason: "account_disabled" });
   assert.equal(off?.kind, "disabled");
   assert.equal(off?.tone, "danger");
-  assert.equal(off?.text, "OneProfile can't be used with it. If you think that's a mistake, message us on Telegram: @toniojx.");
+  assert.equal(off?.text, "OneProfile can't be used with it. If you think that's a mistake, message us on Telegram: @keionlv.");
   assert.deepEqual(off?.actions, []);
 });
 
@@ -339,7 +340,7 @@ test("the prices and the trial's sign-ups said are the terms of service's, and t
   const terms = readFileSync(`${__dirname}/../legal/terms-of-service.md`, "utf8");
   assert.ok(terms.includes(`| Price | ${PLAN_PRICES.pro} a month, or ${PLAN_PRICES.proYearly} a year | ${PLAN_PRICES.run} per profile per run |`));
   assert.ok(terms.includes(`free for ${TRIAL_SIGNUPS} sign-ups`), "the trial's size");
-  assert.ok(terms.includes("Telegram: @toniojx"));
+  assert.ok(terms.includes(`Telegram: ${TELEGRAM_HANDLE} (${TELEGRAM_URL})`));
 });
 
 test("the owner's account and a running tester's are a line; a tester's ended offers Subscribe", () => {

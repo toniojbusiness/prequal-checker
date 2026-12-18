@@ -23,7 +23,7 @@ To use the Service you must be at least 18 years old, live in the United States,
 
 ## 3. Your account
 
-- **One person, one account.** An account is for one person: you. Keep your password to yourself and secure. You are responsible for what happens under your account. Tell us at once, by messaging us on Telegram: @toniojx (https://t.me/toniojx), if you think someone else has used it.
+- **One person, one account.** An account is for one person: you. Keep your password to yourself and secure. You are responsible for what happens under your account. Tell us at once, by messaging us on Telegram: @keionlv (https://t.me/keionlv), if you think someone else has used it.
 - **Accurate account details.** Give a real email address that you control. We send codes and notices to it, and you need it to sign in on a new computer.
 - **No sharing or reselling.** You may not share your account, let others use it, or sell, rent or sublicense access to the Service.
 
@@ -104,7 +104,7 @@ While your account is in good standing, we give you a limited, personal, non-exc
 
 ## 12. Suspension and termination
 
-- **By you.** You can stop using the Service and cancel at any time (section 6). To close your account and have its data deleted, delete it in the app (the Account card's **Your data**, **Delete account**), which cancels any subscription at once, with no refund for the rest of its billing period, or ask us on Telegram: @toniojx (https://t.me/toniojx) (see the Privacy Policy).
+- **By you.** You can stop using the Service and cancel at any time (section 6). To close your account and have its data deleted, delete it in the app (the Account card's **Your data**, **Delete account**), which cancels any subscription at once, with no refund for the rest of its billing period, or ask us on Telegram: @keionlv (https://t.me/keionlv) (see the Privacy Policy).
 - **By us.** We may suspend or close your account, or require you to confirm a code before it is used again, if we reasonably believe you have broken these Terms, your account is being shared or used in an unusual way, it is at risk, a payment is past due beyond the grace period or disputed, or the law requires it. Where we can, we will tell you why and give you a chance to fix the problem first. If we close your account for a reason other than your breach of these Terms, we will refund any part of a billing period you have paid for and can no longer use.
 - **The Service changing.** We may change or stop parts of the Service, including support for particular Third-Party Sites. If we stop offering the Service altogether, we will tell you at least 30 days ahead and refund any part of a billing period you have paid for after it stops.
 - **What lasts.** Sections 7 to 10 and 12 to 17 continue to apply after your account ends.
@@ -128,11 +128,11 @@ We may update these Terms and the Privacy Policy. Each version has a date-based 
 ## 17. General
 
 - **Governing law.** These Terms are governed by the laws of the United States and the State of Nevada, without regard to its conflict-of-laws rules. Before filing a claim, each of us agrees to try to resolve the dispute informally for 30 days, starting when one of us writes to the other. Any claim that is not resolved must be brought in the state or federal courts located in Nevada, and you and we consent to their jurisdiction, except that either of us may bring an individual claim in small claims court.
-- **Notices.** We send notices to your account's email address, and they count as received when sent. You agree that we may give you these Terms, notices, receipts and other communications electronically. Send notices to us on Telegram: @toniojx (https://t.me/toniojx).
+- **Notices.** We send notices to your account's email address, and they count as received when sent. You agree that we may give you these Terms, notices, receipts and other communications electronically. Send notices to us on Telegram: @keionlv (https://t.me/keionlv).
 - **The whole agreement.** These Terms and the Privacy Policy are the whole agreement between you and us about the Service. If any part is found unenforceable, the rest stays in effect. Our not enforcing a part isn't a waiver of it. You may not transfer these Terms; we may transfer them to a business that takes over the Service, and we will tell you if we do. We aren't responsible for delays or failures caused by events beyond our reasonable control.
 
 ## 18. Contact
 
 OneProfile
 
-Telegram: @toniojx (https://t.me/toniojx)
+Telegram: @keionlv (https://t.me/keionlv)
