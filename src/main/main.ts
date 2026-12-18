@@ -18,6 +18,7 @@ import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { type AdminService, type SiteRequestService, UNKNOWN as ADMIN_UNKNOWN } from "./api/adminService";
 import type { LimitsService } from "./api/limitsService";
 import { TRIAL_USED_UP } from "./api/runService";
+import { TELEGRAM_NOTICE } from "../shared/contact";
 import { atProfileLimit, claimRefusal, NO_PROFILE_LIMIT, profileLimitNote, saveRefusal, TRIAL_SIGNUPS_ONLY } from "../shared/plan";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
@@ -56,10 +57,13 @@ import { answersFromOthers } from "./sharedAnswers";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { outcomeOf } from "./siteOutcomes";
+import { offerSiteUrl } from "../shared/offers";
 import { ImproveSites } from "./improveSites";
 import { agreesToOutcomes } from "./api/terms";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
 import { missingReason } from "./adapters/questions";
+import { checkProfile } from "./profileCheck";
+import type { ProfileCheck, ProfileCheckAsk } from "../shared/profileCheck";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { blockedNavigation, pageAddress, watchReplies } from "./siteReplies";
 import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
@@ -2313,6 +2317,20 @@ async function planYolo(scope: YoloScope): Promise<YoloPlan> {
 }
 
 /**
+ * The Profile check (profileCheck.ts) of the profile in use, for the sites a YOLO run of
+ * `ask.scope` would take, or with no scope every site it has left to run: null before its details
+ * are saved, or where they can't be read. Nothing of it is logged, and it loads no site.
+ */
+async function profileCheckOf(ask: ProfileCheckAsk): Promise<ProfileCheck | null> {
+  const stored = await loadProfile().catch(() => null);
+  if (!stored) return null;
+  const records = typeof stored.email === "string" ? ledger.records(testEmail ?? stored.email) : {};
+  // With no scope, what an Everything run with the Hard pull applications would take: every site left that the plan runs.
+  const sites = ask.scope ? await yoloQueue(ask.scope, ask.includeDone, ask.hardPull) : await yoloQueue(EVERYTHING, false, true);
+  return checkProfile(stored, sites.map((a) => ({ id: a.id, kind: a.kind ?? "prequal" })), records, new Date());
+}
+
+/**
  * Starts a YOLO run (yoloStart.ts): of a section's sites, or of every section's, for the profile in
  * use or for several profiles at once (YoloStart.profiles), each in its own profile. Validates up
  * front, like startRun; each part's queue then runs on, reported as yolo:status events (the profile
@@ -3747,6 +3765,14 @@ function registerIpc(): void {
     // Another profile's, for a run of several at once: read in its own profile, the one in use staying.
     return profile === null ? planYolo(scope) : withProfileId(profile, () => planYolo(scope));
   });
+  ipcMain.handle("profile:check", async (event, input: unknown): Promise<ProfileCheck | null> => {
+    fromApp(event);
+    const ask = input as Partial<ProfileCheckAsk> | null;
+    if (!ask || typeof ask !== "object" || (ask.scope !== null && !isScope(ask.scope)) || (ask.profile !== null && typeof ask.profile !== "string")) throw new Error("Bad profile check request");
+    const checked: ProfileCheckAsk = { scope: ask.scope, includeDone: ask.includeDone === true, hardPull: ask.hardPull === true, profile: ask.profile };
+    // Another profile's is read in its own profile, the one in use staying, as its YOLO plan is.
+    return checked.profile === null ? profileCheckOf(checked) : withProfileId(checked.profile, () => profileCheckOf(checked));
+  });
   ipcMain.handle("yolo:start", async (event, start: unknown) => {
     fromApp(event);
     await startYoloRun(checkYoloStart(start));
@@ -3848,6 +3874,13 @@ function registerIpc(): void {
   ipcMain.on("panel:close", (event) => {
     if (!appEvent(event)) return;
     if (!activeRun) setPanel({ ...panel, open: false });
+  });
+  // The Offers board's action: the site's own prequalification page, from its file, in the user's
+  // browser. Nothing is filled, clicked or applied for: applying is the user's own step on the site.
+  ipcMain.on("offers:open", (event, siteId: unknown) => {
+    if (!appEvent(event)) return;
+    const url = snapshotAnswers ? null : offerSiteUrl(adapters, siteId);
+    if (url) void shell.openExternal(url);
   });
   ipcMain.on("panel:top", (event, top: unknown) => {
     fromSidebar(event);
@@ -5777,7 +5810,7 @@ async function snapshotAds(dir: string): Promise<void> {
     await js(`document.querySelector(".report-dialog .secondary").click()`);
 
     // The owner's notice across the top: questions answered on Telegram.
-    ui.send("notice:changed", { text: "Questions or problems? Message me on Telegram: @toniojx", url: "https://t.me/toniojx" } satisfies NoticeView);
+    ui.send("notice:changed", TELEGRAM_NOTICE satisfies NoticeView);
     await sleep(500);
     await js(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
     await shoot("26-notice");

@@ -11,6 +11,7 @@ import { initGmail } from "./gmail";
 import { initInboxCleanup } from "./inboxCleanup";
 import { initHealth, type HealthCard } from "./health";
 import { initProfiles, type ProfileSwitcher } from "./profiles";
+import { initProfileCheck, type ProfileCheckUi } from "./profileCheck";
 import { initPhone } from "./phone";
 import { initSchedule, parallelNote } from "./schedule";
 import { initTesters } from "./testers";
@@ -27,6 +28,7 @@ import { initPromotions } from "./promotions";
 import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
 import { initNotice } from "./notice";
+import { initOffers, type OffersBoard } from "./offers";
 import { initWhatsNew } from "./whatsNew";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
@@ -476,8 +478,11 @@ let profile: ProfileView | null = null;
 let profileError = "";
 /** The switcher over the summary; made once the profiles are known (init). */
 let switcher: ProfileSwitcher | null = null;
+/** The Profile check under the summary and in the YOLO confirmation (profileCheck.ts); made with the switcher. */
+let profileCheck: ProfileCheckUi | null = null;
 
 function renderSummary(): void {
+  profileCheck?.refresh();
   const summary = $("profile-summary");
   const badge = $("profile-questions") as HTMLButtonElement;
   const open = profile?.siteQuestions.filter((q) => !q.answer).length ?? 0;
@@ -845,6 +850,8 @@ function nameParts(name: string): [string, string] {
 let healthCard: HealthCard | null = null;
 /** The owner's Admin view, once made (init). */
 let adminView: AdminView | null = null;
+/** The Offers board, once made (init). */
+let offersBoard: OffersBoard | null = null;
 /** Suggesting a site, once made (init): offered while the account may use the app. */
 let suggest: ReturnType<typeof initSuggestSite> | null = null;
 
@@ -1494,6 +1501,7 @@ function renderSites(): void {
     renderOverview();
     healthCard?.render();
     adminView?.render();
+    offersBoard?.render();
   });
   switcher?.render();
 }
@@ -2174,6 +2182,8 @@ function renderConfirm(): void {
   const go = $("yolo-go") as HTMLButtonElement;
   go.textContent = resume ? t("Continue {count}", { count }) : count === total && !several ? t("Run all {count}", { count }) : t("Run {count}", { count });
   go.disabled = !count;
+  // What each of a new run's profiles is missing for its sites (profileCheck.ts): it advises, and Start stays as it is.
+  profileCheck?.planned(resume || !count ? null : { scope: planned, includeDone: included, hardPull: everything && hardPullPicked(), profiles: ticked.filter((id) => countFor(id)) });
   const confirm = $("yolo-confirm");
   confirm.hidden = false;
   confirm.scrollIntoView({ block: "nearest" });
@@ -2186,6 +2196,7 @@ function closeConfirm(): void {
   leftPlans = new Map();
   ticked = [];
   shares.clear();
+  profileCheck?.planned(null);
   $("yolo-confirm").hidden = true;
 }
 
@@ -2545,10 +2556,12 @@ function renderPanel(): void {
   const head = $("panel-head");
   const site = sites.find((s) => s.id === panel.siteId);
   head.hidden = !panel.open || !site;
-  // With no site page in the panel, the stage has the overview, or the owner's Admin view while open.
+  // With no site page in the panel, the stage has the overview, or the owner's Admin view or the Offers board while open.
   const admin = !!adminView?.isOpen();
-  $("overview").hidden = !head.hidden || admin;
+  const offers = !admin && !!offersBoard?.isOpen();
+  $("overview").hidden = !head.hidden || admin || offers;
   $("admin").hidden = !head.hidden || !admin;
+  $("offers").hidden = !head.hidden || !offers;
   if (!site) return;
   const { state, className, label } = siteState(site);
   const live = states.get(site.id);
@@ -3315,6 +3328,24 @@ async function openApp(): Promise<void> {
     },
     freeStage: () => {
       if (panel.open) api.closePanel();
+      offersBoard?.close();
+    },
+    changed: () => renderSites(),
+  });
+  // The Offers board takes the stage as the Admin view does: one of them at a time, and neither while a run holds the panel.
+  offersBoard = initOffers(api, h, $("offers"), $("offers-bar"), {
+    sites: () => sites,
+    record: (id) => records.get(id),
+    hasProfile: () => !!profile,
+    section: () => section,
+    state: (site) => siteState(site),
+    why: () => {
+      const live = panel.siteId ? states.get(panel.siteId) : undefined;
+      return panel.open && (live === "running" || live === "needs-user") ? t("Opens once the run in the site panel ends") : "";
+    },
+    freeStage: () => {
+      if (panel.open) api.closePanel();
+      adminView?.close();
     },
     changed: () => renderSites(),
   });
@@ -3437,6 +3468,30 @@ async function openApp(): Promise<void> {
     reloaded,
     log: addLog,
   });
+  profileCheck = initProfileCheck(api, h, {
+    confirm: $("yolo-profile-check"),
+    card: $("profile-check"),
+    form: $("profile-form") as HTMLFormElement,
+    label: (field) => SECTIONS.flatMap((s) => s.fields).find((spec) => spec.key === field)?.label,
+    active: () => profileList.active,
+    name: profileName,
+    edit: () => openForm(),
+    // As the profile menu switches: everything shown of the last profile goes before the editor opens on this one.
+    use: async (id) => {
+      try {
+        const view = await api.switchProfile(id);
+        switcher?.update(view);
+        await switched();
+        await changed(view);
+        addLog(t("Now using the profile \"{profile}\".", { profile: profileName(id) }));
+        return true;
+      } catch (err) {
+        addLog(cleanIpcError(err), true);
+        return false;
+      }
+    },
+  });
+  profileCheck.refresh();
   // A backup's sync changed the profiles: the other computer's changes, a profile it added or deleted.
   api.onProfilesSynced((view, reload) => void switcher?.synced(view, reload));
   api.onBackupNotice((message, failed) => addLog(message, failed));

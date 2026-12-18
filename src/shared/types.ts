@@ -1,6 +1,8 @@
 import type { Category } from "./categories";
 import type { GmailGuideLink } from "./gmailClient";
 import { type AppLanguage, mark } from "./i18n";
+import type { OfferCheck, OfferTerms } from "./offers";
+import type { ProfileCheck, ProfileCheckAsk } from "./profileCheck";
 
 export const SIDEBAR_WIDTH = 360;
 
@@ -431,6 +433,12 @@ export interface SiteRecord {
   /** A prequalification a YOLO run submitted: how it came out, in the site's own words. */
   prequal?: PrequalOutcome;
   /**
+   * A prequalification's last submitted check and the one before it, with what its result page
+   * said about the offer (offers.ts), for the Offers board. Kept across the site's later runs, on
+   * this computer and in its backup alone: nothing of it is ever sent to the backend.
+   */
+  offer?: OfferCheck;
+  /**
    * Left out for this profile, and why, in the user's words (American Freight for a profile its
    * code never reaches): YOLO runs and Needs you pass it by, and the list shows it as skipped,
    * neither done nor with an account. Kept across runs until it is taken back.
@@ -451,6 +459,11 @@ export interface PrequalOutcome {
   result: PrequalResult;
   /** The site's sentence that says so, profile values redacted; empty where none did. */
   said: string;
+  /**
+   * What the result page said about the offer, where it showed one (adapters/offerTerms.ts). As
+   * the run reports it: the saved record keeps it with its last check (SiteRecord.offer).
+   */
+  terms?: OfferTerms;
 }
 
 /** Each result as the site list and summaries name it. */
@@ -1903,6 +1916,8 @@ export interface Api {
   saveProfile(input: ProfileInput): Promise<ProfileView>;
   /** The answers the other profiles here gave to the profile in use's unanswered site questions, to offer (OfferedAnswer). */
   otherSiteAnswers(): Promise<OfferedAnswer[]>;
+  /** The Profile check: a profile's missing or unusable details for a run's sites, with no value of it; null with no details saved (profileCheck.ts). */
+  checkProfile(ask: ProfileCheckAsk): Promise<ProfileCheck | null>;
   /** A saved SSN or password of the profile in use, for the editor's Show; "" for none. Never logged. */
   revealSecret(field: Revealable): Promise<string>;
   /** The saved profile as it changes outside the editor: a run added or turned down a site question. */
@@ -1967,6 +1982,11 @@ export interface Api {
   onLedger(callback: (siteId: string, record: SiteRecord) => void): void;
   /** Another profile's site outcomes changed (its part of a run of several at once): its marks are to be read again. */
   onOthersLedger(callback: () => void): void;
+  /**
+   * The Offers board's action: opens the prequalification `siteId`'s own page (its file's start
+   * page, never a link the page names) in the user's browser. Nothing is filled or applied for.
+   */
+  openOfferSite(siteId: string): void;
   /**
    * Marks the sites `ids` that need profile `profile` (the one in use with null) as done by the
    * user, or with `done` false takes that back from those marked: the sites changed.

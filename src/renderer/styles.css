@@ -3747,6 +3747,94 @@ kbd {
   color: var(--muted);
 }
 
+/*
+ * The Profile check (profileCheck.ts): what a profile is missing for a run's sites, one line that
+ * opens the list of them, each with a button to its box in the editor. In the YOLO confirmation it
+ * scrolls with what the run does; under the profile card's summary it gives way to the editor.
+ */
+.profile-checks {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+#profile-check {
+  margin-top: 10px;
+}
+
+.profile-form:not([hidden]) ~ #profile-check {
+  display: none;
+}
+
+.profile-check {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  font-size: var(--text-sm);
+}
+
+/* Its marker hangs to the left, so a line that wraps starts under the words, not under the marker. */
+.profile-check summary {
+  margin-left: 14px;
+  list-style-position: outside;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.profile-check summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.profile-check-who {
+  margin-right: 6px;
+  color: var(--text);
+}
+
+.profile-check-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-check-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--warn-text) 22%, transparent);
+}
+
+.profile-check-what {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.profile-check-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.profile-check-item .link {
+  flex: none;
+}
+
+/* The box the check's button opened the editor at, marked for a moment. */
+.profile-check-target {
+  outline: 2px solid var(--warn-text);
+  outline-offset: 4px;
+  border-radius: var(--radius-xs);
+}
+
 .yolo-summary {
   color: var(--muted);
 }
@@ -5173,6 +5261,286 @@ kbd {
   max-width: 880px;
   margin-left: auto;
   margin-right: auto;
+}
+
+/*
+ * The Offers board, in the overview's place while open (offers.ts): each prequalification once,
+ * grouped by what its last check showed. Rows wrap freely, so a long name, a language's longer
+ * words and a narrow window all stay readable; nothing in a row is cut but the site's name.
+ */
+.offers-bar {
+  margin-top: var(--space-2);
+}
+
+.offers-open {
+  width: 100%;
+}
+
+.offers-open[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.offers-open[aria-pressed="true"] .tab-count {
+  color: var(--accent);
+}
+
+.offers {
+  grid-row: 1 / -1;
+  overflow-y: auto;
+  padding: var(--space-8) var(--space-10) var(--space-10);
+}
+
+.offers > * {
+  max-width: 880px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* The board's own width decides how its rows and chips fold, whatever the window's: the sidebar keeps its 360px. */
+.offers-body {
+  container-type: inline-size;
+}
+
+/* The title and what the board is, then Back to overview: beside them where it fits, under them on a narrow board. */
+.offers-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+}
+
+.offers-head > div {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.offers-head h1 {
+  font-size: var(--text-3xl);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.offers-head h1:focus {
+  outline: none;
+}
+
+.offers-head p {
+  margin-top: var(--space-1);
+  color: var(--muted);
+}
+
+.offers-head .secondary {
+  flex: none;
+}
+
+.offers-summary {
+  margin-top: var(--space-4);
+  font-weight: 600;
+}
+
+.offers-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.offers-tools .filter-box {
+  flex: 1 1 220px;
+}
+
+.offers-tools .filter {
+  padding-right: 8px;
+}
+
+.offers-tools .facet {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+/* Six chips in a row where they fit, as many to a row as do where they don't. */
+.offers-chips {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+}
+
+/* A narrow board: three chips to a row, and a row's result, day and action on a line of their own under the site. */
+@container (max-width: 600px) {
+  .offers-chips {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .offer-site {
+    flex-basis: 100%;
+  }
+}
+
+.offers-group {
+  margin-top: var(--space-6);
+}
+
+.offers-group h2 {
+  font-size: var(--text-xl);
+  font-weight: 650;
+}
+
+.offers-empty {
+  margin-top: var(--space-6);
+  color: var(--muted);
+}
+
+.offer-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.offer-row {
+  display: grid;
+  gap: 6px;
+  padding: var(--space-3) var(--card-padding);
+}
+
+.offer-row + .offer-row {
+  border-top: 1px solid var(--border);
+}
+
+/* The site, its result, when, and the action: one line where they fit, the rest under the site where they don't. */
+.offer-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+}
+
+.offer-site {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: grid;
+}
+
+.offer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.offer-domain,
+.offer-when {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.offer-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.pill.offer-new,
+.pill.offer-better {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.pill.offer-changed {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pill.offer-gone {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.offer-open {
+  flex: none;
+}
+
+.offer-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A term the page stated: its label, then the value, or the site's sentence where it stated none. */
+.offer-term {
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--neutral-soft);
+}
+
+.offer-term-label {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.offer-term q,
+.offer-said,
+.offer-reason,
+.offer-said-list dd {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.offer-said,
+.offer-reason {
+  font-size: var(--text-sm);
+}
+
+/* A run's last message can be long: two lines of it, the whole in its title. */
+.offer-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.offer-more summary {
+  width: fit-content;
+  font-size: var(--text-sm);
+  color: var(--accent);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.offer-more summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
+}
+
+.offer-said-list {
+  display: grid;
+  gap: 2px;
+  margin: var(--space-2) 0 0;
+}
+
+.offer-said-list dt {
+  font-weight: 600;
+}
+
+.offer-said-list dd {
+  margin: 0 0 6px;
+}
+
+.offer-previous {
+  display: grid;
+  gap: 6px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--border);
+  font-size: var(--text-sm);
 }
 
 .ov-title h1 {

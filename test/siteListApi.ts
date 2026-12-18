@@ -95,6 +95,7 @@ const api: Api = {
     return profile;
   },
   otherSiteAnswers: async () => offers,
+  checkProfile: async () => null,
   revealSecret: async () => "",
   onProfile: on("profile"),
   listSites: async () => sites,
@@ -131,6 +132,7 @@ const api: Api = {
   siteLedger: async () => records,
   onLedger: on("ledger"),
   onOthersLedger: on("ledger-others"),
+  openOfferSite: none,
   markDone: async () => [],
   profileProgress: async () => [
     { id: "a", name: "Sam Sample", accounts: Object.keys(records).filter((id) => records[id]!.account), done: [], skipped: [] },

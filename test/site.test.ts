@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { TELEGRAM_HANDLE, TELEGRAM_URL } from "../src/shared/contact";
 
 /** `expression` evaluated with site.mjs's exports in scope, in plain Node. */
 function site(expression: string): unknown {
@@ -142,17 +143,23 @@ test("the download page says how to get past each system's warning", () => {
   assert.match(downloads, /click <strong>More info<\/strong>, then <strong>Run anyway<\/strong>/);
 });
 
-test("the contact page lists Telegram's group and channel, @toniojx and Reddit, with no form and no email", () => {
+test("the contact page lists Telegram's group and channel, the developer's handle and Reddit, with no form and no email", () => {
   const links = [...contact.matchAll(/<a href="(https:\/\/[^"]*)"([^>]*)>([^<]*)<\/a>/g)].map(([, href, attributes, text]) => [href, attributes, text]);
   const out = ' target="_blank" rel="noopener noreferrer"';
   assert.deepEqual(links, [
     ["https://t.me/+A3qY5fmFPKExNWM5", out, "Join the community group"],
     ["https://t.me/cpnclarityhub", out, "Follow updates on Telegram"],
-    ["https://t.me/toniojx", out, "@toniojx on Telegram"],
+    [TELEGRAM_URL, out, `${TELEGRAM_HANDLE} on Telegram`],
     ["https://www.reddit.com/user/toniojbusiness/", out, "u/toniojbusiness on Reddit"],
   ]);
   assert.doesNotMatch(contact, /<form|<input|mailto:|@[a-z0-9-]+\.[a-z]/i);
-  assert.ok(readFileSync("legal/terms-of-service.md", "utf8").includes("@toniojx (https://t.me/toniojx)"), "the terms' own contact");
+  // The documents name the handle in their own words: each says config/contact.json's, and links no other.
+  for (const document of ["legal/terms-of-service.md", "legal/privacy-policy.md"]) {
+    const text = readFileSync(document, "utf8");
+    assert.ok(text.includes(`Telegram: ${TELEGRAM_HANDLE} (${TELEGRAM_URL})`), `${document}'s contact`);
+    assert.deepEqual([...new Set(text.match(/https:\/\/t\.me\/[\w+]+/g))], [TELEGRAM_URL], `${document} links the contact alone`);
+  }
+  assert.ok(readFileSync("docs/deployment.md", "utf8").includes(`Telegram: ${TELEGRAM_HANDLE} (my Reddit, u/tonioreign, was banned)." --url ${TELEGRAM_URL}`), "the notice's command in docs/deployment.md");
   const telegram = [...downloads.matchAll(/<a href="(https:\/\/[^"]*)"([^>]*)>([^<]*)<\/a>/g)].map(([, href, attributes, text]) => [href, attributes, text]);
   assert.deepEqual(telegram, links.slice(0, 1), "the download page: the community group alone");
   for (const [name, html] of Object.entries(pages)) assert.equal(html.includes("t.me/cpnclarityhub"), name === "contact", `${name}: the updates channel on the contact page alone`);

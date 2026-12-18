@@ -2,6 +2,7 @@ import { msg } from "../shared/i18n";
 import { randomBytes } from "node:crypto";
 import { existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
+import { checkOf, mergeOffers, withOffer } from "../shared/offers";
 import { needsYou, type SiteRecord } from "../shared/types";
 import { stamp, updateShared, whyNotSaved } from "./files";
 import { profileVault, written } from "./profiles";
@@ -24,7 +25,8 @@ export function ledgerFile(dir: string, test: boolean): string {
 
 /**
  * Two records of a site as one: the later run's, with what is kept once known (the account, the
- * password it was made with, and the site left out) from the other where it lacks them. Also how
+ * password it was made with, the site left out, and its last prequalification check) from the
+ * other where it lacks them. Also how
  * a backup's sync (backupMerge.ts) merges a site's record changed on two computers.
  */
 export function mergeRecord(a: SiteRecord, b: SiteRecord): SiteRecord {
@@ -32,7 +34,9 @@ export function mergeRecord(a: SiteRecord, b: SiteRecord): SiteRecord {
   const account = later.account ?? earlier.account;
   const password = later.password ?? earlier.password;
   const skipped = later.skipped ?? earlier.skipped;
-  return { ...later, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}) };
+  // The last prequalification check of the two, the other kept as the check before it (offers.ts).
+  const offer = mergeOffers(checkOf(a), checkOf(b));
+  return { ...later, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}), ...(offer ? { offer } : {}) };
 }
 
 /**
@@ -131,7 +135,9 @@ export class SiteLedger {
 
   /**
    * Saves a site's outcome; an account once known stays known, and so does the saved password it
-   * was made with, and a site left out for the profile stays left out. Returns the saved record.
+   * was made with, and a site left out for the profile stays left out. A prequalification's last
+   * check stays too, until a run submits a newer one, which keeps it as the check before it
+   * (withOffer). Returns the saved record.
    */
   record(email: string, siteId: string, outcome: SiteRecord): SiteRecord {
     return this.update(email, () => {
@@ -139,7 +145,7 @@ export class SiteLedger {
       const account = outcome.account ?? sites[siteId]?.account;
       const password = outcome.password ?? sites[siteId]?.password;
       const skipped = outcome.skipped ?? sites[siteId]?.skipped;
-      const record: SiteRecord = { ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}) };
+      const record: SiteRecord = withOffer({ ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}) }, sites[siteId]);
       sites[siteId] = record;
       return record;
     });

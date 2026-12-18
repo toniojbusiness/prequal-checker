@@ -31,12 +31,12 @@ export const HARD_INQUIRY = /\bhard[- ](credit[- ])?(pulls?|inquir(y|ies)|checks
 export type SubmitDecision = { submit: true; wording: string } | { submit: false; wording: string; why: string };
 
 /** A page's text as sentences and lines, for quoting the one that says something. */
-function sentences(text: string): string[] {
+export function sentences(text: string): string[] {
   return text.split(/\n+|(?<=[.!?])\s+/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
 }
 
 /** A sentence short enough to quote in a summary: the site's own words, cut at a word past 160 characters. */
-function quote(sentence: string): string {
+export function quote(sentence: string): string {
   return sentence.length <= 160 ? sentence : `${sentence.slice(0, 160).replace(/\s+\S*$/, "")}...`;
 }
 

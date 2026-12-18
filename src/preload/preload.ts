@@ -42,6 +42,7 @@ const api: Api = {
   getProfile: () => ipcRenderer.invoke("profile:get"),
   saveProfile: (input) => ipcRenderer.invoke("profile:save", input),
   otherSiteAnswers: () => ipcRenderer.invoke("profile:otherAnswers"),
+  checkProfile: (ask) => ipcRenderer.invoke("profile:check", ask),
   revealSecret: (field) => ipcRenderer.invoke("profile:reveal", field),
   onProfile: (callback) => {
     ipcRenderer.on("profile:update", (_event, profile: ProfileView) => callback(profile));
@@ -85,6 +86,7 @@ const api: Api = {
   onOthersLedger: (callback) => {
     ipcRenderer.on("ledger:others", () => callback());
   },
+  openOfferSite: (siteId) => ipcRenderer.send("offers:open", siteId),
   markDone: (profile, ids, done) => ipcRenderer.invoke("ledger:mark-done", profile, ids, done),
   profileProgress: () => ipcRenderer.invoke("ledger:profiles"),
   getGmail: () => ipcRenderer.invoke("gmail:get"),
