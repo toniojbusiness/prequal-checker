@@ -26,7 +26,9 @@ const QUESTIONS: SiteQuestion[] = [{ id: "middleName", ask: [/^middle name\b/, /
  * accept the Terms and Conditions and Privacy Policy of <brand>"), ticked by its own box; "Join"
  * makes the account. A cookie banner is declined. Koala limits sign-ups across its brands: after 5
  * from one computer it answers "Too many attempts, please wait about an hour" (LIMIT), so a YOLO
- * run makes about 4 an hour and sets the others aside until it may make more.
+ * run makes about 4 an hour and sets the others aside until it may make more. So the app keeps
+ * four Koala brands and no more (the owner's rule, December 2026: 158 others were removed, as a
+ * run waited an hour for every 4 of them): docs/adding-a-site.md, rule 11.
  */
 export function koalaSignup(id: string, name: string, domain: string): SignupAdapter {
   return {

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,11 +14,13 @@ import { stackOutputs } from "./release.mjs";
  *
  *   npm run notice -- <env>                                         shows the one published
  *   npm run notice -- <env> "<text>" [--url https://...] [--dry-run]  publishes one
+ *   npm run notice -- <env> --telegram [--dry-run]                    publishes the Telegram contact
  *   npm run notice -- <env> --clear [--dry-run]                       removes it
  *
  * The text is plain text, one line of at most 300 characters (the app shows HTML as it is written);
  * the link is https:// only, opened in the browser when the notice is clicked. The AWS CLI uploads
- * with the credentials at hand (AWS_PROFILE, or CI's).
+ * with the credentials at hand (AWS_PROFILE, or CI's: .github/workflows/notice.yml runs it from the
+ * Actions tab, as the environment's deployer).
  */
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -52,15 +54,23 @@ export function noticeFile(text, url) {
   return `${JSON.stringify(file)}\n`;
 }
 
-/** The command line: the environment, then the text or --clear, --url and --dry-run. */
+/** The notice that says where to reach the developer: src/shared/contact.ts' TELEGRAM_NOTICE, from config/contact.json as it is. */
+export function telegramNotice() {
+  const { telegram } = JSON.parse(readFileSync(path.join(root, "config/contact.json"), "utf8"));
+  return { text: `Questions or problems? Message me on Telegram: @${telegram}`, url: `https://t.me/${telegram}` };
+}
+
+/** The command line: the environment, then the text, --telegram or --clear, --url and --dry-run. */
 export function parseArgs(argv) {
   const [env, ...rest] = argv;
   if (!ENVIRONMENTS.includes(env)) throw new Error(`The first argument is the environment, one of ${ENVIRONMENTS.join(", ")}, not "${env ?? ""}"`);
   const args = { env, text: undefined, url: undefined, clear: false, dryRun: false };
+  let telegram = false;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === "--clear") args.clear = true;
     else if (arg === "--dry-run") args.dryRun = true;
+    else if (arg === "--telegram") telegram = true;
     else if (arg === "--url") {
       if (rest[i + 1] === undefined) throw new Error("--url needs the address");
       args.url = rest[++i];
@@ -69,7 +79,9 @@ export function parseArgs(argv) {
     else args.text = arg;
   }
   if (args.clear && (args.text !== undefined || args.url !== undefined)) throw new Error("--clear takes no text or --url");
+  if (telegram && (args.clear || args.text !== undefined || args.url !== undefined)) throw new Error("--telegram takes no text, --url or --clear: it is the Telegram contact's own");
   if (args.url !== undefined && args.text === undefined) throw new Error("--url goes with the notice's text");
+  if (telegram) Object.assign(args, telegramNotice());
   return args;
 }
 

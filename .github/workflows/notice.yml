@@ -1,0 +1,91 @@
+# Publishes or clears one environment's notice, the line across the top of the app
+# (docs/deployment.md, "The notice"), only when run by hand from the Actions tab, from master, with
+# the environment's name typed to confirm: `npm run notice`, without a laptop's AWS credentials.
+#
+# No AWS key is stored here: GitHub's OpenID Connect token is traded for the environment's deployer
+# role, which trusts this repository's jobs in that GitHub environment, run from master, alone, and
+# may put and delete the one file notice.json of the downloads bucket (infra/lib/github.ts).
+# Ask the captain before each run on prod.
+name: Publish the notice
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Whose apps show it
+        type: choice
+        options: [dev, staging, prod]
+        required: true
+      text:
+        description: The notice's text, one line. Empty publishes the Telegram contact (config/contact.json)
+        type: string
+        required: false
+      url:
+        description: The https:// link the text opens (with a text only)
+        type: string
+        required: false
+      clear:
+        description: Remove the notice instead
+        type: boolean
+        default: false
+      confirm:
+        description: Type the environment's name again to confirm
+        type: string
+        required: true
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  notice:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: 10
+    concurrency:
+      group: notice-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      PQ_ENV: ${{ inputs.environment }}
+    steps:
+      - name: Check what is published, and from where
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          REF: ${{ github.ref }}
+        run: |
+          case "$PQ_ENV" in dev|staging|prod) ;; *) echo "::error::No environment \"$PQ_ENV\""; exit 1 ;; esac
+          if [ "$CONFIRM" != "$PQ_ENV" ]; then echo "::error::Type \"$PQ_ENV\" to change $PQ_ENV's notice, not \"$CONFIRM\""; exit 1; fi
+          if [ "$REF" != "refs/heads/master" ]; then echo "::error::Notices come from master, not $REF"; exit 1; fi
+      # Each action at a commit, as in deploy.yml: a tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      # The script's own imports need esbuild: not Electron's binary.
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/prequal-checker-${{ inputs.environment }}-deployer
+          aws-region: ${{ vars.AWS_REGION }}
+      # What was typed reaches the script as arguments, never as a part of this shell's text.
+      - name: Publish or clear the notice
+        env:
+          TEXT: ${{ inputs.text }}
+          LINK: ${{ inputs.url }}
+          CLEAR: ${{ inputs.clear }}
+        run: |
+          if [ "$CLEAR" = "true" ]; then
+            if [ -n "$TEXT$LINK" ]; then echo "::error::Clearing takes no text and no link"; exit 1; fi
+            set -- --clear
+          elif [ -z "$TEXT" ]; then
+            if [ -n "$LINK" ]; then echo "::error::A link goes with a text"; exit 1; fi
+            set -- --telegram
+          elif [ -n "$LINK" ]; then
+            set -- "$TEXT" --url "$LINK"
+          else
+            set -- "$TEXT"
+          fi
+          node scripts/notice.mjs "$PQ_ENV" "$@"

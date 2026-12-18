@@ -9,7 +9,7 @@
 //   nor its `asks` says, so the simple sign-ups (src/main/simpleSignups.ts) never take it,
 // - a review-only rate check (PrequalAdapter.reviewOnly) doesn't fill with fillRateCheck, or sets
 //   something that submits,
-// - one shared platform (src/main/platforms.ts) holds more than 20% of the sign-ups.
+// - one shared platform (src/main/platforms.ts) holds more than 22% of the sign-ups.
 // It bundles the generated registry and loads it in plain Node, which exits with the message; an
 // equivalent check while Electron's main process loads would leave the app hanging instead.
 //

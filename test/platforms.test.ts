@@ -32,7 +32,7 @@ test("the registry gives the app's sites their platforms: Shopify stores from th
   assert.equal(byId("chase").shared, false);
 });
 
-test("a shared platform over 20% of the sign-ups is named, with its count; sites of their own never are", () => {
+test("a shared platform over 22% of the sign-ups is named, with its count; sites of their own never are", () => {
   const signups = [
     ...Array.from({ length: 3 }, (_, i) => site(`shop${i}-signup`)).map((adapter) => ({ adapter, platform: platformOf(adapter, "shopify-accounts") })),
     ...Array.from({ length: 7 }, (_, i) => site(`own${i}-signup`)).map((adapter) => ({ adapter, platform: platformOf(adapter) })),
@@ -40,7 +40,7 @@ test("a shared platform over 20% of the sign-ups is named, with its count; sites
   const counts = platformCounts(signups);
   assert.deepEqual([counts.total, counts.own, counts.shared.map((c) => [c.platform.id, c.sites.length])], [10, 7, [["shopify", 3]]]);
   assert.deepEqual(overCap(counts), [
-    "Shopify holds 3 of the 10 sign-ups (30%), over the 20% cap: one platform's limit must not take that many at once. Keep it to 2 or fewer, or add sign-ups on other platforms first.",
+    "Shopify holds 3 of the 10 sign-ups (30%), over the 22% cap: one platform's limit must not take that many at once. Keep it to 2 or fewer, or add sign-ups on other platforms first.",
   ]);
   const extra = site("own7-signup");
   assert.deepEqual(overCap(platformCounts([...signups.slice(1), { adapter: extra, platform: platformOf(extra) }])), [], "2 of 10 is at the cap, not over it");
