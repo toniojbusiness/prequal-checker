@@ -4,9 +4,9 @@ import type { NoticeView } from "../shared/types";
  * The owner's notice (docs/deployment.md, "The notice"): a line of plain text, and optionally a
  * link, that the app shows across the top of its window, the sign-in screen's too. It is a file on
  * the environment's downloads, `<downloadsUrl>/notice.json`, which `npm run notice` publishes and
- * clears, so changing or removing it needs no release:
+ * clears, so changing or removing it needs no release (src/shared/contact.ts has the Telegram one):
  *
- *   {"text": "Questions or problems? Message me on Telegram: @toniojx", "url": "https://t.me/toniojx"}
+ *   {"text": "Questions or problems? Message me on Telegram: @keionlv", "url": "https://t.me/keionlv"}
  *
  * It is asked for with no credentials of any kind, as the update feed is. A file that is missing,
  * empty or not as above means no notice; a link that isn't https:// is left out, as the app opens

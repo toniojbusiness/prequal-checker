@@ -5,10 +5,11 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
 import { Notices, NOTICE_MAX_TEXT, parseNotice } from "../src/main/notice";
+import { TELEGRAM_NOTICE } from "../src/shared/contact";
 import { noticeKey } from "../src/renderer/notice";
 import type { NoticeView } from "../src/shared/types";
 
-const TELEGRAM = { text: "Questions or problems? Message me on Telegram: @toniojx", url: "https://t.me/toniojx" };
+const TELEGRAM = TELEGRAM_NOTICE;
 
 test("a file with text and an https link is a notice", () => {
   assert.deepEqual(parseNotice(JSON.stringify(TELEGRAM)), TELEGRAM);
@@ -30,7 +31,7 @@ test("the text is one line of plain text, HTML left as it is written", () => {
 });
 
 test("only an https:// link is kept", () => {
-  for (const url of ["http://t.me/toniojx", "javascript:alert(1)", "file:///etc/passwd", "t.me/toniojx", "https://user:pass@t.me/x", 42, ""]) {
+  for (const url of ["http://t.me/keionlv", "javascript:alert(1)", "file:///etc/passwd", "t.me/keionlv", "https://user:pass@t.me/x", 42, ""]) {
     assert.deepEqual(parseNotice(JSON.stringify({ text: "Hi", url })), { text: "Hi", url: null }, String(url));
   }
 });
