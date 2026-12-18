@@ -408,7 +408,7 @@ export default {
 - `fillRateCheck` sets `StepRules.reviewOnly`, which the engine enforces whatever the run says
   (`runGuard` in `stepFiller.ts`): the run's `allowSubmit` and `prequalSubmit` count for nothing, an
   older app's included, and the rules can't make it a sign-up or a quote. It refuses a `next` or
-  `skip` that matches a button that sends or agrees to the check ("Check my rate", "Submit").
+  `skip` that matches a button that sends the check ("Check my rate", "Submit").
 - A real run stops, with the step filled, on the final step or on the first step a test run would
   stop at (the SSN, a box agreeing to a credit check, a button naming the check, credit or
   hard-inquiry wording): it never clicks a button that may send the check. The run ends "ready to
