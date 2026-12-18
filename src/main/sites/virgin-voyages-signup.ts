@@ -1,5 +1,5 @@
 import { DEEP } from "../cdp";
-import { choice, type SiteQuestion } from "../adapters/questions";
+import { choice, leave, type SiteQuestion } from "../adapters/questions";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -23,9 +23,13 @@ const PREPARE = `(() => {
 /**
  * "Virgin Voyages Email Updates", a required choice between "Yes please! I want to receive email
  * updates from Virgin Voyages" and "No, thank you": a sign-up never opts in to marketing, so "No,
- * thank you" is picked, where it used to go to the user on every run.
+ * thank you" is picked, where it used to go to the user on every run. The page draws the choice
+ * as two buttons and keeps a hidden radio input in step with each (ids ending "-input-true" and
+ * "-input-false"), which reads as the same question once more, with no words to pick by: those
+ * are left to the page.
  */
 const QUESTIONS: SiteQuestion[] = [
+  { id: "marketingChoiceInput", ask: [/\breceiveemailnotification-input-/], controls: ["radio"], answer: () => leave() },
   { id: "marketingChoice", ask: [/\bvirgin voyages email updates\b/], controls: ["radio"], answer: () => choice(/^no,? thank you\b/i) },
 ];
 

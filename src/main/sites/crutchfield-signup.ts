@@ -2,6 +2,7 @@ import { handOffIfBlocked } from "../adapters/guards";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 import { declineCookies } from "../adapters/kit/cookieBanner";
+import { withPasswordRule } from "../adapters/kit/password";
 
 const START = "https://www.crutchfield.com/secure/account/login.aspx";
 
@@ -13,10 +14,12 @@ const CHALLENGE = `document.title === "Just a moment..."`;
 
 /**
  * Crutchfield's account menu links "Create" to its login page (/secure/account/login.aspx),
- * whose "CREATE AN ACCOUNT" tab shows the create form: email, a password of at least 8
- * characters and "Re-enter new password", ending in "Submit". No name is asked and there is no
- * terms box or CAPTCHA. The page's footer has an email sign-up form with its own "Submit", kept
- * out by `form`. Every fresh load of the site (9 of 9 while mapping) first shows Cloudflare's
+ * whose "CREATE AN ACCOUNT" tab shows the create form: email, a password of 8 to 25 characters
+ * (its boxes' own pattern, ".{8,25}", cut at 25: a longer saved password was cut and a shorter one
+ * kept "Submit" greyed out, so the boxes went to the user on every run; the first saved password
+ * that fits is typed instead) and "Re-enter new password", ending in "Submit". No name is asked
+ * and there is no terms box or CAPTCHA. The page's footer has an email sign-up form with its own
+ * "Submit", kept out by `form`. Every fresh load of the site (9 of 9 while mapping) first shows Cloudflare's
  * "Performing security verification" page, which passes the browser by itself without asking
  * anything but stays up until the page is loaded again, after which the site answers at an
  * address with a session prefix (/S-.../secure/account/login.aspx). The run's start-page check
@@ -41,7 +44,8 @@ export default {
     // The sign-in tab shows first.
     if (!(await cdp.exists(`${FORM} input[name="NewPassword"]`))) await clickButton(cdp, /^create an account$/i, 30_000);
     await cdp.waitFor(`${FORM} input[name="NewPassword"]`, 15_000);
+    const run = withPasswordRule(ctx, /^.{8,25}$/, "Crutchfield takes only passwords of 8 to 25 characters");
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^submit$/i, signUp: true, form: FORM, maxSteps: 2 });
+    return fillSteps(run, { next: /(?!)/, submit: /^submit$/i, signUp: true, form: FORM, maxSteps: 2 });
   },
 } satisfies SignupAdapter;

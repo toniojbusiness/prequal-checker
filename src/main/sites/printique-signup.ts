@@ -7,11 +7,13 @@ const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
 
 /**
  * "What best describes you?" is a list the page draws itself (Knockout's .login-dropdown and its
- * li items): opened, then "Personal Use/Hobbyist" picked. True when it was.
+ * li items): opened, then "Personal" picked, which read "Personal Use/Hobbyist" until the site
+ * renamed its options (the old wording matched none of them, the list stayed on "Select One" and
+ * "Sign Up" was refused). True when it was.
  */
 const PICK_PERSONAL_USE = `(() => {
   document.querySelector(".login-dropdown")?.click();
-  const item = [...document.querySelectorAll("li.dropdown-list__item")].find((li) => /^personal use\\b/i.test(li.textContent.trim()));
+  const item = [...document.querySelectorAll("li.dropdown-list__item")].find((li) => /^personal\\b/i.test(li.textContent.trim()));
   item?.click();
   return !!item;
 })()`;
@@ -49,7 +51,7 @@ export default {
   async fill(ctx) {
     const { cdp } = ctx;
     await cdp.waitFor("span.login-form-submit", 30_000);
-    if (!(await cdp.evaluate<boolean>(PICK_PERSONAL_USE))) ctx.log(`"What best describes you?" has no "Personal Use/Hobbyist" option`);
+    if (!(await cdp.evaluate<boolean>(PICK_PERSONAL_USE))) ctx.log(`"What best describes you?" has no "Personal" option`);
     const run = withPasswordRule(ctx, PASSWORD_RULE, "Printique takes only passwords of at least 8 characters with a lowercase and a capital letter, a number and a special character");
     // One page, so there is never a button to advance with.
     return fillSteps(run, {

@@ -1,5 +1,13 @@
+import { withPasswordRule } from "../adapters/kit/password";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
+
+/**
+ * The password box's own pattern: 8 or more characters with a number, a lowercase and a capital
+ * letter and one of !@#$%&*. No saved password without one of those marks is typed: the site
+ * turned such a one down once "Create account" was clicked, and the run stopped there.
+ */
+const PASSWORD_RULE = /^(?=.*\d)(?=.*[a-z])(?=.*[!@#$%&*])(?=.*[A-Z]).{8,}$/;
 
 /**
  * New Balance's login page has a "Create account" tab (a link, #register): first and last name,
@@ -25,7 +33,8 @@ export default {
       });
     }
     await ctx.cdp.waitFor(form, 4000);
+    const run = withPasswordRule(ctx, PASSWORD_RULE, "New Balance takes only passwords of 8 or more characters with a number, a lowercase and a capital letter and one of !@#$%&*");
     // One page, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
+    return fillSteps(run, { next: /(?!)/, submit: /^create account$/i, signUp: true, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
