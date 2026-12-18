@@ -109,7 +109,11 @@ export function finishedSummary(run: YoloRun, profile?: string): { title: string
   const left = count("queued") + count("stopped");
   const what = profile ? msg("{@scope} for {profile}", { scope: scopeTitle(run.kind), profile }) : scopeTitle(run.kind);
   const summary = msg("{@what}: {@parts} of {total}.", { what, parts: parts.join(", "), total: run.sites.length });
-  return { title: msg("YOLO run finished"), body: left ? msg("{@summary} Stopped with {left} not run.", { summary, left }) : summary };
+  // Left for the next run, their platform taking no more sign-ups yet (YoloRun.leftFor): not stopped.
+  const body = !left ? summary
+    : run.leftFor ? msg("{@summary} Left {left} for the next run.", { summary, left })
+    : msg("{@summary} Stopped with {left} not run.", { summary, left });
+  return { title: msg("YOLO run finished"), body };
 }
 
 /** Of `runs`, the one that ended last, leaving out test runs and passes over Needs you: or null. */

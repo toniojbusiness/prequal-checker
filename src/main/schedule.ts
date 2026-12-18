@@ -1,4 +1,4 @@
-import { msg } from "../shared/i18n";
+import { msg, msgn } from "../shared/i18n";
 import { renameSync } from "node:fs";
 import path from "node:path";
 import { SITE_SECTIONS, type ProfileRef, type Schedule, type ScheduledPass, type ScheduledRun, type SiteSection, type YoloRun, type YoloSite } from "../shared/types";
@@ -221,8 +221,10 @@ export async function runScheduled(run: ScheduledRun, schedule: Schedule, deps: 
         }
         Object.assign(pass, tallyOf(yolo));
         ended.push({ pass, yolo });
-        // Stopped by itself (the free trial's sign-ups used): the next pass may still run.
-        end(pass, yolo.stoppedFor);
+        // Stopped by itself (the free trial's sign-ups used), or ended with sites left for its next
+        // time, their platform taking none now: the next pass may still run.
+        const left = yolo.sites.filter((s) => s.state === "queued").length;
+        end(pass, yolo.stoppedFor ?? (yolo.leftFor ? msgn(left, "Left {n} site for its next run, as its platform takes no more sign-ups yet.", "Left {n} sites for its next run, as their platform takes no more sign-ups yet.") : undefined));
       }
       ran.push(ended);
       if (ended.some(({ yolo }) => yolo.stopping && !yolo.stoppedFor)) {

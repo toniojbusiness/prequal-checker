@@ -211,6 +211,18 @@ test("a run the free trial stopped by itself says why, and the next pass still r
   assert.equal(run.note, undefined);
 });
 
+test("a run that left sites for the next run, their platform taking none now, says so on its pass, and the next pass still runs", async () => {
+  const run: ScheduledRun = { dueAt: new Date(today(2)).toISOString(), passes: [] };
+  const leftFor = [{ cause: "Koala makes one computer about 4 new accounts per 1 h, and this one has had 4", until: new Date(today(3)).toISOString() }];
+  const d = deps((_p, section) => (section === "signup" ? { ...yoloOf(section, ["done", "queued", "queued"], today(2)), leftFor } : yoloOf(section, ["done"], today(2))));
+  await runScheduled(run, schedule({ sections: ["signup", "simple"] }), d, new AbortController().signal);
+  assert.equal(run.passes[0]!.note, "Left 2 sites for its next run, as their platform takes no more sign-ups yet.");
+  assert.deepEqual([run.passes[0]!.done, run.passes[0]!.failed, run.passes[0]!.needsYou], [1, 0, 0], "left sites are neither failed nor under Needs you");
+  assert.deepEqual(d.calls, ["yolo a signup", "yolo a simple"]);
+  assert.equal(run.note, undefined);
+  assert.deepEqual(d.slept, [], "nothing failed: no retry to wait for");
+});
+
 test("failed sites run again once, RETRY_AFTER_MS after the last failed, each in its profile; those skipped or needing you don't", async () => {
   const run: ScheduledRun = { dueAt: new Date(today(2)).toISOString(), passes: [] };
   const ended = today(2) + 20 * 60_000;

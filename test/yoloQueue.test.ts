@@ -142,22 +142,23 @@ test("counts the sites running on a code-limited platform as codes asked for, so
   assert.ok(overlap(d.ran.find((r) => r.id === "x")!, krogers[0]!), "a site on another platform ran beside them");
 });
 
-test("marks the sites whose platform sends no codes now as waiting, runs the others first, then waits for the platform", async () => {
-  // Shopify opens 300 ms after the queue first asks, and not before a and b have started, as a busy
-  // machine can start them later than that.
-  let openAt: number | undefined;
+/** Sites that each take their own time: `ms[id]`, or 20 ms. */
+const takes = (ms: Record<string, number>) => async (a: Adapter): Promise<Settled> => {
+  await new Promise((resolve) => setTimeout(resolve, ms[a.id] ?? 20));
+  return { state: "done", reason: "Sign-up sent." };
+};
+
+test("a site whose platform sends no codes now is marked waiting, the others run first, and it runs once the platform reopens while they still run", async () => {
+  // Shopify reopens 150 ms into the run, while b (400 ms) still runs.
+  const t0 = Date.now();
   const sites = [site("shop", ["shop.com"], "shopify"), site("a"), site("b")];
   const run = newRun(sites);
   const waits: string[] = [];
   const d = deps(sites, {
-    ms: 30,
-    quota: (a) => {
-      if (a.platform !== "shopify") return { open: true };
-      openAt ??= Date.now() + 300;
-      return Date.now() < openAt || d.ran.length < 2 ? { open: false, until: Math.max(openAt, Date.now() + 50), reason: "Shopify sends one address about 5 codes per 65 min" } : { open: true };
-    },
+    outcome: takes({ b: 400 }),
+    quota: (a) => (a.platform === "shopify" && Date.now() < t0 + 150 ? { open: false, until: t0 + 150, reason: "Shopify sends one address about 4 codes per 65 min, and this one has had 4, so its sites wait until 1:00 PM." } : { open: true }),
     publish: (r) => {
-      if (r.waiting?.limit) waits.push(r.waiting.reason);
+      if (r.waiting) waits.push(r.waiting.reason);
     },
   });
   const seen: Array<string | undefined> = [];
@@ -169,43 +170,174 @@ test("marks the sites whose platform sends no codes now as waiting, runs the oth
   await runQueue(run, d);
   assert.deepEqual(d.ran.map((r) => r.id), ["a", "b", "shop"]);
   assert.match(seen[0] ?? "", /^Waits for shopify to send this address codes again, about /);
-  assert.ok(d.ran[2]!.start >= 280, "shop waited for its platform");
+  assert.ok(d.ran[2]!.start >= 140, "shop had its turn only once its platform reopened");
+  assert.equal(run.sites[0]!.state, "done");
   assert.equal(run.sites[0]!.deferred, undefined, "no longer marked waiting once it ran");
-  assert.ok(waits.some((w) => /^The site left waits for its platform: Shopify sends/.test(w)));
-  openAt = 0;
+  assert.equal(run.leftFor, undefined);
+  assert.deepEqual(waits, [], "the queue itself never waited");
 });
 
-test("a site its platform refused goes back in the queue, waiting for the platform, and runs again once it reopens", async () => {
-  // BigCommerce reopens 200 ms after it refused, and not before the site has been shown waiting for
-  // it, as a busy machine can take longer than that to look again.
+test("a run never waits for a platform's limit: once only its sites are left and none runs, it ends, leaving them queued and saying how many and why", async () => {
+  // Koala makes no more accounts for an hour: as the released app's wait of 25 minutes and more.
+  const until = Date.now() + 60 * 60_000;
+  const cause = "Koala makes one computer about 4 new accounts per 1 h, and this one has had 4";
+  const reason = `${cause}, so its sites wait until 1:00 PM.`;
+  const leftFor = [{ cause, until: new Date(until).toISOString() }];
+  const sites = [site("k1", undefined, "koala"), site("a"), site("k2", undefined, "koala"), site("b"), site("k3", undefined, "koala")];
+  const run = newRun(sites);
+  const waits: string[] = [];
+  let waited = 0;
+  const lines: string[] = [];
+  const d = deps(sites, {
+    ms: 30,
+    quota: (a) => (a.platform === "koala" ? { open: false, until, reason, cause, accounts: true, computer: true } : { open: true }),
+    publish: (r) => {
+      if (r.waiting) waits.push(r.waiting.reason);
+    },
+    onWait: (end) => {
+      if (end) waited++;
+    },
+    log: (line) => lines.push(line),
+  });
+  const t0 = Date.now();
+  await runQueue(run, d);
+  assert.ok(Date.now() - t0 < 1000, `ended at once, not at the platform's time (${Date.now() - t0} ms)`);
+  assert.deepEqual(d.ran.map((r) => r.id).sort(), ["a", "b"], "what the limit allows ran");
+  assert.deepEqual(run.leftFor, leftFor, "why, and until when: its platform's limit");
+  assert.ok(run.endedAt, "the run ended");
+  assert.equal(run.stopping, false, "by itself: not stopped");
+  assert.equal(run.waiting, undefined);
+  assert.deepEqual([waits, waited], [[], 0], "no wait was ever shown or offered to end");
+  // Left as they were: queued and marked with their platform's wait, for the next run or a Continue. Not failed, nor under Needs you.
+  const left = run.sites.filter((s) => s.id.startsWith("k"));
+  assert.deepEqual(left.map((s) => [s.state, s.need, s.startedAt, s.endedAt]), [["queued", undefined, undefined, undefined], ["queued", undefined, undefined, undefined], ["queued", undefined, undefined, undefined]]);
+  assert.ok(left.every((s) => /^Waits for koala to make new accounts on this computer again, about /.test(s.deferred?.reason ?? "")));
+  assert.deepEqual(yoloLeft(run).map((s) => s.id), ["k1", "k2", "k3"], "a Continue takes them");
+  assert.ok(lines.some((line) => line === `YOLO left 3 for the next run: ${reason}`), lines.join(" | "));
+  // A run of nothing but its sites: it starts none, and ends at once the same way. A limit that says no cause is told by its reason.
+  const one = newRun([sites[0]!]);
+  const none = deps([sites[0]!], { quota: () => ({ open: false, until, reason, accounts: true, computer: true }) });
+  await runQueue(one, none);
+  assert.deepEqual([none.ran.length, one.leftFor, !!one.endedAt], [0, [{ cause: reason.slice(0, -1), until: leftFor[0]!.until }], true]);
+  // Continued while the platform still refuses: it ends again at once, with the same line; once it reopens, they run and nothing is left.
+  let open = false;
+  const again = deps(sites, { ms: 10, quota: (a) => (a.platform === "koala" && !open ? { open: false, until, reason, cause, accounts: true, computer: true } : { open: true }) });
+  await runQueue(run, again);
+  assert.deepEqual([again.ran.length, run.leftFor], [0, leftFor]);
+  open = true;
+  await runQueue(run, again);
+  assert.deepEqual([again.ran.map((r) => r.id).sort(), run.leftFor, yoloLeft(run).length], [["k1", "k2", "k3"], undefined, 0]);
+});
+
+test("sites left for the next run on several platforms: each platform's reason once, the one that reopens soonest first", async () => {
+  const now = Date.now();
+  const sites = [site("s1", ["s1.com"], "shopify"), site("s2", ["s2.com"], "shopify"), site("big", undefined, "bigcommerce"), site("a")];
+  const run = newRun(sites);
+  const d = deps(sites, {
+    ms: 10,
+    quota: (a) => (a.platform === "shopify" ? { open: false, until: now + 50 * 60_000, reason: "Shopify is out until 1:50 PM.", cause: "Shopify is out" }
+      : a.platform === "bigcommerce" ? { open: false, until: now + 20 * 60_000, reason: "BigCommerce is out until 1:20 PM.", cause: "BigCommerce is out", accounts: true } : { open: true }),
+  });
+  await runQueue(run, d);
+  assert.deepEqual(d.ran.map((r) => r.id), ["a"]);
+  assert.deepEqual(run.leftFor, [{ cause: "BigCommerce is out", until: new Date(now + 20 * 60_000).toISOString() }, { cause: "Shopify is out", until: new Date(now + 50 * 60_000).toISOString() }]);
+  assert.equal(yoloLeft(run).length, 3);
+});
+
+test("a platform's spacing of seconds between its sites is waited out, not ended on: every site runs, spaced", async () => {
+  // Nothing but one platform's sites, each a moment long: between two of them only its spacing is left to wait for.
+  const sites = ["w1", "w2", "w3"].map((id) => site(id, undefined, "workstand"));
+  const run = newRun(sites);
+  const d = deps(sites, { ms: 10, platformSpacingMs: 150 });
+  await runQueue(run, d);
+  assert.deepEqual(d.ran.map((r) => r.id), ["w1", "w2", "w3"]);
+  for (let i = 1; i < d.ran.length; i++) assert.ok(d.ran[i]!.start - d.ran[i - 1]!.start >= 140, `started ${d.ran[i]!.start - d.ran[i - 1]!.start} ms after the one before`);
+  assert.ok(run.sites.every((s) => s.state === "done"));
+  assert.equal(run.leftFor, undefined);
+});
+
+test("before it leaves sites for the next run, a run still runs its failed sites once more, and a platform that reopens meanwhile has its sites run", async () => {
+  // Shopify reopens during the wait before the failed site's one more run.
+  const t0 = Date.now();
+  const sites = [site("shop", ["shop.com"], "shopify"), site("flaky")];
+  const run = newRun(sites);
+  let tries = 0;
+  const d = deps(sites, {
+    quota: (a) => (a.platform === "shopify" && Date.now() < t0 + 100 ? { open: false, until: t0 + 100, reason: "Shopify is out." } : { open: true }),
+    outcome: async (a) => (a.id === "flaky" && ++tries === 1 ? { state: "failed", reason: "Timed out" } : { state: "done", reason: "Sign-up sent." }),
+  });
+  d.retryAfterMs = 200;
+  await runQueue(run, d);
+  assert.deepEqual(run.sites.map((s) => [s.id, s.state, !!s.retried]), [["shop", "done", false], ["flaky", "done", true]]);
+  assert.equal(run.leftFor, undefined);
+  // The platform still closed after the retry: the failed site has had its second run, and the rest is left.
+  const closed = newRun(sites);
+  tries = 0;
+  const shut = Date.now() + 60 * 60_000;
+  const c = deps(sites, {
+    quota: (a) => (a.platform === "shopify" ? { open: false, until: shut, reason: "Shopify is out." } : { open: true }),
+    outcome: async (): Promise<Settled> => ({ state: "failed", reason: "Timed out" }),
+  });
+  c.retryAfterMs = 50;
+  await runQueue(closed, c);
+  assert.deepEqual(c.ran.map((r) => r.id), ["flaky", "flaky"]);
+  assert.deepEqual(closed.leftFor, [{ cause: "Shopify is out", until: new Date(shut).toISOString() }]);
+  assert.deepEqual(closed.sites.map((s) => s.state), ["queued", "failed"]);
+});
+
+test("a site its platform refused goes back in the queue, waiting for the platform, and runs again if it reopens while other sites still run", async () => {
+  // BigCommerce reopens 150 ms after it refused, while a (500 ms) still runs.
   let openAt = 0;
-  let shown = false;
   const sites = [site("big", undefined, "bigcommerce"), site("a")];
   const run = newRun(sites);
   const refusedBefore: boolean[] = [];
   const d = deps(sites, {
-    quota: (a) => (a.platform === "bigcommerce" && openAt && (Date.now() < openAt || !shown) ? { open: false, until: Math.max(openAt, Date.now() + 50), reason: "BigCommerce stopped making this address new accounts", accounts: true } : { open: true }),
+    quota: (a) => (a.platform === "bigcommerce" && openAt && Date.now() < openAt ? { open: false, until: openAt, reason: "BigCommerce stopped making this address new accounts", accounts: true } : { open: true }),
   });
   d.runSite = async (a, _lane, entry) => {
-    if (a.id !== "big") return { state: "done", reason: "Sign-up sent." };
+    if (a.id !== "big") {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return { state: "done", reason: "Sign-up sent." };
+    }
     refusedBefore.push(!!entry.platformRefused);
     if (entry.platformRefused) return { state: "done", reason: "Sign-up sent." };
-    openAt = Date.now() + 200;
+    openAt = Date.now() + 150;
     const until = new Date(openAt).toISOString();
     return { state: "queued", reason: "BigCommerce didn't make the account", deferred: { until, reason: "BigCommerce didn't make the account" } };
   };
   const deferred: Array<string | undefined> = [];
   d.publish = (r) => {
     if (r.sites[0]!.state === "queued" && r.sites[0]!.platformRefused) deferred.push(r.sites[0]!.deferred?.reason);
-    shown ||= deferred.some((reason) => reason?.startsWith("Waits for bigcommerce"));
   };
-  const t0 = Date.now();
   await runQueue(run, d);
   assert.deepEqual(refusedBefore, [false, true], "run again once, told it was refused before");
-  assert.ok(Date.now() - t0 >= 190, "waited for the platform to reopen");
   assert.ok(deferred.some((r) => r && /^Waits for bigcommerce to make this address new accounts again, about /.test(r)), `shown waiting: ${deferred.join(" | ")}`);
   assert.equal(run.sites[0]!.state, "done");
   assert.equal(run.sites[0]!.deferred, undefined);
+  assert.equal(run.leftFor, undefined);
+});
+
+test("a site its platform refused is left for the next run when nothing else is left to run, still marked as refused once", async () => {
+  const until = Date.now() + 2 * 60 * 60_000;
+  let refused = false;
+  const sites = [site("campus", undefined, "campushub"), site("a")];
+  const run = newRun(sites);
+  const d = deps(sites, {
+    quota: (a) => (a.platform === "campushub" && refused ? { open: false, until, reason: "CampusHub stopped making new accounts on this computer at 11:00 AM (2 times in a row), so its sites wait until 1:00 PM.", accounts: true, computer: true } : { open: true }),
+  });
+  let tries = 0;
+  d.runSite = async (a) => {
+    if (a.id !== "campus") return { state: "done", reason: "Sign-up sent." };
+    tries++;
+    refused = true;
+    return { state: "queued", reason: "CampusHub didn't make the account", deferred: { until: new Date(until).toISOString(), reason: "CampusHub didn't make the account" } };
+  };
+  const t0 = Date.now();
+  await runQueue(run, d);
+  assert.ok(Date.now() - t0 < 1000, "ended at once");
+  assert.equal(tries, 1, "not asked again while it refuses");
+  assert.deepEqual([run.sites[0]!.state, run.sites[0]!.platformRefused, run.sites[0]!.need], ["queued", true, undefined]);
+  assert.deepEqual(run.leftFor, [{ cause: "CampusHub stopped making new accounts on this computer at 11:00 AM (2 times in a row), so its sites wait until 1:00 PM", until: new Date(until).toISOString() }]);
 });
 
 test("a run the user started runs its failed sites once more at its end, after the retry wait, but not permanent failures nor skipped sites", async () => {
@@ -432,8 +564,9 @@ test("the next step holds back a site only for those running, and marks one its 
   assert.deepEqual(await nextStep(run, [running], d), { wait: "running" });
   assert.equal(run.sites[0]!.deferred, undefined, "held back by the site running, not waiting for codes");
   assert.match(run.sites[1]!.deferred?.reason ?? "", /^Waits for shopify /);
-  const step = await nextStep(newRun([shop]), [], d);
+  const step = await nextStep(newRun([shop, shop]), [], d);
   assert.ok("wait" in step && step.wait === "codes" && step.reason === "Shopify is out");
+  assert.deepEqual("waits" in step && step.waits.map((w) => [w.reason, w.cause]), [["Shopify is out", "Shopify is out"]], "a platform once, however many of its sites wait");
 });
 
 test("the next step counts a platform's sites running in other profiles' queues too, for a limit per computer, and says its sites wait for this computer", async () => {

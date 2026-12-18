@@ -522,7 +522,9 @@ export interface YoloSite {
   account?: "existing";
   /**
    * Queued, but left for later: its platform won't send the address another code yet
-   * (src/main/codeQuota.ts). Until when, ISO, and why.
+   * (src/main/codeQuota.ts). Until when, ISO, and why. It runs later in the run if the platform
+   * does before the run's other sites are through, and is left for the next run if not
+   * (YoloRun.leftFor).
    */
   deferred?: { until: string; reason: string };
   /** Run again, once, by its scheduled run after it failed. */
@@ -558,6 +560,14 @@ export interface YoloRun {
   stopping: boolean;
   /** Why the queue stopped by itself, its sites left queued for Continue: the free trial's sign-ups used. */
   stoppedFor?: string;
+  /**
+   * It ended by itself with sites still queued, which the next run or a Continue takes: each is on
+   * a platform that won't send the address another code, or make it another account, yet
+   * (YoloSite.deferred), and a run never waits for a platform. Each such platform once, the one
+   * that reopens soonest first: why it takes none now (QuotaState.cause, a message) and until
+   * when, ISO.
+   */
+  leftFor?: Array<{ cause: string; until: string }>;
   /** The app closed before the run ended. */
   interrupted?: boolean;
   /** ISO time it was last continued after a stop or the app closing. */
@@ -579,10 +589,10 @@ export interface YoloRun {
    */
   attended?: boolean;
   /**
-   * The queue is waiting before its next site, as a site showed a bot wall, or (`limit`) as every
-   * site left is on a platform that won't send the address another code yet: until when, and why.
+   * The queue is waiting before its next site, as a site showed a bot wall, or before its failed
+   * sites run once more: until when, and why. Never for a platform's limit (leftFor).
    */
-  waiting?: { until: string; reason: string; limit?: boolean };
+  waiting?: { until: string; reason: string };
   sites: YoloSite[];
 }
 

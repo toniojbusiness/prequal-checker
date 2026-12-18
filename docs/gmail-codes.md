@@ -186,9 +186,16 @@ the code reached Gmail, never came, or couldn't be told (a test run, Gmail not c
 
 A YOLO run, or a pass over Needs you, then leaves a site whose platform won't send the address
 another code yet, shows it as waiting with why, and runs the next site on another platform in its
-place. Once only such sites are left, it waits until the first platform sends codes again (only
-Stop ends that wait early) and goes on; the confirmation says how many will wait. A single Run
-goes ahead, saying its code may not come.
+place, so the site has its turn if the platform sends codes again while others still run. A run
+never waits for a platform: once only such sites are left and none is running, it ends (after its
+late emails and its failed sites' one more run, as at any end), leaving them queued, and its
+summary says how many are left for the next run and why, with each platform's limit and when its
+sites can run again (`YoloRun.leftFor`, `src/main/yoloQueue.ts`). They are not failed and not
+under Needs you: the next run takes them, a scheduled run's at its next time, or **Continue**
+does. The same holds for a platform that limits new accounts (BigCommerce, Koala) or refuses them
+for a while (CampusHub). The confirmation says which sites may be left so. A run charged on
+OneProfile Run that starts no site at all is refunded. A single Run goes ahead, saying its code
+may not come.
 
 - **Known limits** (`KNOWN_LIMITS` in `src/main/codeQuota.ts`): Shopify, 4 codes per address per
   65 minutes (it sends 5, but the 5th of a quick run of them was answered "Page temporarily

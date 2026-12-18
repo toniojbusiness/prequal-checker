@@ -2145,13 +2145,14 @@ function renderConfirm(): void {
       parts.push(ticked.includes(active) ? t("{profile}'s first site shows in the panel. The others run unseen beside it.", { profile: profileName(active) }) : t("They run unseen, beside the panel."));
     } else if (lead !== active) parts.push(t("Its sites run beside the panel, unseen, in its own browser storage."));
     else if (parallel > 1) parts.push(t("The first shows in the panel, and the others run unseen beside it. The same site never runs twice at once."));
-    // Sites whose platform won't send your address another code yet go last, once it does.
+    // Sites whose platform takes no more sign-ups yet (its codes, or its new accounts) run only if
+    // it does before the run's other sites are through: a run never waits for a platform.
     const waiting = resume || several ? [] : plan.waiting ?? [];
     const allWait = waiting.reduce((n, w) => n + w.count, 0) === count;
     for (const { platform, count: n, until } of waiting) {
       parts.push(allWait
-        ? tn(n, "{n} {platform} site waits until {platform} sends your address codes again, about {time}.", "{n} {platform} sites wait until {platform} sends your address codes again, about {time}.", { platform, time: timeOf(until) })
-        : tn(n, "{n} {platform} site waits until {platform} sends your address codes again, about {time}. The others run first.", "{n} {platform} sites wait until {platform} sends your address codes again, about {time}. The others run first.", { platform, time: timeOf(until) }));
+        ? tn(n, "{platform} allows no more sign-ups until about {time}, so this run leaves its {n} site for the next run.", "{platform} allows no more sign-ups until about {time}, so this run leaves its {n} sites for the next run.", { platform, time: timeOf(until) })
+        : tn(n, "{platform} allows no more sign-ups until about {time}. Its {n} site runs if that comes before this run ends, and is left for the next run if not.", "{platform} allows no more sign-ups until about {time}. Its {n} sites run if that comes before this run ends, and are left for the next run if not.", { platform, time: timeOf(until) }));
     }
   }
   // The pick between the section shown and every section, each with its sites, for a new run.
@@ -2300,7 +2301,7 @@ function clockOf(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/** The wait before a YOLO run's next site, counting down; one for a platform's codes ends only with Stop. */
+/** The wait before a YOLO run's next site, counting down: after a bot wall, or before its failed sites run once more. */
 function renderWait(): void {
   // A run of several profiles: the first of its parts waiting, as Go on now ends each one's wait.
   const waiting = [...Object.values(yoloRuns), ...(pass ? [pass] : []), ...(group?.parts.map((part) => part.run) ?? [])].find((run) => isGoing(run) && run.waiting)?.waiting;
@@ -2309,8 +2310,6 @@ function renderWait(): void {
   const left = Date.parse(waiting.until) - Date.now();
   $("yolo-wait-time").textContent = left <= 0 ? t("Next site starting.") : left > 60 * 60_000 ? t("Next site at {time}.", { time: timeOf(waiting.until) }) : t("Next site in {clock}.", { clock: clockOf(left) });
   $("yolo-wait-reason").textContent = localize(waiting.reason);
-  // Going on sooner would ask a platform for a code it won't send.
-  $("yolo-wait-end").hidden = !!waiting.limit;
 }
 
 /** A queued site waiting for its platform to send codes again, while it still waits. */
@@ -2378,12 +2377,15 @@ function summaryOf(run: YoloRun): string {
   const going = isGoing(run);
   const count = (state: YoloState) => run.sites.filter((s) => s.state === state).length;
   const began = run.retriedAt ? t("Failed sites retried {when}", { when: timeOf(run.retriedAt) }) : run.resumedAt ? t("Continued {when}", { when: timeOf(run.resumedAt) }) : t("Started {when}", { when: timeOf(run.startedAt) });
+  // Ended by itself with sites left for the next run, their platform taking none now: finished, not
+  // stopped, and its last line says how many it left and why, so they aren't counted as queued too.
+  const leftFor = !going && !run.interrupted && run.leftFor?.length ? run.leftFor : null;
   const ended = going ? began
     : run.interrupted ? t("{began}; the app closed before it ended", { began })
-    : count("queued") ? t("Stopped {when}", { when: timeOf(run.endedAt!) }) : t("Finished {when}", { when: timeOf(run.endedAt!) });
+    : count("queued") && !leftFor ? t("Stopped {when}", { when: timeOf(run.endedAt!) }) : t("Finished {when}", { when: timeOf(run.endedAt!) });
   // Queued sites waiting for their platform's codes or new accounts are counted as such, not as queued.
-  const deferred = run.sites.filter((s) => deferredOf(s)).length;
-  const counted = (state: YoloState) => count(state) - (state === "queued" ? deferred : 0);
+  const deferred = leftFor ? 0 : run.sites.filter((s) => deferredOf(s)).length;
+  const counted = (state: YoloState) => (state === "queued" && leftFor ? 0 : count(state) - (state === "queued" ? deferred : 0));
   // While it goes on, the progress over it counts the running, done, needing and failed sites, and those left.
   const inProgress: readonly YoloState[] = going ? ["running", "done", "needs-user", "failed", "queued"] : [];
   const tally = (["running", "done", "needs-user", "failed", "skipped", "stopped", "queued"] as const)
@@ -2396,7 +2398,11 @@ function summaryOf(run: YoloRun): string {
   if (run.skipped) tally.push(tn(run.skipped, "{n} skipped as done", "{n} skipped as done"));
   // Stopped by itself (the free trial's sign-ups used): why, after the tally.
   const summary = joinTally([ended, ...tally]);
-  return !going && run.stoppedFor ? t("{summary}. {why}", { summary, why: localize(run.stoppedFor) }) : summary;
+  const left = count("queued");
+  const why = !going && run.stoppedFor ? localize(run.stoppedFor)
+    : leftFor ? leftFor.reduce((said, { cause, until }) => t("{said} {cause}, so its sites can run again from about {time}.", { said, cause: localize(cause), time: timeOf(until) }), tn(left, "The site left is for the next run.", "The {n} sites left are for the next run."))
+    : "";
+  return why ? t("{summary}. {why}", { summary, why }) : summary;
 }
 
 /** The sites `run` left under Needs you that still need the profile in use, by its ledger: Mark them done's. */
@@ -2699,7 +2705,9 @@ function overviewSection(section: SiteSection, why: string): HTMLElement {
     // One plain sentence, led by where the run stands; a run with no sites says nothing.
     const [lead, rest] = going ? [t("Running"), tn(total, "{tried} of {n} site tried, {done} done.", "{tried} of {n} sites tried, {done} done.", { tried, done })]
       : run.interrupted ? [t("Started {when}", { when: timeOf(run.resumedAt ?? run.startedAt) }), t("{done} of {total} done before the app closed.", { done, total })]
-      : [left ? t("Stopped {when}", { when: timeOf(run.endedAt!) }) : t("Finished {when}", { when: timeOf(run.endedAt!) }), left ? t("{done} of {total} done, {left} not run yet.", { done, total, left }) : t("{done} of {total} done.", { done, total })];
+      // Ended by itself with sites left for the next run, their platform taking none now (YoloRun.leftFor): finished, not stopped.
+      : [left && !run.leftFor ? t("Stopped {when}", { when: timeOf(run.endedAt!) }) : t("Finished {when}", { when: timeOf(run.endedAt!) }),
+        !left ? t("{done} of {total} done.", { done, total }) : run.leftFor ? t("{done} of {total} done, {left} left for the next run.", { done, total, left }) : t("{done} of {total} done, {left} not run yet.", { done, total, left })];
     if (total) children.push(h("p", { className: "ov-yolo" }, h("strong", { textContent: run.test ? t("{status} (test): ", { status: lead }) : t("{status}: ", { status: lead }) }), rest));
     if (left && !going) {
       actions.push(action("secondary", [t("Continue the {count} left", { count: left })], "resume", () => {
