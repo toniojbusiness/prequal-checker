@@ -1,5 +1,17 @@
-import { fillSteps } from "../../adapters/stepFiller";
+import { fillSteps, type StepRules } from "../../adapters/stepFiller";
 import type { PrequalAdapter } from "../../adapters/types";
+import { followLink } from "../../adapters/kit/links";
+
+/** The page's own soft-pull wording, where filling starts and on its terms. */
+const SOFT_PULL_PHRASES = ["will not impact your credit score", "won't impact your credit score"];
+
+/** How the pre-qualification is filled: an intro page, four numbered steps, a review page, then the terms. */
+const RULES: StepRules = {
+  // The review page moves on to the terms, which is not a submit.
+  next: /^continue( to (the )?terms\b.*)?$/i,
+  submit: /check if i(['’]m)? pre-?qualif|see if i pre-?qualif|submit/i,
+  maxSteps: 10, // intro, 4 steps, review, terms
+};
 
 /**
  * Citi Retail Services' store and co-brand card pre-qualifications, on one application page
@@ -16,13 +28,28 @@ export function citiRetailPrequal(id: string, name: string, card: string, siteId
     name,
     startUrl: `https://citiretailservices.citibankonline.com/apply/${card}?app=UNSOL&siteId=${siteId}&sc=${sc}`,
     allowedDomains: ["citibankonline.com"],
-    softPullPhrases: ["will not impact your credit score", "won't impact your credit score"],
-    fill: (ctx) =>
-      fillSteps(ctx, {
-        // The review page moves on to the terms, which is not a submit.
-        next: /^continue( to (the )?terms\b.*)?$/i,
-        submit: /check if i(['’]m)? pre-?qualif|see if i pre-?qualif|submit/i,
-        maxSteps: 10, // intro, 4 steps, review, terms
-      }),
+    softPullPhrases: SOFT_PULL_PHRASES,
+    fill: (ctx) => fillSteps(ctx, RULES),
+  };
+}
+
+/**
+ * The same pre-qualification for a store whose own page builds the link to it, its codes
+ * included (Macy's "Check if I prequalify"): the run opens the store's `page`, on `storeDomain`,
+ * and opens the address of its link reading `link`, the pre-qualification on Citi's page, in the
+ * panel. Never the page's "Apply" link, which is the full application. `phrases` is the store
+ * page's own soft-pull wording beside that link, where the run starts.
+ */
+export function citiRetailPrequalFrom(id: string, name: string, page: string, storeDomain: string, link: RegExp, phrases: string[]): PrequalAdapter {
+  return {
+    id,
+    name,
+    startUrl: page,
+    allowedDomains: [storeDomain, "citibankonline.com"],
+    softPullPhrases: [...phrases, ...SOFT_PULL_PHRASES],
+    async fill(ctx) {
+      await followLink(ctx.cdp, link, /(^|\.)citibankonline\.com$/);
+      return fillSteps(ctx, RULES);
+    },
   };
 }
