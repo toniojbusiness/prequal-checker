@@ -19,13 +19,13 @@ interface Found {
 const UP_TO = /\b(up to|as much as|as high as|a maximum of|maximum of|no more than)\s*$/i;
 const FROM = /\b(as low as|starting at|starting from|start at|starts at|from|at least|a minimum of|minimum of)\s*$/i;
 /** Between a range's two ends: "$1,000 - $5,000", "19.99% to 29.99%". */
-const RANGE = /^\s*(-|–|—|to|through)\s*$/i;
+const RANGE = /^\s*(-|–|\u2014|to|through)\s*$/i;
 const BETWEEN = /\bbetween\s*$/i;
 
 /** A dollar amount as sites write one: "$3,000", "$ 3,000.00", "$500". Not "$5K" or "$1.5 million". */
 const DOLLARS = /\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})?(?!\d|,\d|\.\d|\s?(?:[kKmM]\b|thousand|million))/g;
 /** A percentage: "24.99%", "24.99 %", and a range whose first end has no sign, "19.99 - 29.99%". */
-const PERCENT = /(?<![\d.,$])(?:(\d{1,2}(?:\.\d{1,3})?)\s*(?:-|–|—|to)\s*)?(\d{1,2}(?:\.\d{1,3})?)\s?%/g;
+const PERCENT = /(?<![\d.,$])(?:(\d{1,2}(?:\.\d{1,3})?)\s*(?:-|–|\u2014|to)\s*)?(\d{1,2}(?:\.\d{1,3})?)\s?%/g;
 
 /**
  * The figures `sentence` states in dollars or in percent, in its order: two joined as a range
