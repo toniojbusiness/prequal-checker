@@ -1,3 +1,4 @@
+import { enterEmail } from "../adapters/kit/emailFirst";
 import { choice, stateName, text, type SiteQuestion } from "../adapters/questions";
 import { fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
@@ -12,8 +13,11 @@ const QUESTIONS: SiteQuestion[] = [
 ];
 
 /**
- * JoJo Maman Bébé's own US account site: title, first and last name, email, password, phone and
- * address, and an email box, unticked; "Register My Account" makes it.
+ * JoJo Maman Bébé's own US account site. Since December 2026 its register address opens on the
+ * email ("Enter your email address to continue", "We'll check if you already have an account");
+ * after Continue a new email gets "Quick Secure Sign Up" ("Looks like you don't have an account
+ * with this email address"): title, first and last name, phone, address and password; "Register
+ * My Account" makes it. A known email gets its sign-in instead.
  */
 export default {
   kind: "signup",
@@ -22,6 +26,17 @@ export default {
   startUrl: "https://account.jojomamanbebe.com/us/en/CustomerRegistration",
   allowedDomains: ["jojomamanbebe.com"],
   async fill(ctx) {
+    const email = await enterEmail(ctx, {
+      email: "input#EmailOrAccountNumber",
+      button: /^continue$/i,
+      newEmail: /\bdon['’]t have an account with this e-?mail\b|\bquick secure sign up\b/i,
+      // The email page never says "password"; the create form does, and is told first.
+      knownEmail: /\bwelcome back\b|\bpassword\b/i,
+    });
+    if (email === "existing-account") {
+      ctx.log("JoJo Maman Bébé already has an account for this email, so there is nothing to create");
+      return "existing-account";
+    }
     await ctx.cdp.waitFor('form#register_form input#Password', 30_000);
     // One page, so there is never a button to advance with.
     return fillSteps(ctx, { next: /(?!)/, submit: /^register my account$/i, signUp: true, questions: QUESTIONS, form: 'form#register_form', maxSteps: 2 });

@@ -1,4 +1,4 @@
-import { workstandSignup } from "./families/workstand";
+import { workstandStorefrontSignup } from "./families/workstand";
 
-/** Colonial Bicycle Company (bike shop, Portsmouth, NH), on Workstand. */
-export default workstandSignup("colonialbicycle-signup", "Colonial Bicycle Company", "colonialbicycle.com");
+/** Colonial Bicycle Company (bike shop, Portsmouth, NH), on Workstand's newer storefront. */
+export default workstandStorefrontSignup("colonialbicycle-signup", "Colonial Bicycle Company", "colonialbicycle.com");
