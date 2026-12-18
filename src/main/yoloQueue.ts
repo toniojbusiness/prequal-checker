@@ -46,6 +46,7 @@ export interface Settled {
   /**
    * Its platform refused the account, and makes the address no new ones until `until` (ISO): the
    * site goes back in the queue, waiting for it (YoloSite.deferred), rather than under Needs you.
+   * It runs again in this run only if the platform reopens while other sites still run.
    */
   deferred?: { until: string; reason: string };
 }
@@ -200,11 +201,24 @@ export function sendersOverlap(a: readonly string[], b: readonly string[]): bool
   }));
 }
 
-/** What the queue does next: start an entry, wait for a running site to end, or wait for a platform's codes or new accounts. */
+/** A platform that takes none of a queue's sites now: until when (ms), and why, with until when (`reason`) and without (`cause`). */
+export interface PlatformWait {
+  until: number;
+  reason: string;
+  cause: string;
+}
+
+/**
+ * What the queue does next: start an entry, wait for a running site to end or a platform's
+ * spacing, or ("codes") nothing: every entry that isn't held back by a running site is on a
+ * platform that sends the address no code, or makes it no account, yet. `until` and `reason` are
+ * the platform's that reopens soonest, and `waits` each such platform's, once, soonest first, with
+ * its limit alone (`cause`, QuotaState.cause).
+ */
 export type NextStep =
   | { start: YoloSite; adapter: Adapter | null }
   | { wait: "running" }
-  | { wait: "codes"; until: number; reason: string }
+  | { wait: "codes"; until: number; reason: string; waits: PlatformWait[] }
   | { wait: "spaced"; until: number }
   | { wait: "none" };
 
@@ -222,7 +236,8 @@ export type NextStep =
 export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], deps: Pick<QueueDeps<L>, "adapter" | "platformOf" | "quota"> & Partial<Pick<QueueDeps<L>, "platformSpacingMs">>, platformStarts: ReadonlyMap<string, number> = new Map(), elsewhere: readonly Adapter[] = []): Promise<NextStep> {
   const queued = run.sites.filter((s) => s.state === "queued");
   if (!queued.length) return { wait: "none" };
-  let soonest: { until: number; reason: string } | null = null;
+  /** Each platform that won't take a site of the queue now: until when, and why. */
+  const closed = new Map<string, PlatformWait>();
   let spaced = Infinity;
   let held = false;
   for (const entry of queued) {
@@ -250,7 +265,7 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
         : alone.accounts ? msg("Waits for {platform} to make this address new accounts again, about {time}.", params)
         : msg("Waits for {platform} to send this address codes again, about {time}.", params);
       entry.deferred = { until: new Date(alone.until).toISOString(), reason };
-      if (!soonest || alone.until < soonest.until) soonest = alone;
+      if (!closed.has(platform.id)) closed.set(platform.id, { until: alone.until, reason: alone.reason, cause: alone.cause ?? alone.reason.replace(/\.$/, "") });
       continue;
     }
     const pending = running.filter((a) => deps.platformOf(a).id === platform.id).length;
@@ -262,8 +277,9 @@ export async function nextStep<L>(run: YoloRun, running: readonly Adapter[], dep
     return { start: entry, adapter };
   }
   if (spaced < Infinity) return { wait: "spaced", until: spaced };
-  if (held || !soonest) return { wait: "running" };
-  return { wait: "codes", ...soonest };
+  const waits = [...closed.values()].sort((a, b) => a.until - b.until);
+  if (held || !waits.length) return { wait: "running" };
+  return { wait: "codes", until: waits[0]!.until, reason: waits[0]!.reason, waits };
 }
 
 /**
@@ -387,8 +403,11 @@ export class QueueGroup {
  * after the last of its shared platform started. A site that meets a bot wall (Settled.wall) is
  * skipped for the rest of the run (skipWall), and the queue waits `wallWaitMs` before starting
  * another. A site whose platform won't send the address another code yet waits, and the next one
- * runs in its place (nextStep); while every site left waits so, the queue waits for the first
- * platform to send codes again.
+ * runs in its place (nextStep), so it has its turn if the platform reopens while others run. The
+ * queue itself never waits for a platform: once every site left waits so and none is running, the
+ * run ends (after its late emails and its failed sites' one more run, as at any end), those sites
+ * left queued for the next run or a Continue, with each platform's reason (YoloRun.leftFor). A
+ * scheduled run's next time takes them, as any site not done.
  */
 export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<void> {
   const free = [...deps.lanes];
@@ -401,6 +420,8 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
   let wallUntil = 0;
   let lastEnd = -Infinity;
   const wallMs = deps.wallWaitMs ?? WALL_WAIT_MS;
+  // A run continued: what it left last time is its queue again.
+  delete run.leftFor;
 
   /** Waits `ms`; with `endable`, or until Stop or the user's Go on now; with `seen`, or until a site's run ends since then. */
   const pause = async (ms: number, endable: boolean, seen?: number): Promise<void> => {
@@ -477,6 +498,60 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
   let retried = deps.retryAfterMs === undefined;
   /** Whether Gmail has been looked in once more for the emails that didn't come (QueueDeps.emailCame). */
   let swept = !deps.emailCame;
+  /**
+   * What a run does once no site of it can start and none is running, one step a call: first Gmail
+   * is looked in once more for the emails that didn't come, then its failed sites are queued once
+   * more, after their wait. Whether it queued any site again, so the queue goes on.
+   */
+  const wrapUp = async (): Promise<boolean> => {
+    if (!swept) {
+      swept = true;
+      // Emails that came after their site's wait: a link is opened, a code's site run once more.
+      const late: YoloSite[] = [];
+      for (const { entry, adapter, kind } of lateEmailSites(run, (id) => {
+        try {
+          return deps.adapter(id);
+        } catch {
+          return null;
+        }
+      })) {
+        if (run.stopping) break;
+        const since = Date.parse(entry.startedAt ?? run.startedAt);
+        if (await deps.emailCame!(adapter, kind, since).catch(() => false)) {
+          Object.assign(entry, { state: "queued", reason: "", lateEmail: { kind, since: new Date(since).toISOString() } });
+          delete entry.need;
+          delete entry.startedAt;
+          delete entry.endedAt;
+          late.push(entry);
+        }
+      }
+      if (late.length) {
+        deps.log?.(`YOLO late emails: ${late.map((e) => e.id).join(" ")}`);
+        deps.publish(run);
+        return true;
+      }
+    }
+    if (retried) return false;
+    retried = true;
+    const again = toRetry(run);
+    if (!again.length) return false;
+    // Its failed sites, once more: after a wait that only Stop or Go on now ends early.
+    const until = retryTime([run], Date.now(), deps.retryAfterMs!);
+    run.waiting = { until: new Date(until).toISOString(), reason: retryWaitReason(again.length, until) };
+    deps.log?.(`YOLO waiting ${Math.round((until - Date.now()) / 1000)} s: ${run.waiting.reason}`);
+    deps.publish(run);
+    if (until > Date.now()) await pause(until - Date.now(), true);
+    delete run.waiting;
+    if (run.stopping) return false;
+    for (const entry of again) {
+      Object.assign(entry, { state: "queued", reason: "", retried: true });
+      delete entry.startedAt;
+      delete entry.endedAt;
+    }
+    run.retriedAt = new Date().toISOString();
+    deps.publish(run);
+    return true;
+  };
   for (;;) {
     const seen = group.seen;
     const more = run.sites.some((s) => s.state === "queued");
@@ -488,53 +563,8 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
         continue;
       }
       if (run.stopping) break;
-      if (!swept) {
-        swept = true;
-        // Emails that came after their site's wait: a link is opened, a code's site run once more.
-        const late: YoloSite[] = [];
-        for (const { entry, adapter, kind } of lateEmailSites(run, (id) => {
-          try {
-            return deps.adapter(id);
-          } catch {
-            return null;
-          }
-        })) {
-          if (run.stopping) break;
-          const since = Date.parse(entry.startedAt ?? run.startedAt);
-          if (await deps.emailCame!(adapter, kind, since).catch(() => false)) {
-            Object.assign(entry, { state: "queued", reason: "", lateEmail: { kind, since: new Date(since).toISOString() } });
-            delete entry.need;
-            delete entry.startedAt;
-            delete entry.endedAt;
-            late.push(entry);
-          }
-        }
-        if (late.length) {
-          deps.log?.(`YOLO late emails: ${late.map((e) => e.id).join(" ")}`);
-          deps.publish(run);
-          continue;
-        }
-      }
-      if (retried) break;
-      retried = true;
-      const again = toRetry(run);
-      if (!again.length) break;
-      // Its failed sites, once more: after a wait that only Stop or Go on now ends early.
-      const until = retryTime([run], Date.now(), deps.retryAfterMs!);
-      run.waiting = { until: new Date(until).toISOString(), reason: retryWaitReason(again.length, until) };
-      deps.log?.(`YOLO waiting ${Math.round((until - Date.now()) / 1000)} s: ${run.waiting.reason}`);
-      deps.publish(run);
-      if (until > Date.now()) await pause(until - Date.now(), true);
-      delete run.waiting;
-      if (run.stopping) break;
-      for (const entry of again) {
-        Object.assign(entry, { state: "queued", reason: "", retried: true });
-        delete entry.startedAt;
-        delete entry.endedAt;
-      }
-      run.retriedAt = new Date().toISOString();
-      deps.publish(run);
-      continue;
+      if (await wrapUp()) continue;
+      break;
     }
     if (!free.length) {
       await ended(seen);
@@ -546,7 +576,7 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
       deps.publish(run);
       await pause(wallUntil - Date.now(), true);
       wallUntil = 0;
-      if (!run.waiting?.limit) delete run.waiting;
+      delete run.waiting;
       deps.publish(run);
       continue;
     }
@@ -598,20 +628,17 @@ export async function runQueue<L>(run: YoloRun, deps: QueueDeps<L>): Promise<voi
       await pause(Math.max(1000, step.until - Date.now()), false, seen);
       continue;
     }
-    // Every site left waits for its platform: only Stop ends this early, as asking sooner would
-    // spend a code the platform refuses.
-    const left = run.sites.filter((s) => s.state === "queued").length;
-    run.waiting = {
-      until: new Date(step.until).toISOString(),
-      reason: msgn(left, "The site left waits for its platform: {@reason}", "The {n} sites left wait for their platform: {@reason}", { reason: step.reason }),
-      limit: true,
-    };
-    const ms = Math.max(1000, step.until - Date.now());
-    deps.log?.(`YOLO waiting ${Math.round(ms / 1000)} s: ${run.waiting.reason}`);
-    deps.publish(run);
-    await pause(ms, true);
-    delete run.waiting;
-    deps.publish(run);
+    // Every site left waits for its platform, and none is running: the run never waits for a
+    // platform. What a run does at its end comes first (wrapUp), a step at a time, as a platform
+    // may reopen meanwhile, and the sites it queues again may run.
+    if (!swept || !retried) {
+      await wrapUp();
+      continue;
+    }
+    // Then it ends, those sites left queued for the next run, with why: each platform's limit.
+    run.leftFor = step.waits.map(({ cause, until }) => ({ cause, until: new Date(until).toISOString() }));
+    deps.log?.(`YOLO left ${run.sites.filter((s) => s.state === "queued").length} for the next run: ${step.waits.map((w) => w.reason).join(" ")}`);
+    break;
   }
   group.unwant(queue);
   delete run.waiting;

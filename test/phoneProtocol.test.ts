@@ -99,6 +99,10 @@ test("a scheduled run, and a finished run's notification, as the phone says them
   ] };
   assert.deepEqual(finishedSummary(run, "Sam"), { title: "YOLO run finished", body: "Everything for Sam: 2 done, 1 needs you, 1 failed of 4." });
   assert.equal(finishedSummary({ ...run, kind: "signup", sites: [...run.sites, { id: "e", name: "E", state: "queued", reason: "" }] }).body, "Sign-ups: 2 done, 1 needs you, 1 failed of 5. Stopped with 1 not run.");
+  // Left for the next run, its platform taking no more sign-ups yet: not stopped.
+  const left: YoloRun = { ...run, kind: "signup", leftFor: [{ cause: "Koala is out", until: "2026-10-18T12:00:00Z" }], sites: [...run.sites, { id: "e", name: "E", state: "queued", reason: "" }, { id: "f", name: "F", state: "queued", reason: "" }] };
+  assert.equal(finishedSummary(left).body, "Sign-ups: 2 done, 1 needs you, 1 failed of 6. Left 2 for the next run.");
+  assert.equal(finishedSummary({ ...left, sites: left.sites.slice(0, 5) }).body, "Sign-ups: 2 done, 1 needs you, 1 failed of 5. Left 1 for the next run.");
 });
 
 test("the last YOLO run is the one that ended last: not one going on, a test run, nor a pass over Needs you", () => {

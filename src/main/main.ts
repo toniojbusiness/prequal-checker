@@ -2521,6 +2521,7 @@ function requeue(run: YoloRun, entries: readonly YoloSite[], parallel: number): 
   else delete run.parallel;
   run.stopping = false;
   delete run.stoppedFor;
+  delete run.leftFor;
 }
 
 /**
@@ -2634,6 +2635,9 @@ async function runYolo(part: YoloPart, charge: StartedRun, group: QueueGroup): P
       // wait (a test run reads none), each site's own wait kept at WAIT_MS.
       ...(!run.attended && !cliYoloIds && !trial ? { emailCame: lateEmailCame } : {}),
     });
+    // Ended with no site started (every one left for the next run, its platform taking none now,
+    // or Stop before the first): a charged run is refunded, as one that failed to start is.
+    if (!started) void charge.failed(new Error(run.leftFor ? `No site started: ${run.leftFor.map((left) => left.cause).join("; ")}` : "The run ended before its first site started."));
   } catch (err) {
     // Failed before any site started: a charged run is refunded.
     if (!started) void charge.failed(err);
@@ -4488,16 +4492,15 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   await js(`document.getElementById("tab-simple").click(); document.getElementById("sites-card").scrollIntoView({ block: "start" }); [...document.querySelectorAll(".ov-section h2")].find((h) => h.textContent === "Simple sign-ups").closest(".ov-section").scrollIntoView({ block: "start" })`);
   await both("simple-signups");
   await js(`document.getElementById("tab-prequal").click(); document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
-  // A sign-up YOLO run waiting for Shopify to send codes again, its Shopify stores left for later.
+  // A sign-up YOLO run that ended with its Shopify stores left for the next run, as Shopify sends no codes yet.
   const signups = adapters.filter((a) => a.kind === "signup");
   const shopify = signups.filter((a) => sitePlatform(a).id === "shopify").slice(0, 3);
   const others = signups.filter((a) => !sitePlatform(a).shared).slice(0, 2);
   const until = new Date(now + 47 * 60_000).toISOString();
   const clock = new Date(until).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  const reason = `Shopify sends one address about 4 codes per 65 min, and this one has had 4, so its sites wait until ${clock}.`;
-  const waitingRun: YoloRun = {
-    kind: "signup", test: false, startedAt: at(30), stopping: false,
-    waiting: { until, reason: `The 3 sites left wait for their platform: ${reason}`, limit: true },
+  const leftRun: YoloRun = {
+    kind: "signup", test: false, startedAt: at(30), endedAt: at(1), stopping: false,
+    leftFor: [{ cause: "Shopify sends one address about 4 codes per 65 min, and this one has had 4", until }],
     sites: [
       ...others.map((a, i) => ({ id: a.id, name: a.name, state: "done" as const, reason: "Sign-up sent.", startedAt: at(30 - i * 3), endedAt: at(28 - i * 3) })),
       ...shopify.map((a) => ({ id: a.id, name: a.name, state: "queued" as const, reason: "", deferred: { until, reason: `Waits for Shopify to send this address codes again, about ${clock}.` } })),
@@ -4505,9 +4508,9 @@ async function snapshotThemes(shot: (name: string) => Promise<void>): Promise<vo
   };
   // The prequalification run ends first: the card shows the run going on.
   ui.send("yolo:status", { ...run, endedAt: at(0) });
-  ui.send("yolo:status", waitingRun);
+  ui.send("yolo:status", leftRun);
   await js(`document.getElementById("tab-signup").click(); document.getElementById("yolo-details").open = true; document.getElementById("yolo-card").scrollIntoView({ block: "start" })`);
-  await both("yolo-waiting-codes");
+  await both("yolo-left-for-next-run");
   await js(`document.getElementById("yolo-details").open = false; document.getElementById("tab-prequal").click()`);
   await snapshotHealth(both);
   await snapshotSchedule(both);
