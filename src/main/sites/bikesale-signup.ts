@@ -1,4 +1,4 @@
-import { workstandSignup } from "./families/workstand";
+import { workstandStorefrontSignup } from "./families/workstand";
 
-/** Bothell Ski & Bike (bike shop, Washington), on Workstand. */
-export default workstandSignup("bikesale-signup", "Bothell Ski & Bike", "bikesale.com");
+/** Steelhead Cycles (bike shop, Kenmore, Washington), the new name of Bothell Ski & Bike, still at bikesale.com, on Workstand's newer storefront. */
+export default workstandStorefrontSignup("bikesale-signup", "Steelhead Cycles (formerly Bothell Ski & Bike)", "bikesale.com");
