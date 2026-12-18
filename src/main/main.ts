@@ -61,6 +61,8 @@ import { ImproveSites } from "./improveSites";
 import { agreesToOutcomes } from "./api/terms";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
 import { missingReason } from "./adapters/questions";
+import { checkProfile } from "./profileCheck";
+import type { ProfileCheck, ProfileCheckAsk } from "../shared/profileCheck";
 import { BLOCK_PAGE, NETWORK_BLOCKS } from "./walls";
 import { blockedNavigation, pageAddress, watchReplies } from "./siteReplies";
 import { firstPartyOnlyRefusal, readBlockedHosts, registrableDomain, RequestFilter } from "./requestFilter";
@@ -2314,6 +2316,20 @@ async function planYolo(scope: YoloScope): Promise<YoloPlan> {
 }
 
 /**
+ * The Profile check (profileCheck.ts) of the profile in use, for the sites a YOLO run of
+ * `ask.scope` would take, or with no scope every site it has left to run: null before its details
+ * are saved, or where they can't be read. Nothing of it is logged, and it loads no site.
+ */
+async function profileCheckOf(ask: ProfileCheckAsk): Promise<ProfileCheck | null> {
+  const stored = await loadProfile().catch(() => null);
+  if (!stored) return null;
+  const records = typeof stored.email === "string" ? ledger.records(testEmail ?? stored.email) : {};
+  // With no scope, what an Everything run with the Hard pull applications would take: every site left that the plan runs.
+  const sites = ask.scope ? await yoloQueue(ask.scope, ask.includeDone, ask.hardPull) : await yoloQueue(EVERYTHING, false, true);
+  return checkProfile(stored, sites.map((a) => ({ id: a.id, kind: a.kind ?? "prequal" })), records, new Date());
+}
+
+/**
  * Starts a YOLO run (yoloStart.ts): of a section's sites, or of every section's, for the profile in
  * use or for several profiles at once (YoloStart.profiles), each in its own profile. Validates up
  * front, like startRun; each part's queue then runs on, reported as yolo:status events (the profile
@@ -3747,6 +3763,14 @@ function registerIpc(): void {
     if (profile !== null && typeof profile !== "string") throw new Error("Bad YOLO request");
     // Another profile's, for a run of several at once: read in its own profile, the one in use staying.
     return profile === null ? planYolo(scope) : withProfileId(profile, () => planYolo(scope));
+  });
+  ipcMain.handle("profile:check", async (event, input: unknown): Promise<ProfileCheck | null> => {
+    fromApp(event);
+    const ask = input as Partial<ProfileCheckAsk> | null;
+    if (!ask || typeof ask !== "object" || (ask.scope !== null && !isScope(ask.scope)) || (ask.profile !== null && typeof ask.profile !== "string")) throw new Error("Bad profile check request");
+    const checked: ProfileCheckAsk = { scope: ask.scope, includeDone: ask.includeDone === true, hardPull: ask.hardPull === true, profile: ask.profile };
+    // Another profile's is read in its own profile, the one in use staying, as its YOLO plan is.
+    return checked.profile === null ? profileCheckOf(checked) : withProfileId(checked.profile, () => profileCheckOf(checked));
   });
   ipcMain.handle("yolo:start", async (event, start: unknown) => {
     fromApp(event);

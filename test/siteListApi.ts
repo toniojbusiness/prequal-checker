@@ -95,6 +95,7 @@ const api: Api = {
     return profile;
   },
   otherSiteAnswers: async () => offers,
+  checkProfile: async () => null,
   revealSecret: async () => "",
   onProfile: on("profile"),
   listSites: async () => sites,
