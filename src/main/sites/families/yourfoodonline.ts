@@ -6,8 +6,15 @@ import type { SignupAdapter } from "../../adapters/types";
 /** The register form every YourFoodOnline restaurant's /register page draws. */
 const FORM = "form#register-form";
 
-/** Its first-name box is labelled only by its placeholder, "Your Name *", beside "Your Last Name". */
-const QUESTIONS: SiteQuestion[] = [{ id: "firstName", ask: [/^your name\b/], controls: ["text"], answer: (p) => text(p.firstName) }];
+/**
+ * Its first-name box is labelled only by its placeholder, "Your Name *", beside "Your Last Name",
+ * and is named "name": a box's name and id come before its placeholder in what a question is asked
+ * of ("name | name | your name *"), so a question that looked for the placeholder at the start
+ * never matched, the box was taken for a full name's, and every account was sent with the first
+ * and the last name in it, beside the last name in its own box. It is known by its placeholder
+ * wherever that stands.
+ */
+const QUESTIONS: SiteQuestion[] = [{ id: "firstName", ask: [/\byour name\b/], controls: ["text"], answer: (p) => text(p.firstName) }];
 
 /**
  * A restaurant's free online-ordering account on YourFoodOnline (town.club), which serves each
