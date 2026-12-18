@@ -15,8 +15,8 @@ import { clickIfShown } from "../adapters/kit/popups";
  * the first "Continue" shows its suggestion instead of creating the account, for the user to
  * answer. A known email gets "Sorry, an account already exists with this email address".
  *
- * HSN, also QVC Group, has its own accounts on its own create page (hsn-signup.ts): nothing on
- * either site signs in with the other's account.
+ * HSN, also QVC Group, has its own accounts on its own create page: nothing on either site signs
+ * in with the other's account.
  */
 export default {
   kind: "signup",
