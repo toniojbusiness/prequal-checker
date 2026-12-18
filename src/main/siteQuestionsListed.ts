@@ -9,8 +9,16 @@ import type { SiteQuestionEntry } from "../shared/types";
  * has a field for aren't site questions.
  */
 export const SITE_QUESTIONS_LISTED: { version: number; questions: SiteQuestionEntry[] } = {
-  version: 4,
+  version: 5,
   questions: [
+    {
+      site: "us-bank-loan",
+      siteName: "U.S. Bank Personal Loan",
+      question: "Are you a current U.S. Bank client?",
+      control: "choice",
+      options: ["Yes", "No"],
+      answer: "",
+    },
     {
       site: "asics-signup",
       siteName: "ASICS",
