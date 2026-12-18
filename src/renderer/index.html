@@ -80,6 +80,8 @@
         <div class="form-error" id="profile-switch-error" role="alert" hidden></div>
         <div id="profile-summary" class="summary"></div>
         <form id="profile-form" class="profile-form" hidden novalidate></form>
+        <!-- The Profile check: what the profile is missing for the sites it has left, each with a button to its box in the editor (profileCheck.ts). -->
+        <div class="profile-checks" id="profile-check" hidden></div>
       </section>
 
       <section class="card sites-card" id="sites-card">
@@ -143,6 +145,8 @@
               <p class="parallel-note" id="yolo-profiles-note"></p>
             </fieldset>
             <p id="yolo-confirm-message"></p>
+            <!-- The Profile check: what each of the run's profiles is missing for its sites; nothing where nothing is (profileCheck.ts). -->
+            <div class="profile-checks" id="yolo-profile-check" hidden></div>
             <label class="include-done" id="yolo-include" hidden>
               <input type="checkbox" id="yolo-include-done" />
               <span id="yolo-include-label"></span>

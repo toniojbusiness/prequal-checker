@@ -3747,6 +3747,94 @@ kbd {
   color: var(--muted);
 }
 
+/*
+ * The Profile check (profileCheck.ts): what a profile is missing for a run's sites, one line that
+ * opens the list of them, each with a button to its box in the editor. In the YOLO confirmation it
+ * scrolls with what the run does; under the profile card's summary it gives way to the editor.
+ */
+.profile-checks {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+#profile-check {
+  margin-top: 10px;
+}
+
+.profile-form:not([hidden]) ~ #profile-check {
+  display: none;
+}
+
+.profile-check {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  font-size: var(--text-sm);
+}
+
+/* Its marker hangs to the left, so a line that wraps starts under the words, not under the marker. */
+.profile-check summary {
+  margin-left: 14px;
+  list-style-position: outside;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.profile-check summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.profile-check-who {
+  margin-right: 6px;
+  color: var(--text);
+}
+
+.profile-check-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-check-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--warn-text) 22%, transparent);
+}
+
+.profile-check-what {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.profile-check-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.profile-check-item .link {
+  flex: none;
+}
+
+/* The box the check's button opened the editor at, marked for a moment. */
+.profile-check-target {
+  outline: 2px solid var(--warn-text);
+  outline-offset: 4px;
+  border-radius: var(--radius-xs);
+}
+
 .yolo-summary {
   color: var(--muted);
 }
