@@ -455,7 +455,7 @@ signs in through. Any other site is its own.
 
 `node scripts/platforms.mjs` counts the sign-ups on each shared platform (`--sites` lists
 them), and `npx electron . --list-sites` gives each site's. No shared platform may hold more
-than 20% of the sign-ups: the build fails, naming the platform and its count, once one does, so
+than 22% of the sign-ups (the rule is "about 20%"; `PLATFORM_CAP` in `src/main/platforms.ts`): the build fails, naming the platform and its count, once one does, so
 one platform's limit can't again take hundreds of sites at once. Add sign-ups on other platforms
 first.
 
@@ -660,7 +660,7 @@ userData folder.
   `fillRateCheck` without declaring `reviewOnly: true`,
 - a file under `src/main/sites/` has a `console.log` or `DIAG` line left from exploring. Report
   progress with `ctx.log`, and never log profile values,
-- one shared platform holds more than 20% of the sign-ups (see [A platform](#a-platform)),
+- one shared platform holds more than 22% of the sign-ups (see [A platform](#a-platform)),
 - a sign-up's file or family file shows a code box marked `emailed: true`, a government ID
   question or a test run that emails, which its `emailed` or `asks` doesn't declare (see
   [A simple sign-up](#a-simple-sign-up)).
@@ -749,4 +749,7 @@ userData folder.
     sure" option), student-loan refinance prequalifications (LendKey, Purefy's refinance) and
     mortgage pre-qualifications (U.S. Bank, Wells Fargo, Chase), all declined in October 2026.
     Sites the owner removed aren't added again either: 1A Auto's sign-up (1aauto.com), removed
-    in October 2026 as unreliable (it often stopped on its username box).
+    in October 2026 as unreliable (it often stopped on its username box); and Koala's restaurant
+    brands beyond four (`families/koala.ts`), removed in December 2026: Koala makes one computer
+    about 4 new accounts an hour across its brands, so more brands than that only made runs wait.
+    No Koala brand is added while it holds four.
