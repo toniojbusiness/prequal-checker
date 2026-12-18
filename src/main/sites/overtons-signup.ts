@@ -20,13 +20,13 @@ const QUESTIONS: SiteQuestion[] = [
  * account at Camping World, Good Sam, RV Magazine, RVs.com, WildSam, The House and Overton's. Its
  * first page, "Sign in or create an account", takes the email; after Continue a new email gets
  * "Create an account" ("No account found for ..."): first and last name, ZIP, phone (required)
- * and one password (8 or more characters, with an uppercase letter), beside the promotional
- * emails box; "Create Account" makes the account. A known email gets its sign-in instead.
+ * and one password (8 or more characters with an uppercase letter, among its rules), beside the
+ * promotional emails box; "Create Account" makes the account. A known email gets its sign-in instead.
  */
 export default {
   kind: "signup",
   id: "overtons-signup",
-  name: "Overton's, Camping World, Good Sam, The House",
+  name: "Overton's, Camping World, Good Sam, The House, RVs.com, RV Magazine, WildSam",
   startUrl: "https://www.overtons.com/account-login?action=register",
   allowedDomains: ["overtons.com", "rvs.com"],
   category: "retail-sports",
