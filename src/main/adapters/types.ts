@@ -49,6 +49,13 @@ export interface AdapterContext {
    * the final step for the user to review and submit.
    */
   prequalSubmit?: { phrases: readonly string[]; report(report: SubmitReport): void };
+  /**
+   * A review-only rate check (PrequalAdapter.reviewOnly) only, in any run: `report` hears the
+   * lender's own soft-inquiry sentence on the step the run stopped on, found among `phrases` (the
+   * site's softPullPhrases) and the shared wording, or "" where the step shows none. For the run's
+   * message; it decides nothing, as such a check is never submitted by the app.
+   */
+  rateCheckSaid?: { phrases: readonly string[]; report(said: string): void };
   /** Saves the user's answer to a multiple-choice question the profile has no field for. */
   saveAnswer?(question: string, answer: string): Promise<void>;
   /**
@@ -213,6 +220,16 @@ export interface PrequalAdapter extends BaseAdapter {
    * the form rather than handing the page over first.
    */
   captchaAtSubmit?: boolean;
+  /**
+   * A lender's own soft-pull rate check whose pages also say a hard inquiry follows once an offer
+   * is accepted (Upgrade's "When your loan is funded, we perform a hard inquiry"), so no run could
+   * ever submit it on its page's wording: filled for the user to review and submit, and never
+   * submitted by the app, in any mode. Its file fills with fillRateCheck (kit/rateCheck.ts), which
+   * sets StepRules.reviewOnly, where the engine enforces it whatever the run says. Only where the
+   * rate check itself is a soft inquiry by the lender's own words; a check that is a hard inquiry,
+   * or an application, is no prequalification at all.
+   */
+  reviewOnly?: true;
   /**
    * A code the site emails to sign in to the account its prequalification needs (Carvana's "We've
    * sent a code to your email"), for Gmail to type as for a sign-up (EmailedCode). Never in a test run.

@@ -85,3 +85,68 @@ test("Wording that only names credit, a credit card's disclosures or a card's te
   assert.equal(testStopReason("prequal", on("Checking your rate won't impact your credit score and see the important disclosures below."), "Next"), "");
   assert.equal(testStopReason("quote", on("By clicking Continue, you agree to our Terms of Use and Privacy Policy."), "Continue"), "");
 });
+
+// Upstart's footnote, under every step of its rate check (upstart.com/personal-loans/funding-form).
+const UPSTART_FOOTNOTE =
+  "When you check your rate, we check your credit report. This initial (soft) inquiry will not affect your credit score. If you accept your rate and proceed with your application, we do another (hard) credit inquiry that will impact your credit score.";
+const UPSTART_NOTICE = /^When you check your rate, we check your credit report\.$|^This initial \(soft\) inquiry will not affect your credit score\.$|^If you accept your rate and proceed with your application, we do another \(hard\) credit inquiry\b/;
+
+test("A site's standing notice is read past on a step that says nothing else, and stops a test run without the rule", () => {
+  const step = on("How much would you like to borrow?", "Loan amount", "Continue", UPSTART_FOOTNOTE);
+  // Without the rule the footnote stops the run on the first step, as before.
+  assert.match(testStopReason("prequal", step, "Continue"), /^it says "When you check your rate, we check your credit report\."$/);
+  assert.equal(testStopReason("prequal", step, "Continue", [], UPSTART_NOTICE), "");
+  // The same behind a link or a fold.
+  const folded: StepWording = { lines: ["Loan amount", "Continue"], behind: [UPSTART_FOOTNOTE] };
+  assert.match(testStopReason("prequal", folded, "Continue"), /^it holds "When you check your rate/);
+  assert.equal(testStopReason("prequal", folded, "Continue", [], UPSTART_NOTICE), "");
+});
+
+test("A standing notice lets nothing else through: a button naming the check, a consent box, other credit wording or a hard inquiry still stop a test run", () => {
+  const boxes = [{ name: "I agree to the Credit Report Authorization", haystack: "i agree to the credit report authorization | consent" }];
+  assert.equal(testStopReason("prequal", on("Your income", UPSTART_FOOTNOTE), "Check my rate", [], UPSTART_NOTICE), 'its button "Check my rate" names the check');
+  assert.match(testStopReason("prequal", on("Your income", UPSTART_FOOTNOTE), "Continue", boxes, UPSTART_NOTICE), /^it holds the box "I agree to the Credit Report Authorization"/);
+  // The step's own consent beside the footnote, in the same block and in another.
+  assert.equal(
+    testStopReason("prequal", on("Your income", `${UPSTART_FOOTNOTE} By clicking Continue, you authorize Upstart to obtain your credit report.`), "Continue", [], UPSTART_NOTICE),
+    'it says "By clicking Continue, you authorize Upstart to obtain your credit report."',
+  );
+  assert.equal(testStopReason("prequal", on(UPSTART_FOOTNOTE, "We will make a soft inquiry now."), "Continue", [], UPSTART_NOTICE), 'it says "We will make a soft inquiry now."');
+  assert.match(testStopReason("prequal", { lines: ["Your income", UPSTART_FOOTNOTE], behind: ["Credit Report Authorization"] }, "Continue", [], UPSTART_NOTICE), /^it holds "Credit Report Authorization" behind a link or button$/);
+  // A notice that names only its soft-pull sentences leaves the hard-inquiry one to stop the run.
+  const softOnly = /^When you check your rate, we check your credit report\.$|^This initial \(soft\) inquiry will not affect your credit score\.$/;
+  assert.match(testStopReason("prequal", on("Loan amount", UPSTART_FOOTNOTE), "Continue", [], softOnly), /^it says "If you accept your rate and proceed with your application, we do another \(hard\) credit inquiry/);
+});
+
+test("A standing notice counts for a prequalification only, never a quote", () => {
+  const notice = /^We use consumer reports to price your policy\.$/;
+  assert.equal(testStopReason("prequal", on("ZIP code", "We use consumer reports to price your policy."), "Next", [], notice), "");
+  assert.match(testStopReason("quote", on("ZIP code", "We use consumer reports to price your policy."), "Next", [], notice), /^it says "We use consumer reports/);
+  assert.match(testStopReason("quote-own-next", on("ZIP code", "We use consumer reports to price your policy."), "Next", [], notice), /^it says "We use consumer reports/);
+});
+
+test("Soft-pull wording stops a test run where soft is quoted, bracketed or hyphenated", () => {
+  assert.match(testStopReason("prequal", on("The process uses a “soft” credit inquiry to determine whether a loan offer is available."), "Continue"), /^it says "The process uses a “soft” credit inquiry/);
+  assert.match(testStopReason("prequal", on("This initial (soft) inquiry will not affect your credit score."), "Continue"), /^it says "This initial \(soft\) inquiry/);
+  assert.match(testStopReason("prequal", on("We'll run a soft-pull first."), "Continue"), /^it says "We'll run a soft-pull first\."$/);
+  assert.match(testStopReason("prequal", on("A soft credit check is all we need."), "Continue"), /^it says /);
+  // Words that only start with "soft" don't.
+  assert.equal(testStopReason("prequal", on("Our software checks your answers as you type."), "Continue"), "");
+});
+
+test("A box agreeing to a Credit Profile Authorization stops a test run, also where its label runs its links together", () => {
+  const happen = [{ name: "I agree to the ESIGN Consent, Terms of Use, Privacy PolicyCredit Profile Authorization", haystack: "i agree to the esign consent, terms of use, privacy policycredit profile authorization | agree" }];
+  assert.match(testStopReason("prequal", on("What's your email?"), "Next", happen), /^it holds the box "I agree to the ESIGN Consent, Terms of Use, Privacy PolicyCredit Profile Authorization", which agrees to a credit or consumer report$/);
+  const regional = [{ name: "I have read and agreed to the: The Terms of Use, Privacy Policy, ESIGN Act Consent and Credit Profile Authorization.", haystack: "i have read and agreed to the: the terms of use, privacy policy, esign act consent and credit profile authorization. | agreewithtermsofuse" }];
+  assert.match(testStopReason("prequal", on("Let's get started"), "Next", regional), /^it holds the box /);
+  // A terms box that names no credit doesn't.
+  assert.equal(testStopReason("prequal", on("Let's get started"), "Next", [{ name: "I agree to the Terms of Use and Privacy Policy", haystack: "i agree to the terms of use and privacy policy | terms" }]), "");
+});
+
+test("A step that mentions a hard inquiry stops a test run, on screen or behind something, whatever else it says", () => {
+  assert.equal(testStopReason("prequal", on("Your income", "Continuing will result in a hard inquiry."), "Continue"), 'it says "Continuing will result in a hard inquiry."');
+  assert.match(testStopReason("prequal", on("Checking your rate won't affect your credit score. Accepting a loan means a (hard) credit inquiry."), "Next"), /^it says "Accepting a loan means a \(hard\) credit inquiry\."$/);
+  assert.match(testStopReason("prequal", { lines: ["Your income"], behind: ["A hard pull is made once you accept."] }, "Next"), /^it holds "A hard pull is made once you accept\." behind a link or button$/);
+  // Soft-pull wording alone, which names neither the check being sent nor a hard inquiry, doesn't.
+  assert.equal(testStopReason("prequal", on("Your income", "Checking your rate won't affect your credit score."), "Next"), "");
+});

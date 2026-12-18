@@ -8,7 +8,8 @@ OneProfile fills these kinds of site from the user's saved, encrypted profile:
   says checking won't affect the credit score, is a soft pull or a prequalification check, or
   needs no credit check, and mentions no hard inquiry or hard pull (`src/main/adapters/softPull.ts`;
   the site's `softPullPhrases` count there too). Any other is left under Needs you, to review
-  before submitting. A submitted one's result (offers shown, approved, declined, no decision) goes
+  before submitting; a lender's rate check whose pages name a later hard inquiry is filled and
+  never submitted by the app at all (see [A review-only rate check](#a-review-only-rate-check)). A submitted one's result (offers shown, approved, declined, no decision) goes
   to the site ledger in the site's own words.
 - **Hard pull applications** (`HardPullAdapter`, `kind: "hardpull"`, ids ending in `-apply`):
   reputable issuers' and lenders' own credit applications (a bank's card, a store card through the
@@ -110,7 +111,8 @@ promotion.
 ## Site rules
 
 `fillSteps(ctx, rules)` takes five optional rules of the site's own, for what the global tables
-don't cover. They are declared, with their full contracts, on `StepRules` in
+don't cover (and `standingNotice`, a prequalification's footnote repeated on every step, which a
+test run reads past: see [A review-only rate check](#a-review-only-rate-check)). They are declared, with their full contracts, on `StepRules` in
 `src/main/adapters/stepFiller.ts`. Each stays in the site file until a second site needs it
 (the promotion rule above).
 
@@ -377,6 +379,47 @@ card's own page builds the link there: `followLink(cdp, /^apply now\b/i, host)` 
 opens its address in the panel, where a new window wouldn't follow. Its outcome is told to the
 backend as `ready` (the site worked), not as one under Needs you.
 
+### A review-only rate check
+
+A lender's own soft-pull rate check whose pages also say a hard inquiry follows once an offer is
+accepted (Upgrade's footnote: "we perform a soft inquiry on your credit report, which won't impact
+your credit score ... When your loan is funded, we perform a hard inquiry") could never be
+submitted by a YOLO run, whose final page must mention no hard inquiry. It is listed as a
+prequalification that the app fills and never submits, in any mode: the user reviews it and
+submits it. Its file sets `reviewOnly: true` and fills with `fillRateCheck`
+(`src/main/adapters/kit/rateCheck.ts`), never `fillSteps` itself (the build fails otherwise):
+
+```ts
+import { fillRateCheck } from "../adapters/kit/rateCheck";
+import type { PrequalAdapter } from "../adapters/types";
+
+/** Example Lending's rate check: "Checking your rate won't affect your credit score". */
+export default {
+  id: "example-loan",
+  name: "Example Lending Personal Loan",
+  startUrl: "https://www.example.com/check-your-rate",
+  allowedDomains: ["example.com"],
+  softPullPhrases: ["won't affect your credit score"],
+  reviewOnly: true,
+  fill: (ctx) => fillRateCheck(ctx, { next: /^continue$/i, submit: /^check my rate$/i, standingNotice: FOOTNOTE }),
+} satisfies PrequalAdapter;
+```
+
+- `fillRateCheck` sets `StepRules.reviewOnly`, which the engine enforces whatever the run says
+  (`runGuard` in `stepFiller.ts`): the run's `allowSubmit` and `prequalSubmit` count for nothing, an
+  older app's included, and the rules can't make it a sign-up or a quote. It refuses a `next` or
+  `skip` that matches a button that sends or agrees to the check ("Check my rate", "Submit").
+- A real run stops, with the step filled, on the final step or on the first step a test run would
+  stop at (the SSN, a box agreeing to a credit check, a button naming the check, credit or
+  hard-inquiry wording): it never clicks a button that may send the check. The run ends "ready to
+  submit", with the lender's own soft-inquiry sentence quoted in its message; a YOLO run sets it
+  aside under Needs you, to review. Its outcome is told to the backend as `ready` (the site worked).
+- `standingNotice` names a footnote the site repeats on every step, which would otherwise stop a
+  test run on the first step (see `StepRules`). Match its own sentences, whole and anchored.
+- Only where the rate check itself is a soft inquiry by the lender's own words, shown where filling
+  starts (`softPullPhrases`). A check that is itself a hard inquiry, or an application, gets no
+  prequalification file.
+
 ### A simple sign-up
 
 The Simple sign-ups section (its own tab in the site list, and its card on the Overview, with a
@@ -612,6 +655,9 @@ userData folder.
   `fillApplication`, sets `allowSubmit`, `prequalSubmit`, `signUp` or `hardPull: false`, or lists
   `softPullPhrases`,
 - the start URL isn't https, or its host is outside `allowedDomains`, or `allowedDomains` is empty,
+- a review-only rate check (`reviewOnly: true`) doesn't fill with `fillRateCheck`, calls
+  `fillSteps` itself or sets `allowSubmit`, `prequalSubmit` or `signUp`, or a file fills with
+  `fillRateCheck` without declaring `reviewOnly: true`,
 - a file under `src/main/sites/` has a `console.log` or `DIAG` line left from exploring. Report
   progress with `ctx.log`, and never log profile values,
 - one shared platform holds more than 20% of the sign-ups (see [A platform](#a-platform)),

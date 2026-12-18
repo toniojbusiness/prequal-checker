@@ -24,8 +24,12 @@ const SOFT_PULL: readonly RegExp[] = [
   /\bno credit check\b|\bwithout (a |any )?credit check\b|\b(doesn['’]t|does not|won['’]t|will not)( \w+)? (require|need|involve|include|run|do|perform) (a |any )?credit check\b|\bno credit (check |inquiry )?(is )?(needed|required)\b/i,
 ];
 
-/** Wording that mentions a hard inquiry or hard pull, which keeps a page from being submitted, whatever it says beside it. */
-export const HARD_INQUIRY = /\bhard[- ](credit[- ])?(pulls?|inquir(y|ies)|checks?)\b/i;
+/**
+ * Wording that mentions a hard inquiry or hard pull, which keeps a page from being submitted,
+ * whatever it says beside it. Also where "hard" is quoted or bracketed (Upstart's "a (hard) credit
+ * inquiry", a “hard” pull), and a "hard credit posting" (Prosper's card).
+ */
+export const HARD_INQUIRY = /\bhard["”’')\]]*[- ](credit[- ])?(pulls?|inquir(y|ies)|checks?|postings?)\b/i;
 
 /** Whether a YOLO run submits a prequalification's final step: with the wording that let it, or why not. */
 export type SubmitDecision = { submit: true; wording: string } | { submit: false; wording: string; why: string };
@@ -50,10 +54,26 @@ export function submitDecision(text: string, phrases: readonly string[] = []): S
   const lines = sentences(text);
   const hard = lines.find((s) => HARD_INQUIRY.test(s));
   if (hard) return { submit: false, wording: quote(hard), why: msg("it mentions a hard inquiry") };
-  const own = phrases.map((p) => p.toLowerCase()).filter(Boolean);
-  const soft = lines.find((s) => own.some((p) => s.toLowerCase().includes(p)) || SOFT_PULL.some((re) => re.test(s)));
+  const soft = softSentence(lines, phrases);
   if (soft) return { submit: true, wording: quote(soft) };
   return { submit: false, wording: "", why: msg("it doesn't say checking won't affect your credit score") };
+}
+
+/** The first of `lines` that says the check is a soft pull: one of the site's own `phrases`, or the shared wording. */
+function softSentence(lines: readonly string[], phrases: readonly string[]): string | undefined {
+  const own = phrases.map((p) => p.toLowerCase()).filter(Boolean);
+  return lines.find((s) => own.some((p) => s.toLowerCase().includes(p)) || SOFT_PULL.some((re) => re.test(s)));
+}
+
+/**
+ * The page's own sentence that says the check is a soft pull (as submitDecision finds it), quoted
+ * for a message, or "" where it shows none: what a review-only rate check's user is shown beside
+ * the form filled for them (PrequalAdapter.reviewOnly). It decides nothing: such a check is never
+ * submitted by the app, whatever its page says.
+ */
+export function softPullSaid(text: string, phrases: readonly string[] = []): string {
+  const soft = softSentence(sentences(text), phrases);
+  return soft ? quote(soft) : "";
 }
 
 /** Wording on the page a submitted prequalification leads to, by what it means; the first that matches wins. */
@@ -95,4 +115,21 @@ export function reviewMessage(decision: Extract<SubmitDecision, { submit: false 
   return decision.wording
     ? msg("Filled up to its final step but not submitted, as {@why}: {wording} Review before submitting: run it again to see it in the panel.", { why: decision.why, wording: sentenceOf(decision.wording) })
     : msg("Filled up to its final step but not submitted, as {@why}. Review before submitting: run it again to see it in the panel.", { why: decision.why });
+}
+
+/**
+ * A review-only rate check filled for the user to submit (PrequalAdapter.reviewOnly), which the app
+ * never submits: in front of them in the panel, or (`parked`) under Needs you once a YOLO run's
+ * panel has moved on. `said` is the lender's own soft-inquiry sentence on the step the run stopped
+ * on (softPullSaid), quoted where the page shows one.
+ */
+export function rateCheckMessage(said: string, parked: boolean): string {
+  if (parked) {
+    return said
+      ? msg("Prequalification filled, ready for you to submit. Its page says {wording} Run it again to review it in the panel and submit it yourself.", { wording: sentenceOf(said) })
+      : msg("Prequalification filled, ready for you to submit. Run it again to review it in the panel and submit it yourself.");
+  }
+  return said
+    ? msg("Prequalification filled, ready for you to submit. Its page says {wording} Review it in the panel and submit it yourself: OneProfile never submits this one.", { wording: sentenceOf(said) })
+    : msg("Prequalification filled, ready for you to submit. Review it in the panel and submit it yourself: OneProfile never submits this one.");
 }
