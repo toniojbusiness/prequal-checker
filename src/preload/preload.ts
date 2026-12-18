@@ -85,6 +85,7 @@ const api: Api = {
   onOthersLedger: (callback) => {
     ipcRenderer.on("ledger:others", () => callback());
   },
+  openOfferSite: (siteId) => ipcRenderer.send("offers:open", siteId),
   markDone: (profile, ids, done) => ipcRenderer.invoke("ledger:mark-done", profile, ids, done),
   profileProgress: () => ipcRenderer.invoke("ledger:profiles"),
   getGmail: () => ipcRenderer.invoke("gmail:get"),

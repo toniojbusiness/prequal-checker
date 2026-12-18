@@ -56,6 +56,7 @@ import { answersFromOthers } from "./sharedAnswers";
 import { fixtureSites, overviewFixture, type SiteFixture } from "./fixtureSites";
 import { siteCategory } from "./siteCategories";
 import { outcomeOf } from "./siteOutcomes";
+import { offerSiteUrl } from "../shared/offers";
 import { ImproveSites } from "./improveSites";
 import { agreesToOutcomes } from "./api/terms";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
@@ -3848,6 +3849,13 @@ function registerIpc(): void {
   ipcMain.on("panel:close", (event) => {
     if (!appEvent(event)) return;
     if (!activeRun) setPanel({ ...panel, open: false });
+  });
+  // The Offers board's action: the site's own prequalification page, from its file, in the user's
+  // browser. Nothing is filled, clicked or applied for: applying is the user's own step on the site.
+  ipcMain.on("offers:open", (event, siteId: unknown) => {
+    if (!appEvent(event)) return;
+    const url = snapshotAnswers ? null : offerSiteUrl(adapters, siteId);
+    if (url) void shell.openExternal(url);
   });
   ipcMain.on("panel:top", (event, top: unknown) => {
     fromSidebar(event);
