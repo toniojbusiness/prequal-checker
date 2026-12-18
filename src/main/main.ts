@@ -18,6 +18,7 @@ import { LOCKED, UNREACHABLE } from "./api/accessGate";
 import { type AdminService, type SiteRequestService, UNKNOWN as ADMIN_UNKNOWN } from "./api/adminService";
 import type { LimitsService } from "./api/limitsService";
 import { TRIAL_USED_UP } from "./api/runService";
+import { TELEGRAM_NOTICE } from "../shared/contact";
 import { atProfileLimit, claimRefusal, NO_PROFILE_LIMIT, profileLimitNote, saveRefusal, TRIAL_SIGNUPS_ONLY } from "../shared/plan";
 import { REMOVED_NOTICE } from "./api/authService";
 import { Backend } from "./api/backend";
@@ -5801,7 +5802,7 @@ async function snapshotAds(dir: string): Promise<void> {
     await js(`document.querySelector(".report-dialog .secondary").click()`);
 
     // The owner's notice across the top: questions answered on Telegram.
-    ui.send("notice:changed", { text: "Questions or problems? Message me on Telegram: @toniojx", url: "https://t.me/toniojx" } satisfies NoticeView);
+    ui.send("notice:changed", TELEGRAM_NOTICE satisfies NoticeView);
     await sleep(500);
     await js(`document.querySelector(".sidebar").scrollTop = 0; document.querySelector(".overview").scrollTop = 0`);
     await shoot("26-notice");

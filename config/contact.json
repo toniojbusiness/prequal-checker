@@ -1,0 +1,4 @@
+{
+  "$comment": "Where customers reach the developer, the one place it is written: the Telegram username, without its @. The app (src/shared/contact.ts) and the site (scripts/site.mjs) are built with it. The terms of service, the privacy policy and docs/deployment.md name it in their own words: npm test fails until they say the same.",
+  "telegram": "keionlv"
+}

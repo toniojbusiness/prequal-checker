@@ -31,7 +31,7 @@ const UPDATES = [
   "2026-10-17T21:46:28.177Z Update for version 1.2.9 is not available (latest version: 1.2.9, downgrade is disallowed).",
   "2026-10-16T16:16:18.018Z Generated new staging user ID: 3cd19cab-cbb5-5d4f-ada9-0e81c2fe1740",
 ].join("\n");
-const NOTICE = "2026-10-17T16:32:06.530Z Notice: Questions or problems? Message me on Telegram: @toniojx (my Reddit, u/tonioreign, was banned). (https://t.me/toniojx)";
+const NOTICE = "2026-10-17T16:32:06.530Z Notice: Questions or problems? Message me on Telegram: @keionlv (my Reddit, u/tonioreign, was banned). (https://t.me/keionlv)";
 const ERRORS = [
   "2026-10-15T19:46:46.644Z UNCAUGHT EXCEPTION TypeError: Invalid URL",
   "        at new URL (node:internal/url:895:25)",
