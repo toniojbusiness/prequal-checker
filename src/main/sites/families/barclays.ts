@@ -1,3 +1,4 @@
+import type { SiteBlocker } from "../../adapters/guards";
 import { check, type SiteQuestion } from "../../adapters/questions";
 import { clickButton, fillSteps, type StepRules } from "../../adapters/stepFiller";
 import type { PrequalAdapter } from "../../adapters/types";
@@ -45,12 +46,24 @@ export const TICK_DELIVERY_CONSENT = `(() => {
   return box.checked;
 })()`;
 
+/**
+ * Akamai's challenge, which the form can raise over itself once Submit is clicked: its frame
+ * (#sec-cpt-if) is put into the form's hidden overlay (#sec-overlay, there from the start, empty)
+ * and the overlay shown, and the form's own script then watches for it for a minute. The form
+ * stays where it was under it, so a run read it as "The site didn't move on from Submit" and left
+ * the card under Needs you, to review, with nothing to say why. It is named as the engine names a
+ * check of the browser that can clear itself, so a run waits for it as it does for those, goes on
+ * to the result if it clears, and hands it to the user as a bot check if it stays.
+ */
+const BLOCKERS: SiteBlocker[] = [{ selector: "#sec-cpt-if", what: "a check of your browser" }];
+
 /** How the form, one page ending in Submit, is filled once it shows. */
 export const FORM_RULES: StepRules = {
   // One page, so there is never a button to advance with.
   next: /(?!)/,
   submit: /^submit$/i,
   questions: QUESTIONS,
+  blockers: BLOCKERS,
   maxSteps: 2,
   beforePage: async ({ cdp, log }) => {
     if (await cdp.evaluate<boolean>(TICK_DELIVERY_CONSENT)) log("Ticked the electronic delivery consent");

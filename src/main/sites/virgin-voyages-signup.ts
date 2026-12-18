@@ -1,4 +1,5 @@
 import { DEEP } from "../cdp";
+import { choice, type SiteQuestion } from "../adapters/questions";
 import { clickButton, fillSteps } from "../adapters/stepFiller";
 import type { SignupAdapter } from "../adapters/types";
 
@@ -20,11 +21,20 @@ const PREPARE = `(() => {
 })()`;
 
 /**
+ * "Virgin Voyages Email Updates", a required choice between "Yes please! I want to receive email
+ * updates from Virgin Voyages" and "No, thank you": a sign-up never opts in to marketing, so "No,
+ * thank you" is picked, where it used to go to the user on every run.
+ */
+const QUESTIONS: SiteQuestion[] = [
+  { id: "marketingChoice", ask: [/\bvirgin voyages email updates\b/], controls: ["radio"], answer: () => choice(/^no,? thank you\b/i) },
+];
+
+/**
  * Virgin Voyages' sign-up page offers social sign-ups and "Sign up with email", which opens the
  * form (name, an optional preferred name, email, password, date of birth, a required yes or no
- * on its email updates, an optional Virgin Red box left as it is). The form's own submit button
- * reads "Sign up with email" too; it creates the account, agreeing to the terms by the click
- * ("By Continuing, you are accepting our Terms of Service").
+ * on its email updates, answered no (see QUESTIONS), an optional Virgin Red box left as it is).
+ * The form's own submit button reads "Sign up with email" too; it creates the account, agreeing
+ * to the terms by the click ("By Continuing, you are accepting our Terms of Service").
  */
 export default {
   kind: "signup",
@@ -37,6 +47,6 @@ export default {
     await ctx.cdp.waitFor('form[name="signUpForm"] [data-field-name="dob"] select', 15_000);
     await ctx.cdp.evaluate(PREPARE);
     // One form, so there is never a button to advance with.
-    return fillSteps(ctx, { next: /(?!)/, submit: /^sign up with email$/i, signUp: true, maxSteps: 2 });
+    return fillSteps(ctx, { next: /(?!)/, submit: /^sign up with email$/i, signUp: true, questions: QUESTIONS, maxSteps: 2 });
   },
 } satisfies SignupAdapter;
