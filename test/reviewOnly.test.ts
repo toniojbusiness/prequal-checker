@@ -64,10 +64,15 @@ test("a hard-pull application's run stays a hard-pull application's, whatever el
 
 test("fillRateCheck refuses a next or skip that could send the check, before the run touches the page", () => {
   const ctx = { cdp: null } as unknown as AdapterContext;
-  for (const next of [/^(continue|check your rate)$/i, /check my rate/i, /^see my offers$/i, /^submit$/i, /agree/i, /^(next|create account)$/i]) {
+  for (const next of [/^(continue|check your rate)$/i, /check my rate/i, /^see my offers$/i, /^submit$/i, /^(next|create account)$/i]) {
     assert.throws(() => fillRateCheck(ctx, { ...RULES, next }), /A rate check's next pattern matches/, next.source);
   }
   assert.throws(() => fillRateCheck(ctx, { ...RULES, skip: /^(skip|submit)$/i }), /A rate check's skip pattern matches "Submit"/);
+  // Buttons that only move between steps are let through to the run, which judges each step as it goes
+  // (with no page to run on, the call then fails inside fillSteps, not on its pattern).
+  for (const next of [/^continue$/i, /^(save (&|and) )?continue$|^next$/i, /^accept and continue$/i]) {
+    assert.doesNotThrow(() => { void fillRateCheck(ctx, { ...RULES, next }).catch(() => undefined); }, next.source);
+  }
 });
 
 const loan: PrequalAdapter = { id: "acme-loan", name: "Acme Personal Loan", startUrl: "https://www.acme.example/rate", allowedDomains: ["acme.example"], softPullPhrases: ["won't impact your credit score"], reviewOnly: true, fill: (ctx) => fillRateCheck(ctx, RULES) };
