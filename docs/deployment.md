@@ -716,8 +716,25 @@ upload: no release and no deploy.
 export AWS_PROFILE=prequal-main
 npm run notice -- prod                     # shows the one published
 npm run notice -- prod "Questions or problems? Message me on Telegram: @keionlv (my Reddit, u/tonioreign, was banned)." --url https://t.me/keionlv
+npm run notice -- prod --telegram          # publishes the Telegram contact: config/contact.json's handle and its link
 npm run notice -- prod --clear             # removes it
 ```
+
+**From GitHub, with no AWS credentials on a laptop:** the Actions tab's **Publish the notice**
+(`.github/workflows/notice.yml`), run by hand from master. It runs the same script as the
+environment's deployer role, which may put and delete the one file `notice.json` of the downloads
+bucket and nothing else of it (infra/lib/github.ts). Its inputs:
+
+| Input | What it does |
+|---|---|
+| `environment` | dev, staging or prod: whose apps show it |
+| `text` | The notice's text. Empty publishes the Telegram contact (`--telegram`) |
+| `url` | The https:// link, with a text only |
+| `clear` | Removes the notice instead; takes no text and no link |
+| `confirm` | The environment's name typed again, as a deploy asks |
+
+The role's permission arrives with the environment's next deploy (section 15): until an
+environment is deployed with it, the workflow's upload there is refused with AccessDenied.
 
 (`--dry-run` prints what it would upload.) The text is one line of at most 300 characters; the
 link is https:// only. The file is cached a minute, so a change reaches an open app within an hour
