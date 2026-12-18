@@ -2,6 +2,7 @@ import type { Category } from "./categories";
 import type { GmailGuideLink } from "./gmailClient";
 import { type AppLanguage, mark } from "./i18n";
 import type { OfferCheck, OfferTerms } from "./offers";
+import type { ProfileCheck, ProfileCheckAsk } from "./profileCheck";
 
 export const SIDEBAR_WIDTH = 360;
 
@@ -1915,6 +1916,8 @@ export interface Api {
   saveProfile(input: ProfileInput): Promise<ProfileView>;
   /** The answers the other profiles here gave to the profile in use's unanswered site questions, to offer (OfferedAnswer). */
   otherSiteAnswers(): Promise<OfferedAnswer[]>;
+  /** The Profile check: a profile's missing or unusable details for a run's sites, with no value of it; null with no details saved (profileCheck.ts). */
+  checkProfile(ask: ProfileCheckAsk): Promise<ProfileCheck | null>;
   /** A saved SSN or password of the profile in use, for the editor's Show; "" for none. Never logged. */
   revealSecret(field: Revealable): Promise<string>;
   /** The saved profile as it changes outside the editor: a run added or turned down a site question. */

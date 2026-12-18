@@ -105,13 +105,14 @@ const ICON = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3
 
 /**
  * Where to reach us, on the contact page (each of them) and the download page (Telegram's group
- * alone). Each: its heading, what it is for, its link's words and address. @toniojx is the
- * contact the terms and privacy policy give.
+ * alone). Each: its heading, what it is for, its link's words and address. DEVELOPER is the
+ * contact the terms and privacy policy give, its handle config/contact.json's.
  */
+const TELEGRAM = JSON.parse(readFileSync(new URL("../config/contact.json", import.meta.url), "utf8")).telegram;
 export const GROUP = { heading: "Telegram community group", text: "Ask questions and talk with other people who use OneProfile.", link: "Join the community group", href: "https://t.me/+A3qY5fmFPKExNWM5" };
 /** The updates channel: on the contact page alone (the captain's decision, 2026-10-26). */
 export const CHANNEL = { heading: "Telegram updates channel", text: "New versions and news, as they come out.", link: "Follow updates on Telegram", href: "https://t.me/cpnclarityhub" };
-export const DEVELOPER = { heading: "Telegram", text: "Message the developer, @toniojx, as the terms and privacy policy say.", link: "@toniojx on Telegram", href: "https://t.me/toniojx" };
+export const DEVELOPER = { heading: "Telegram", text: `Message the developer, @${TELEGRAM}, as the terms and privacy policy say.`, link: `@${TELEGRAM} on Telegram`, href: `https://t.me/${TELEGRAM}` };
 export const REDDIT = { heading: "Reddit", text: "Message the developer, u/toniojbusiness.", link: "u/toniojbusiness on Reddit", href: "https://www.reddit.com/user/toniojbusiness/" };
 
 /**
