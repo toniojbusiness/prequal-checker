@@ -23,6 +23,19 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "1.5.0",
+    date: "2026-12-18",
+    notes: [
+      mark("New Offers board, under Prequalification: each prequalification's last result for your profile in one place, offers first, with their terms and what changed since the check before."),
+      mark("Profile check before a run: the app tells you which details are missing or that sites won't take, and how many sites would stop for them. Fix opens each one in the profile editor."),
+      mark("A run no longer waits for a platform's sign-up limit. It finishes, and leaves those sites for the next run."),
+      mark("More prequalifications, including loan rate checks the app fills and you submit yourself."),
+      mark("30 more store card applications in Hard pull."),
+      mark("Many sites you reported were fixed or removed."),
+      mark("Support on Telegram is now @keionlv."),
+    ],
+  },
+  {
     version: "1.4.0",
     date: "2026-12-01",
     notes: [
