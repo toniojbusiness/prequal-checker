@@ -13,7 +13,7 @@ type H = <K extends keyof HTMLElementTagNameMap>(tag: K, props?: Partial<HTMLEle
  * connected isn't the address the profile signs up with, and where Google ended the connection
  * (Reconnect Gmail); with several profiles, it lists each one's Gmail, Connect by those that need it.
  */
-export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void>; reload(): Promise<void>; openGuide(): void } {
+export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: unknown) => string): { refresh(): Promise<void>; reload(): Promise<void>; openGuide(): void; openConnect(): void } {
   const pill = card.querySelector<HTMLElement>("#gmail-state")!;
   const body = card.querySelector<HTMLElement>("#gmail-body")!;
   const account = card.querySelector<HTMLElement>("#gmail-account")!;
@@ -353,6 +353,12 @@ export function initGmail(api: Api, h: H, card: HTMLElement, cleanError: (err: u
     openGuide() {
       openGuide();
       card.scrollIntoView({ block: "start", behavior: "smooth" });
+    },
+    // Welcome offers' way to connect: the card as it is, with its Connect, or the setup guide where no client is saved yet.
+    openConnect() {
+      if (!status.clientId && guide === null) openGuide();
+      card.scrollIntoView({ block: "start", behavior: "smooth" });
+      body.querySelector<HTMLElement>("button.primary")?.focus({ preventScroll: true });
     },
   };
 }

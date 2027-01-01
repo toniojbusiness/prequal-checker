@@ -18,8 +18,8 @@ kept in sync on every computer of your account (the plan's computers).
 ### What it holds, and who can read it
 
 The same as the move file (below): every profile's details, passwords, saved site passwords, Site
-questions answers and site outcomes, by name. Not your Gmail connection, YOLO history, test-mode
-outcomes or anything about the computer: connect Gmail on each computer.
+questions answers, site outcomes and welcome offers, by name. Not your Gmail connection, YOLO
+history, test-mode outcomes or anything about the computer: connect Gmail on each computer.
 
 It is encrypted on your computer before it is sent, with a key made from a **backup passphrase**
 you choose (at least 12 characters), the move file's way: scrypt makes the key, AES-256-GCM seals
@@ -84,7 +84,8 @@ them chooses: **Keep Sam**, **Keep Sam (Work PC)** (its details and outcomes bec
 
 - Every profile of the account signed in, by name.
 - Each profile's details, its passwords, saved site passwords and Site questions answers.
-- Each profile's site outcomes: which sites have accounts, which are done, and which you left out.
+- Each profile's site outcomes: which sites have accounts, which are done, and which you left out; and its
+  [welcome offers](welcome-offers.md).
 
 It does **not** hold your Gmail connection or Google client, your YOLO history, test-mode
 outcomes, or anything about the computer or your sign-in. Connect Gmail again on the new computer.

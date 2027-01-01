@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { Cognito, CognitoError } from "../src/shared/cognito";
-import { documentUrl, TERMS, termsChanges } from "../src/main/api/terms";
+import { agreesToWelcome, documentUrl, TERMS, termsChanges } from "../src/main/api/terms";
 import { PASSWORD_POLICY, passwordProblem } from "../src/shared/password";
 
 test("the password policy is the user pool's: 12 characters, both cases, a number and a symbol", () => {
@@ -23,10 +23,13 @@ test("the password policy is the user pool's: 12 characters, both cases, a numbe
 });
 
 test("the terms are config/terms.json's version, and their documents are under the build's downloads URL", () => {
-  assert.equal(TERMS.version, "2027-01");
-  // What the screen asking for the current version says changed: from 2026-11 both, from 2026-12 Hard pull, a first acceptance nothing.
-  assert.deepEqual(termsChanges("2026-11", TERMS.version), ["site-outcomes", "hard-pull"]);
-  assert.deepEqual(termsChanges("2026-12", TERMS.version), ["hard-pull"]);
+  assert.equal(TERMS.version, "2027-02");
+  // What the screen asking for the current version says changed: from 2026-11 all three, from 2026-12 Hard pull and Welcome offers, from 2027-01 Welcome offers alone, a first acceptance nothing.
+  assert.deepEqual(termsChanges("2026-11", TERMS.version), ["site-outcomes", "hard-pull", "welcome-offers"]);
+  assert.deepEqual(termsChanges("2026-12", TERMS.version), ["hard-pull", "welcome-offers"]);
+  assert.deepEqual(termsChanges("2027-01", TERMS.version), ["welcome-offers"]);
+  // Welcome offers reads nothing for an account that hasn't accepted the policy that says what it reads.
+  assert.deepEqual([null, "2026-12", "2027-01", "2027-02", "2027-03"].map(agreesToWelcome), [false, false, false, true, true]);
   assert.deepEqual(termsChanges(null, TERMS.version), []);
   assert.deepEqual(termsChanges("2026-11", "2026-12"), ["site-outcomes"], "a backend still on 2026-12 asks for no Hard pull");
   const config = { state: "configured", environment: "dev", apiUrl: "https://api.example.com", region: "us-east-1", userPoolId: "us-east-1_Example1", userPoolClientId: "client", downloadsUrl: "https://d1example.cloudfront.net" } as const;

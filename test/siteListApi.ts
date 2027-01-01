@@ -4,7 +4,7 @@
 import { contextBridge } from "electron";
 import { fixtureSites } from "../src/main/fixtureSites";
 import { NO_GMAIL } from "../src/shared/gmailClient";
-import type { Api, AuthView, OfferedAnswer, PhoneView, ProfileInput, ProfileView, ScheduleView } from "../src/shared/types";
+import type { Api, AuthView, OfferedAnswer, PhoneView, ProfileInput, ProfileView, ScheduleView, WelcomeOffersView } from "../src/shared/types";
 
 const count = Number(process.argv.find((a) => a.startsWith("--fixture-sites="))?.split("=")[1] ?? 1500);
 const { sites, records, other } = fixtureSites(count);
@@ -46,6 +46,8 @@ const profiles = { active: "a", profiles: [{ id: "a", name: "Sam Sample" }, { id
 const none = () => {};
 /** No phone paired: the Phone card's view in a build with a backend, signed in. */
 const noPhone: PhoneView = { state: "ready", remote: true, pairs: [], max: 5, pairing: null, connected: false, problem: null };
+/** Welcome offers never turned on, Gmail not connected. */
+const noWelcome: WelcomeOffersView = { agreed: true, on: false, connected: false, elsewhere: null, checking: null, last: null, offers: [] };
 const noSchedule: ScheduleView = { schedule: null, next: null, last: null, openAtLogin: false, loginItems: false };
 const noAccount: AuthView = { available: false, email: null, step: null, terms: null, lastEmail: null, notice: null, emailChange: null };
 const noBackend = async (): Promise<AuthView> => {
@@ -151,6 +153,13 @@ const api: Api = {
   cleanInbox: async () => ({ on: true, withSchedule: false, connected: false, going: null, last: null, sites: [] }),
   stopInboxCleanup: none,
   onInboxCleanup: on("inbox"),
+  welcomeOffers: async () => noWelcome,
+  setWelcomeOffers: async (on) => ({ ...noWelcome, on }),
+  checkWelcomeOffers: async () => noWelcome,
+  markWelcomeOffer: async () => noWelcome,
+  copyWelcomeCode: none,
+  openWelcomeStore: none,
+  onWelcomeOffers: on("welcome"),
   panel: async () => ({ siteId: null, open: false }),
   onPanel: on("panel"),
   openPanel: none,

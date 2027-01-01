@@ -29,6 +29,7 @@ import { initSession } from "./session";
 import { initUpdateRequired } from "./updateRequired";
 import { initNotice } from "./notice";
 import { initOffers, type OffersBoard } from "./offers";
+import { initWelcomeOffers, type WelcomeList } from "./welcomeOffers";
 import { initWhatsNew } from "./whatsNew";
 import { initUpdates } from "./updates";
 import { tally as joinTally } from "./text";
@@ -852,6 +853,8 @@ let healthCard: HealthCard | null = null;
 let adminView: AdminView | null = null;
 /** The Offers board, once made (init). */
 let offersBoard: OffersBoard | null = null;
+/** The Welcome offers list, once made (init). */
+let welcomeList: WelcomeList | null = null;
 /** Suggesting a site, once made (init): offered while the account may use the app. */
 let suggest: ReturnType<typeof initSuggestSite> | null = null;
 
@@ -1502,6 +1505,7 @@ function renderSites(): void {
     healthCard?.render();
     adminView?.render();
     offersBoard?.render();
+    welcomeList?.render();
   });
   switcher?.render();
 }
@@ -2562,12 +2566,14 @@ function renderPanel(): void {
   const head = $("panel-head");
   const site = sites.find((s) => s.id === panel.siteId);
   head.hidden = !panel.open || !site;
-  // With no site page in the panel, the stage has the overview, or the owner's Admin view or the Offers board while open.
+  // With no site page in the panel, the stage has the overview, or the owner's Admin view, the Offers board or Welcome offers while open.
   const admin = !!adminView?.isOpen();
   const offers = !admin && !!offersBoard?.isOpen();
-  $("overview").hidden = !head.hidden || admin || offers;
+  const welcome = !admin && !offers && !!welcomeList?.isOpen();
+  $("overview").hidden = !head.hidden || admin || offers || welcome;
   $("admin").hidden = !head.hidden || !admin;
   $("offers").hidden = !head.hidden || !offers;
+  $("welcome").hidden = !head.hidden || !welcome;
   if (!site) return;
   const { state, className, label } = siteState(site);
   const live = states.get(site.id);
@@ -2801,7 +2807,7 @@ let testPick = 0;
 const testFailed = new Set<string>();
 let testList: { key: string; list: SiteInfo[] } | null = null;
 /** The Gmail card's guide and the Account card, once made (openApp): the steps open the one, the other brings the guide back. */
-let gmailCard: { openGuide(): void } | null = null;
+let gmailCard: { openGuide(): void; openConnect(): void } | null = null;
 let accountCard: { render(): void } | null = null;
 
 function saveFirstRun(change: Partial<FirstRunState>): void {
@@ -3337,6 +3343,7 @@ async function openApp(): Promise<void> {
     freeStage: () => {
       if (panel.open) api.closePanel();
       offersBoard?.close();
+      welcomeList?.close();
     },
     changed: () => renderSites(),
   });
@@ -3354,8 +3361,27 @@ async function openApp(): Promise<void> {
     freeStage: () => {
       if (panel.open) api.closePanel();
       adminView?.close();
+      welcomeList?.close();
     },
     changed: () => renderSites(),
+  });
+  // Welcome offers takes the stage the same way.
+  welcomeList = initWelcomeOffers(api, h, $("welcome"), $("welcome-bar"), {
+    section: () => section,
+    hasProfile: () => !!profile,
+    why: () => {
+      const live = panel.siteId ? states.get(panel.siteId) : undefined;
+      return panel.open && (live === "running" || live === "needs-user") ? t("Opens once the run in the site panel ends") : "";
+    },
+    freeStage: () => {
+      if (panel.open) api.closePanel();
+      adminView?.close();
+      offersBoard?.close();
+    },
+    changed: () => renderSites(),
+    connectGmail: () => gmailCard?.openConnect(),
+    cleanError: cleanIpcError,
+    timeOf,
   });
   accountCard = initAccount(api, h, $("account-card"), cleanIpcError, (plan) => {
     overview.show(plan);
@@ -3447,7 +3473,7 @@ async function openApp(): Promise<void> {
     clearLog();
     let ledger: Record<string, SiteRecord>;
     let runs: YoloRun[];
-    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, t("The sites' outcomes")), orElse(api.lastYoloRuns(), [], t("The last YOLO runs")), api.panel(), gmail.refresh(), inbox.refresh()]);
+    [, ledger, runs, panel] = await Promise.all([readProfile(), orElse(api.siteLedger(), {}, t("The sites' outcomes")), orElse(api.lastYoloRuns(), [], t("The last YOLO runs")), api.panel(), gmail.refresh(), inbox.refresh(), welcomeList?.refresh()]);
     records = new Map(Object.entries(ledger));
     showRuns(runs);
     elsewhere.clear();

@@ -1,0 +1,107 @@
+// Welcome offers: the discounts stores email after the sign-ups the app made (docs/welcome-offers.md),
+// as they are kept with each site's record (the sealed site ledger, on the computer) and listed.
+// Nothing here is ever sent to the backend, nor how many there are: a site's outcome
+// (siteOutcomes.ts) carries a kind, a category and a scrubbed reason, never a record.
+
+/** A welcome offer a store emailed, each part only where the email states it. */
+export interface WelcomeOffer {
+  /** Its email's id in Gmail, hashed: the same on each of the account's computers. */
+  id: string;
+  /** The store's name, as the site list had it: kept for a site the app no longer has. */
+  store: string;
+  /** The discount in the email's own words: "15% off your first order". */
+  discount: string;
+  /** The email's sentence that states it. */
+  said: string;
+  /** The code to type at checkout. Absent where the email states none, or more than one it could be. */
+  code?: string;
+  /** The last day it works, "2027-01-14", in the computer's time. Absent where the email states none. */
+  ends?: string;
+  /** The email's sentence that states when it ends. */
+  endsSaid?: string;
+  /** ISO time the email arrived. */
+  at: string;
+  /** The user marked it used. */
+  used?: boolean;
+  /** The user hid it. */
+  hidden?: boolean;
+  /** ISO time it was last marked or hidden, or that was taken back: of two computers' marks, the later stands. */
+  marked?: string;
+}
+
+/** What the user says of an offer: used or not, hidden or not. */
+export type WelcomeMark = { used: boolean } | { hidden: boolean };
+
+/** The most offers kept of a site: a welcome series states one or two. */
+export const OFFERS_PER_SITE = 10;
+
+const sameText = (a: string, b: string) => a.replace(/\s+/g, " ").trim().toLowerCase() === b.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Whether two emails' offers are one: the same code, or the same discount where either states no code ("Don't forget your 15% off"). */
+function sameOffer(a: WelcomeOffer, b: WelcomeOffer): boolean {
+  if (a.id === b.id) return true;
+  if (a.code && b.code) return a.code.toLowerCase() === b.code.toLowerCase();
+  return sameText(a.discount, b.discount);
+}
+
+/** Two emails' statements of one offer: the first to arrive, with a code or an end day only the other states, and the later mark. */
+function joined(a: WelcomeOffer, b: WelcomeOffer): WelcomeOffer {
+  const [first, other] = b.at < a.at ? [b, a] : [a, b];
+  const { used: _used, hidden: _hidden, marked: _marked, ...offer } = first;
+  const code = first.code ?? other.code;
+  const end = first.ends ? first : other;
+  const mark = (b.marked ?? "") > (a.marked ?? "") ? b : a;
+  return {
+    ...offer,
+    ...(code ? { code } : {}),
+    ...(end.ends ? { ends: end.ends, ...(end.endsSaid ? { endsSaid: end.endsSaid } : {}) } : {}),
+    ...(mark.used ? { used: true } : {}),
+    ...(mark.hidden ? { hidden: true } : {}),
+    ...(mark.marked ? { marked: mark.marked } : {}),
+  };
+}
+
+/**
+ * A site's offers with `found` added, an offer repeated by a later email kept once (sameOffer).
+ * Also how a backup's sync merges a site's offers found or marked on two computers. Undefined for none.
+ */
+export function mergeWelcome(kept: readonly WelcomeOffer[] | undefined, found: readonly WelcomeOffer[] | undefined): WelcomeOffer[] | undefined {
+  const offers = [...(kept ?? [])];
+  for (const offer of found ?? []) {
+    const at = offers.findIndex((o) => sameOffer(o, offer));
+    if (at === -1) offers.push(offer);
+    else offers[at] = joined(offers[at]!, offer);
+  }
+  return offers.length ? offers.slice(0, OFFERS_PER_SITE) : undefined;
+}
+
+/** `offers` with `mark` on the one of id `id`, at `at` (ISO). */
+export function markWelcome(offers: readonly WelcomeOffer[] | undefined, id: string, mark: WelcomeMark, at: string): WelcomeOffer[] | undefined {
+  return offers?.map((offer) => {
+    if (offer.id !== id) return offer;
+    const { used, hidden, ...rest } = { ...offer, ...mark };
+    return { ...rest, ...(used ? { used } : {}), ...(hidden ? { hidden } : {}), marked: at };
+  });
+}
+
+/** A day as an offer's `ends` has it, in the computer's time. */
+export function dayIn(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+/** The list's parts: the offers to use, then, folded away, those used, ended and hidden. */
+export const WELCOME_GROUPS = ["open", "used", "ended", "hidden"] as const;
+export type WelcomeGroup = (typeof WELCOME_GROUPS)[number];
+
+/** Where an offer is listed at `now`: hidden whatever else it is, then used, then ended once its last day is past. */
+export function welcomeGroup(offer: WelcomeOffer, now: Date): WelcomeGroup {
+  if (offer.hidden) return "hidden";
+  if (offer.used) return "used";
+  return offer.ends && offer.ends < dayIn(now) ? "ended" : "open";
+}
+
+/** The list's order: the soonest to end first, then those that state no end, the newest first. */
+export function byEnd(a: WelcomeOffer, b: WelcomeOffer): number {
+  if (a.ends !== b.ends) return !a.ends ? 1 : !b.ends ? -1 : a.ends.localeCompare(b.ends);
+  return b.at.localeCompare(a.at) || a.store.localeCompare(b.store);
+}

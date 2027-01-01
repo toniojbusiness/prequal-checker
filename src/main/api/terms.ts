@@ -7,7 +7,7 @@ import type { BackendConfig } from "./config";
  * the version the backend asks for, and where the documents are under each environment's downloads
  * URL (its CloudFront distribution). The backend is built with the same file.
  */
-export const TERMS: { version: string; siteOutcomes: string; hardPull: string; documents: { termsOfService: string; privacyPolicy: string } } = terms;
+export const TERMS: { version: string; siteOutcomes: string; hardPull: string; welcomeOffers: string; documents: { termsOfService: string; privacyPolicy: string } } = terms;
 
 /**
  * Whether an account that accepted the terms `accepted` (null for none known) agreed to its app
@@ -19,15 +19,23 @@ export function agreesToOutcomes(accepted: string | null): boolean {
 }
 
 /**
+ * Whether an account that accepted the terms `accepted` agreed to a privacy policy that says what
+ * Welcome offers reads in Gmail: TERMS.welcomeOffers' version or a later one.
+ */
+export function agreesToWelcome(accepted: string | null): boolean {
+  return accepted !== null && accepted >= TERMS.welcomeOffers;
+}
+
+/**
  * What changed between the version an account accepted (`accepted`) and the one asked for now
  * (`current`), for the screen asking for it to say, oldest first: "site-outcomes" across
- * TERMS.siteOutcomes, "hard-pull" across TERMS.hardPull. None for a first acceptance (nothing it
+ * TERMS.siteOutcomes, "hard-pull" across TERMS.hardPull, "welcome-offers" across TERMS.welcomeOffers. None for a first acceptance (nothing it
  * changed from), or a change neither says.
  */
 export function termsChanges(accepted: string | null, current: string): TermsChange[] {
   if (accepted === null) return [];
   const across = (version: string) => accepted < version && current >= version;
-  return [...(across(TERMS.siteOutcomes) ? ["site-outcomes" as const] : []), ...(across(TERMS.hardPull) ? ["hard-pull" as const] : [])];
+  return [...(across(TERMS.siteOutcomes) ? ["site-outcomes" as const] : []), ...(across(TERMS.hardPull) ? ["hard-pull" as const] : []), ...(across(TERMS.welcomeOffers) ? ["welcome-offers" as const] : [])];
 }
 
 /**

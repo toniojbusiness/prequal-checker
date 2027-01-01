@@ -42,7 +42,7 @@ export interface CleanupSite {
 }
 
 /** A site's senders: its domains and the senders its emailed code or link comes from, lowercased, once each. */
-function siteSenders(adapter: Adapter): string[] {
+export function siteSenders(adapter: Adapter): string[] {
   return [...new Set([...adapter.allowedDomains, ...(adapter.emailed?.from ?? [])].map((s) => s.trim().toLowerCase()))];
 }
 

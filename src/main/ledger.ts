@@ -4,6 +4,7 @@ import { existsSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { checkOf, mergeOffers, withOffer } from "../shared/offers";
 import { needsYou, type SiteRecord } from "../shared/types";
+import { markWelcome, mergeWelcome, type WelcomeMark, type WelcomeOffer } from "../shared/welcomeOffers";
 import { stamp, updateShared, whyNotSaved } from "./files";
 import { profileVault, written } from "./profiles";
 import { type Kind, plainOf, readResult, rekeyed, saltedKey, vaultUnavailable, writeSealed } from "./sealed";
@@ -25,8 +26,8 @@ export function ledgerFile(dir: string, test: boolean): string {
 
 /**
  * Two records of a site as one: the later run's, with what is kept once known (the account, the
- * password it was made with, the site left out, and its last prequalification check) from the
- * other where it lacks them. Also how
+ * password it was made with, when its sign-up was, the site left out, its last prequalification
+ * check and its welcome offers) from the other where it lacks them. Also how
  * a backup's sync (backupMerge.ts) merges a site's record changed on two computers.
  */
 export function mergeRecord(a: SiteRecord, b: SiteRecord): SiteRecord {
@@ -34,9 +35,11 @@ export function mergeRecord(a: SiteRecord, b: SiteRecord): SiteRecord {
   const account = later.account ?? earlier.account;
   const password = later.password ?? earlier.password;
   const skipped = later.skipped ?? earlier.skipped;
+  const signedUpAt = later.signedUpAt ?? earlier.signedUpAt;
+  const welcome = mergeWelcome(a.welcome, b.welcome);
   // The last prequalification check of the two, the other kept as the check before it (offers.ts).
   const offer = mergeOffers(checkOf(a), checkOf(b));
-  return { ...later, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}), ...(offer ? { offer } : {}) };
+  return { ...later, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(signedUpAt ? { signedUpAt } : {}), ...(skipped !== undefined ? { skipped } : {}), ...(offer ? { offer } : {}), ...(welcome ? { welcome } : {}) };
 }
 
 /**
@@ -137,7 +140,7 @@ export class SiteLedger {
    * Saves a site's outcome; an account once known stays known, and so does the saved password it
    * was made with, and a site left out for the profile stays left out. A prequalification's last
    * check stays too, until a run submits a newer one, which keeps it as the check before it
-   * (withOffer). Returns the saved record.
+   * (withOffer), and so do its welcome offers. Returns the saved record.
    */
   record(email: string, siteId: string, outcome: SiteRecord): SiteRecord {
     return this.update(email, () => {
@@ -145,7 +148,9 @@ export class SiteLedger {
       const account = outcome.account ?? sites[siteId]?.account;
       const password = outcome.password ?? sites[siteId]?.password;
       const skipped = outcome.skipped ?? sites[siteId]?.skipped;
-      const record: SiteRecord = withOffer({ ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(skipped !== undefined ? { skipped } : {}) }, sites[siteId]);
+      const signedUpAt = outcome.signedUpAt ?? sites[siteId]?.signedUpAt;
+      const welcome = outcome.welcome ?? sites[siteId]?.welcome;
+      const record: SiteRecord = withOffer({ ...outcome, ...(account ? { account } : {}), ...(password ? { password } : {}), ...(signedUpAt ? { signedUpAt } : {}), ...(skipped !== undefined ? { skipped } : {}), ...(welcome ? { welcome } : {}) }, sites[siteId]);
       sites[siteId] = record;
       return record;
     });
@@ -187,6 +192,26 @@ export class SiteLedger {
       return null;
     });
     return changed;
+  }
+
+  /** Adds the welcome offers a store emailed to its site's record, one repeated kept once. A site with no record has none. */
+  addWelcome(email: string, siteId: string, offers: readonly WelcomeOffer[]): void {
+    this.changeWelcome(email, siteId, (kept) => mergeWelcome(kept, offers));
+  }
+
+  /** Marks a site's welcome offer used or hidden, at `at` (ISO), or takes that back. */
+  markWelcome(email: string, siteId: string, id: string, mark: WelcomeMark, at: string): void {
+    this.changeWelcome(email, siteId, (kept) => markWelcome(kept, id, mark, at));
+  }
+
+  private changeWelcome(email: string, siteId: string, change: (kept: readonly WelcomeOffer[] | undefined) => WelcomeOffer[] | undefined): void {
+    this.update(email, () => {
+      const sites = this.sitesOf(email);
+      const record = sites[siteId];
+      if (!record) return;
+      const welcome = change(record.welcome);
+      if (welcome) sites[siteId] = { ...record, welcome };
+    });
   }
 
   /**

@@ -5543,6 +5543,73 @@ kbd {
   font-size: var(--text-sm);
 }
 
+/* Welcome offers, laid out as the Offers board is (welcomeOffers.ts). */
+.welcome-off {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+  padding: var(--space-4) var(--card-padding);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.welcome-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.welcome-status {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.offers .gmail-warn,
+.offers .form-error {
+  margin-top: var(--space-3);
+}
+
+.welcome-row {
+  gap: var(--space-2);
+}
+
+.welcome-discount {
+  overflow-wrap: anywhere;
+  font-size: var(--text-lg);
+}
+
+.welcome-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.welcome-code code {
+  padding: 4px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--neutral-soft);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+.welcome-folded {
+  margin-top: var(--space-5);
+}
+
 .ov-title h1 {
   font-size: var(--text-3xl);
   font-weight: 650;

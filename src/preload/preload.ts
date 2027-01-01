@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { Api, AuthView, BackupView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, PhoneView, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, YoloGroupView, YoloRun, YoloStart } from "../shared/types";
+import type { Api, AuthView, BackupView, NoticeView, BusinessPanelView, PromotionsPanelView, RewardsView, GateView, DevicesView, GmailStatus, InboxCleanupView, PlanView, HealthView, PanelStatus, ProfileClaimView, ProfileLimit, ProfilesView, ProfileView, RunPaymentView, RunStatus, PhoneView, ScheduleView, SessionView, SiteRecord, SitesView, TestersView, UpdateRequiredView, UpdateView, WelcomeOffersView, YoloGroupView, YoloRun, YoloStart } from "../shared/types";
 
 const api: Api = {
   getProfiles: () => ipcRenderer.invoke("profiles:get"),
@@ -105,6 +105,15 @@ const api: Api = {
   stopInboxCleanup: () => ipcRenderer.send("inbox:stop"),
   onInboxCleanup: (callback) => {
     ipcRenderer.on("inbox:status", (_event, view: InboxCleanupView) => callback(view));
+  },
+  welcomeOffers: () => ipcRenderer.invoke("welcome:get"),
+  setWelcomeOffers: (on) => ipcRenderer.invoke("welcome:set", on),
+  checkWelcomeOffers: (asked) => ipcRenderer.invoke("welcome:check", asked),
+  markWelcomeOffer: (siteId, id, mark) => ipcRenderer.invoke("welcome:mark", siteId, id, mark),
+  copyWelcomeCode: (code) => ipcRenderer.send("welcome:copy", code),
+  openWelcomeStore: (siteId) => ipcRenderer.send("welcome:open", siteId),
+  onWelcomeOffers: (callback) => {
+    ipcRenderer.on("welcome:status", (_event, view: WelcomeOffersView) => callback(view));
   },
   panel: () => ipcRenderer.invoke("panel:get"),
   onPanel: (callback) => {

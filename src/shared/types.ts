@@ -3,6 +3,7 @@ import type { GmailGuideLink } from "./gmailClient";
 import { type AppLanguage, mark } from "./i18n";
 import type { OfferCheck, OfferTerms } from "./offers";
 import type { ProfileCheck, ProfileCheckAsk } from "./profileCheck";
+import type { WelcomeMark, WelcomeOffer } from "./welcomeOffers";
 
 export const SIDEBAR_WIDTH = 360;
 
@@ -426,6 +427,8 @@ export interface SiteRecord {
   at: string;
   /** This email has an account on the site, made by a run or found by one. Kept once known. */
   account?: "created" | "existing";
+  /** ISO time the run that made the account ("created") started: the store's emails from then on may be its welcome (welcomeOffers.ts). Kept once known. */
+  signedUpAt?: string;
   /** Which saved password a run created the account with, by name only. Kept once known. */
   password?: PasswordVariant;
   /** What the site needs the user for, while it does: it is under Needs you until a run gets past it. */
@@ -438,6 +441,12 @@ export interface SiteRecord {
    * this computer and in its backup alone: nothing of it is ever sent to the backend.
    */
   offer?: OfferCheck;
+  /**
+   * The welcome offers the store emailed after the sign-up, and what the user marked of them
+   * (src/main/welcomeOffers.ts), where the user turned Welcome offers on. Kept across the site's
+   * later runs, on this computer and in its backup alone: nothing of them is ever sent to the backend.
+   */
+  welcome?: WelcomeOffer[];
   /**
    * Left out for this profile, and why, in the user's words (American Freight for a profile its
    * code never reaches): YOLO runs and Needs you pass it by, and the list shows it as skipped,
@@ -948,6 +957,23 @@ export interface InboxCleanupView {
   sites: Array<{ id: string; name: string; senders: SenderUnsubscribe[] }>;
 }
 
+/** Welcome offers of the profile in use (src/main/welcomeOffers.ts): its setting, the check going on and the last, and the offers found. */
+export interface WelcomeOffersView {
+  /** The account agreed to the privacy policy that says what this reads: it can't be turned on without. */
+  agreed: boolean;
+  on: boolean;
+  /** Gmail is connected for the profile in use: nothing can be checked without it. */
+  connected: boolean;
+  /** The Gmail connected where it isn't the address the profile signs up with: stores' emails don't arrive there. */
+  elsewhere: { account: string; address: string } | null;
+  /** The check going on: how many of its stores are done. */
+  checking: { done: number; total: number } | null;
+  /** When the last check ended, and why early, in words. */
+  last: { at: string; note?: string } | null;
+  /** Each offer with its site, and whether the app still has the site, to open. */
+  offers: Array<WelcomeOffer & { site: string; listed: boolean }>;
+}
+
 /** A saved profile, as the profile card's list names it. */
 export interface ProfileRef {
   /** Its folder's name, never shown. */
@@ -1224,9 +1250,10 @@ export interface ImproveSitesView {
  * A change to the terms of service and privacy policy that the screen asking for a new version
  * says (config/terms.json): "site-outcomes", the app tells OneProfile how each site's run ended
  * (privacy policy, "Site outcomes"); "hard-pull", the Hard pull section, whose credit applications
- * the app fills and the user submits (terms, sections 5 and 8; privacy policy, section 3).
+ * the app fills and the user submits (terms, sections 5 and 8; privacy policy, section 3);
+ * "welcome-offers", Gmail read for the offers stores email, where turned on (privacy policy, section 2).
  */
-export type TermsChange = "site-outcomes" | "hard-pull";
+export type TermsChange = "site-outcomes" | "hard-pull" | "welcome-offers";
 
 /**
  * The OneProfile account, for the sidebar's Account card (src/main/api/authService.ts): who is signed
@@ -2027,6 +2054,18 @@ export interface Api {
   /** Ends the cleanup going on after the unsubscribe it is on. */
   stopInboxCleanup(): void;
   onInboxCleanup(callback: (view: InboxCleanupView) => void): void;
+  /** Welcome offers of the profile in use. */
+  welcomeOffers(): Promise<WelcomeOffersView>;
+  /** Turns Welcome offers on for the profile in use, which checks at once, or off. */
+  setWelcomeOffers(on: boolean): Promise<WelcomeOffersView>;
+  /** Checks the stores' emails: as asked (Check now), or as the list opens, where the last check is an hour old. The check goes on, pushed (onWelcomeOffers). */
+  checkWelcomeOffers(asked: boolean): Promise<WelcomeOffersView>;
+  markWelcomeOffer(siteId: string, id: string, mark: WelcomeMark): Promise<WelcomeOffersView>;
+  /** Puts an offer's code on the clipboard. */
+  copyWelcomeCode(code: string): void;
+  /** Opens the store's own site in the user's browser. */
+  openWelcomeStore(siteId: string): void;
+  onWelcomeOffers(callback: (view: WelcomeOffersView) => void): void;
   panel(): Promise<PanelStatus>;
   onPanel(callback: (panel: PanelStatus) => void): void;
   /** Shows the panel's page again, after it was closed. */

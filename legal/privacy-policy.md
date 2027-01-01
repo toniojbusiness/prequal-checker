@@ -1,7 +1,7 @@
 ---
 title: Privacy Policy
-version: 2027-01
-effective: 2026-11-12
+version: 2027-02
+effective: 2027-01-01
 status: final
 ---
 
@@ -12,7 +12,7 @@ This Privacy Policy explains what information OneProfile ("OneProfile", "we", "u
 - **Your profile never reaches us in a form we can read.** Your name, date of birth, Social Security number, address, income, driver's license, the passwords saved for sites, your Gmail connection and your results stay on your computer, encrypted. Our servers never receive them, unless you turn on backup: then your profiles are encrypted on your computer with a passphrase only you know before they are sent, so we can't read them. A phone you pair is shown your runs and how they went, encrypted end to end, and never your profiles' details.
 - **How sites go, without your details.** Once you accept this version, the app tells us how each site's run ended: which site, whether an account was made, and for one that wasn't, why, in a line with your details taken out. It never says who you are, which profile ran, or what you typed, and we keep it only as each site's daily totals, for about 30 days, to find and fix sites that stop working. You can turn it off: **Help improve sites**, on the Account card (section 4, "Site outcomes").
 - **Our servers hold your account, not your identity:** your email address, your plan and trial, your computers, and records that keep plans to their limits, charge OneProfile Run's runs, and keep accounts secure.
-- **Gmail is read on your computer only,** with read-only access, to finish your sign-ups and, if you turn on Inbox cleanup, to unsubscribe you from those sites' marketing email. Nothing from your email reaches us.
+- **Gmail is read on your computer only,** with read-only access, to finish your sign-ups and, if you turn them on, to unsubscribe you from those sites' marketing email (Inbox cleanup) and to list the discounts those stores emailed you (Welcome offers). Nothing from your email reaches us in a form we can read.
 - **Stripe handles payments.** We never see your card number.
 - **No ads, no trackers, no selling.** We don't sell or share your information for advertising, and the app and these pages contain no analytics or tracking of you: site outcomes say how sites go, not what you do.
 
@@ -25,26 +25,28 @@ The app keeps the following on your computer only, encrypted with your operating
 - **Your Gmail connection:** the Google OAuth client you set up, and Google's tokens (section 2).
 - **Your results:** which sites you ran, their outcomes and the accounts made, the health check's findings, and the app's run logs. How each site's run ended is also sent to us without anything that names you, unless you turn it off (section 4, "Site outcomes"); the rest of your results never are.
 - **Inbox cleanup's record,** if you turn it on: which senders it unsubscribed you from and how that went (section 2).
+- **Your welcome offers,** if you turn on Welcome offers: the discounts it found in stores' emails, with any code and end date (section 2).
 
 We have no route, service or copy that receives any of it in a form we can read (site outcomes, section 4, carry none of it), so we can't see, recover or disclose it. Deleting a profile in the app deletes it, and uninstalling the app and deleting its data folder removes the rest.
 
-**Backup, if you turn it on.** Backup is optional and off until you turn it on in the app. It keeps a copy of your profiles (their details, passwords, saved site passwords, Site questions answers and site outcomes; never your Gmail connection, YOLO history or logs) on our servers, to protect them if your computer is lost and to keep them in sync on your account's computers. The app encrypts the copy on your computer before sending it, with a key made from a backup passphrase you choose (scrypt, then AES-256-GCM). We never receive the passphrase or the key, so we can't read your backup, and **if you forget the passphrase, neither you nor we can restore it**. Each computer you restore it on keeps the key it made, encrypted with that computer's own key, so it can keep the backup in sync without asking for the passphrase again. You can delete your backup in the app at any time (section 11).
+**Backup, if you turn it on.** Backup is optional and off until you turn it on in the app. It keeps a copy of your profiles (their details, passwords, saved site passwords, Site questions answers, site outcomes and welcome offers; never your Gmail connection, YOLO history or logs) on our servers, to protect them if your computer is lost and to keep them in sync on your account's computers. The app encrypts the copy on your computer before sending it, with a key made from a backup passphrase you choose (scrypt, then AES-256-GCM). We never receive the passphrase or the key, so we can't read your backup, and **if you forget the passphrase, neither you nor we can restore it**. Each computer you restore it on keeps the key it made, encrypted with that computer's own key, so it can keep the backup in sync without asking for the passphrase again. You can delete your backup in the app at any time (section 11).
 
 **The phone app, if you pair a phone.** Pairing is optional. The phone app, opened in your phone's browser or from its home screen, signs in to your account and pairs with one of your computers by a code that computer shows. It shows what the computer runs, the sites' names and how their runs went, what a run waits on and the questions sites asked, and lets you start and stop runs and type a code a site emailed you; your profiles' details never go to the phone. The phone keeps its sign-in and the pairing's keys in the browser's storage, encrypted with a key the browser keeps and can't hand out. What your computer and your phone say to each other is encrypted end to end with keys they agree when you pair, which we never receive: our servers pass it between them without keeping it, and can't read it. If you turn on the phone's notifications, your computer sends "YOLO run finished" and its summary to your phone's notification service (Apple's, Google's, Mozilla's or Microsoft's, as your phone's browser uses), encrypted so that service can't read it; it doesn't pass through our servers.
 
 ## 2. Gmail
 
-Connecting Gmail is optional. It lets the app do two things for you, on your computer:
+Connecting Gmail is optional. It lets the app do three things for you, on your computer:
 
 - **finish a sign-up,** by reading the code or link a site emails you when you sign up;
-- **clean up your inbox,** if you turn on Inbox cleanup: unsubscribe you from the marketing email of the sites the app signed you up for.
+- **clean up your inbox,** if you turn on Inbox cleanup: unsubscribe you from the marketing email of the sites the app signed you up for;
+- **list your welcome offers,** if you turn on Welcome offers: the discounts and codes stores email you after the app signs you up with them.
 
 How the app uses Gmail:
 
 - **Your own Google client.** You connect Gmail through an OAuth client that you create in your own Google Cloud project. Google grants access to your client, on your computer; no OneProfile server is involved, and we never receive your Google tokens or any email. The tokens are stored encrypted on your computer.
 - **Read-only.** The app asks for one permission, `gmail.readonly`, and no other. It can't send, change, label, move, archive or delete email.
 - **Sign-up codes and links.** During a run, the app searches only for email from the senders the site you are running is known to use, received within the last few minutes, and reads only those, to find the code or link. The code is typed into the site's form and discarded, and a link is opened only on that site's own domain.
-- **Nothing else kept.** The app doesn't store, log or display the contents, subjects or codes of your email. The only thing it keeps about your email is Inbox cleanup's record, below.
+- **Nothing else kept.** The app doesn't store, log or display the contents, subjects or codes of your email, except the welcome offers it lists for you if you turn on Welcome offers. The only things it keeps about your email are those offers and Inbox cleanup's record, both described below.
 - **You can disconnect at any time,** in the app or at <https://myaccount.google.com/connections>.
 
 **Inbox cleanup.** Inbox cleanup is off until you turn it on, and each profile has its own. It runs when you click **Clean up now**, and, if you tick **Also after each scheduled run**, after each scheduled run of that profile.
@@ -55,7 +57,15 @@ How the app uses Gmail:
 - **What it keeps, on your computer only.** Whether the cleanup is on; for each Gmail account (known only by a scrambled code), each sender's domain, which site it belongs to, how its unsubscribe went and when, with the sender's address kept only as a scrambled code; and the last cleanup's counts. It is encrypted with your operating system's key, in the profile's data, isn't part of your backup, and is deleted with the profile. No full address, unsubscribe link, subject or content of any email is kept, logged or sent to us.
 - **How to stop it.** Turn off Inbox cleanup on the profile's card, or disconnect Gmail. The app can't undo an unsubscribe already made: to get a sender's email again, subscribe again on its site.
 
-**Limited Use.** OneProfile's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. The app asks only for `gmail.readonly`, and uses information from Gmail only for the two features you ask it for: reading the codes and links of the sign-ups you run, and, if you turn on Inbox cleanup, unsubscribing you from the marketing email of the sites it signed you up for. That information is read on your computer and never transferred to us. It leaves your computer only to go back where it came from, as these features need: a sign-up's code or link to the site that sent it, and an unsubscribe request to the sender whose email offered it. It is never transferred to anyone else, never used for advertising, never sold, never used to decide anyone's credit or eligibility for anything, never used to train AI or machine-learning models, and never read by a person.
+**Welcome offers.** Welcome offers is off until you turn it on, and each profile has its own. It reads email when you turn it on, when you open its list (if an hour has passed since the last time) and when you click **Check now**, and at no other time.
+
+- **What it reads.** It searches only for email from the stores (including restaurants, travel and entertainment brands) the app made an account with for that profile, and only email received in the 14 days after that sign-up, counted from the start of the run that made the account (or, for an account made before this version of the app, from 30 minutes before that run ended). Banks, health care, schools, employers and other services are left out. For each store it looks at up to 20 of those emails, leaving out Spam and Trash, and reads their Gmail labels, sender and subject. It then reads the text of those whose subject isn't about your account's security, a verification code, an order, a payment, a delivery, a booking or an application, to find a welcome discount.
+- **What it keeps.** For each welcome discount found: the store's name, the discount, the code and end date if the email states them, the sentences that state them, when the email arrived, a scrambled code of the email's id, and whether you marked the offer used or hid it. Also whether Welcome offers is on, when it last checked, and, for each Gmail account (known only by a scrambled code), how far each store's email has been read. The rest of each email is discarded, and nothing about it is logged.
+- **Where it is kept.** On your computer, encrypted with your operating system's key, in the profile's data, and deleted with the profile. If you turn on backup, or save a file to move your profiles to another computer, the offers are part of it: your computer encrypts them first with the passphrase you choose, so a backup on our servers is one we can't read (section 1). Otherwise no email, no offer, and not even how many there are, is ever sent to us.
+- **What it does with an offer.** It shows it to you. It never uses a code, buys anything, or opens a link from an email.
+- **How to stop it.** Turn off Welcome offers in its list, or disconnect Gmail. Offers already found stay until you delete the profile.
+
+**Limited Use.** OneProfile's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. The app asks only for `gmail.readonly`, and uses information from Gmail only for the three features you ask it for: reading the codes and links of the sign-ups you run; if you turn on Inbox cleanup, unsubscribing you from the marketing email of the sites it signed you up for; and, if you turn on Welcome offers, listing for you the discounts those stores emailed you. That information is read on your computer and never transferred to us in a form we can read. It leaves your computer only as these features need: a sign-up's code or link goes back to the site that sent it, an unsubscribe request goes to the sender whose email offered it, and your welcome offers go into your own backup or move file, if you make one, encrypted on your computer with your passphrase. It is never transferred to anyone else, never used for advertising, never sold, never used to decide anyone's credit or eligibility for anything, never used to train AI or machine-learning models, and never read by a person.
 
 ## 3. Information you send to third-party sites
 
@@ -156,7 +166,7 @@ Whatever state you live in, you can:
 
 - **get a copy** of the information our servers hold about you, in the app: the Account card's **Your data**, **Download**, saves it as a file. To **correct** it, message us on Telegram: @keionlv (https://t.me/keionlv);
 - **delete** your account and the information we hold, in the app: **Your data**, **Delete account**, with your password. It cancels your subscription first (at once, with no refund for the rest of its billing period), refunds a OneProfile Run run that was charged but never started, deletes your backup and your Stripe customer record and card, and can delete your profiles on that computer too. Stripe keeps its records of your payments, and section 9 says what else we keep and why;
-- **delete what's on your computer** by deleting profiles in the app (with their Inbox cleanup records), disconnecting Gmail, or uninstalling the app and deleting its data folder;
+- **delete what's on your computer** by deleting profiles in the app (with their Inbox cleanup records and welcome offers), disconnecting Gmail, or uninstalling the app and deleting its data folder;
 - **delete your backup** in the app (**Backup… > Delete backup**): it is deleted from our servers at once, with every earlier version;
 - **remove a computer** from your account in the app;
 - **unpair a phone** from the phone app or the computer's Phone card: what we hold about the pairing is deleted at once;

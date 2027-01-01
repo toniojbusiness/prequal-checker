@@ -270,10 +270,12 @@ export function initGate(api: Api, h: H, screen: HTMLElement, cleanError: (err: 
     const { box, label } = agreement();
     const submit = h("button", { className: "primary gate-submit", type: "submit", textContent: t("Continue") });
     const problem = problemBox();
-    // What changed since the version the account accepted, where the screen knows it: the privacy policy alone for site outcomes, both documents for Hard pull.
+    // What changed since the version the account accepted, where the screen knows it: both documents for Hard pull, the privacy policy alone otherwise.
     const changes = auth?.termsChanges ?? [];
     const changed = changes.map((change) => note(change === "site-outcomes"
       ? t("What's new: the app now tells OneProfile how each site's run ended, so broken sites get fixed. It sends the site and, for a failure, the reason with your details taken out. It never sends your profiles, emails or codes. To turn it off, use Help improve sites on the Account card.")
+      : change === "welcome-offers"
+      ? t("What's new: Welcome offers. If you turn it on, the app reads the emails stores send after its sign-ups and lists their discounts and codes. It reads them on your computer, and OneProfile can't see them.")
       : t("What's new: the Hard pull section. The app fills a bank's or store's credit application and stops before it is sent. You review it and submit it yourself. Each one you submit is a hard credit check.")));
     const title = changes.includes("hard-pull") ? t("We updated the Terms of Service and Privacy Policy") : changes.length ? t("We updated the Privacy Policy") : t("Accept the terms");
     const el = h("form", { className: "gate-form", noValidate: true }, h("h2", { className: "gate-title", textContent: title }), note(t("To go on, agree to the Terms of Service and Privacy Policy.")), ...changed, label, problem, submit);
