@@ -6,7 +6,8 @@ import { passphraseProblem } from "../shared/passphrase";
 import type { MoveFileChosen, MoveImportChoice, MoveImported, MoveImportPreview, ProfileLimit } from "../shared/types";
 import { writeAtomic } from "./files";
 import { MOVE_FILE_EXTENSION, MOVE_FILE_MAX_BYTES, MoveFileError, openMoveFile, planImport, previewImport, readMoveHeader, sealMoveFile, type MovePayload } from "./moveFile";
-import { importProfiles, profileId, profilesAccount, profilesContent, profilesHere, profilesView } from "./profiles";
+import { importProfiles, profileId, profilesAccount, profilesContent, profilesHere, profilesView, profileStore, profileVault } from "./profiles";
+import { readWelcomeAgain } from "./welcomeOffers";
 
 /**
  * The sidebar's Export and Import of the move file (moveFile.ts, docs/moving-computers.md): the
@@ -118,6 +119,7 @@ async function importOpened(deps: MoveFileDeps, choices: MoveImportChoice[]): Pr
   const before = profileId();
   const names = new Map(profilesView().profiles.map((p) => [p.id, p.name]));
   const cleared = importProfiles(plan.add.map(({ name, from }) => ({ name, content: from })), plan.replace.map(({ id, from }) => ({ id, content: from })), plan.remove);
+  for (const { id } of plan.replace) readWelcomeAgain(profileStore(id).dir, profileVault());
   chosen = null;
   if (profileId() !== before || plan.replace.some((r) => r.id === before)) deps.profileChanged();
   for (const partition of cleared) {

@@ -1,11 +1,14 @@
 // Welcome offers: the discounts stores email after the sign-ups the app made (docs/welcome-offers.md),
 // as they are kept with each site's record (the sealed site ledger, on the computer) and listed.
-// Nothing here is ever sent to the backend, nor how many there are: a site's outcome
-// (siteOutcomes.ts) carries a kind, a category and a scrubbed reason, never a record.
+// Nothing here is ever sent to the backend, in any form, nor how many there are: a site's outcome
+// (siteOutcomes.ts) carries a kind, a category and a scrubbed reason, never a record, and the
+// account's backup is made without them (withoutWelcome).
+
+import type { SiteRecord } from "./types";
 
 /** A welcome offer a store emailed, each part only where the email states it. */
 export interface WelcomeOffer {
-  /** Its email's id in Gmail, hashed: the same on each of the account's computers. */
+  /** Its email's id in Gmail, hashed. */
   id: string;
   /** The store's name, as the site list had it: kept for a site the app no longer has. */
   store: string;
@@ -25,8 +28,6 @@ export interface WelcomeOffer {
   used?: boolean;
   /** The user hid it. */
   hidden?: boolean;
-  /** ISO time it was last marked or hidden, or that was taken back: of two computers' marks, the later stands. */
-  marked?: string;
 }
 
 /** What the user says of an offer: used or not, hidden or not. */
@@ -44,27 +45,21 @@ function sameOffer(a: WelcomeOffer, b: WelcomeOffer): boolean {
   return sameText(a.discount, b.discount);
 }
 
-/** Two emails' statements of one offer: the first to arrive, with a code or an end day only the other states, and the later mark. */
+/** Two emails' statements of one offer: the first to arrive, with a code or an end day only the other states, and what the user marked. */
 function joined(a: WelcomeOffer, b: WelcomeOffer): WelcomeOffer {
   const [first, other] = b.at < a.at ? [b, a] : [a, b];
-  const { used: _used, hidden: _hidden, marked: _marked, ...offer } = first;
   const code = first.code ?? other.code;
   const end = first.ends ? first : other;
-  const mark = (b.marked ?? "") > (a.marked ?? "") ? b : a;
   return {
-    ...offer,
+    ...first,
     ...(code ? { code } : {}),
     ...(end.ends ? { ends: end.ends, ...(end.endsSaid ? { endsSaid: end.endsSaid } : {}) } : {}),
-    ...(mark.used ? { used: true } : {}),
-    ...(mark.hidden ? { hidden: true } : {}),
-    ...(mark.marked ? { marked: mark.marked } : {}),
+    ...(a.used || b.used ? { used: true } : {}),
+    ...(a.hidden || b.hidden ? { hidden: true } : {}),
   };
 }
 
-/**
- * A site's offers with `found` added, an offer repeated by a later email kept once (sameOffer).
- * Also how a backup's sync merges a site's offers found or marked on two computers. Undefined for none.
- */
+/** A site's offers with `found` added, an offer repeated by a later email kept once (sameOffer). Undefined for none. */
 export function mergeWelcome(kept: readonly WelcomeOffer[] | undefined, found: readonly WelcomeOffer[] | undefined): WelcomeOffer[] | undefined {
   const offers = [...(kept ?? [])];
   for (const offer of found ?? []) {
@@ -75,12 +70,36 @@ export function mergeWelcome(kept: readonly WelcomeOffer[] | undefined, found: r
   return offers.length ? offers.slice(0, OFFERS_PER_SITE) : undefined;
 }
 
-/** `offers` with `mark` on the one of id `id`, at `at` (ISO). */
-export function markWelcome(offers: readonly WelcomeOffer[] | undefined, id: string, mark: WelcomeMark, at: string): WelcomeOffer[] | undefined {
+/** `offers` with `mark` on the one of id `id`. */
+export function markWelcome(offers: readonly WelcomeOffer[] | undefined, id: string, mark: WelcomeMark): WelcomeOffer[] | undefined {
   return offers?.map((offer) => {
     if (offer.id !== id) return offer;
     const { used, hidden, ...rest } = { ...offer, ...mark };
-    return { ...rest, ...(used ? { used } : {}), ...(hidden ? { hidden } : {}), marked: at };
+    return { ...rest, ...(used ? { used } : {}), ...(hidden ? { hidden } : {}) };
+  });
+}
+
+/** A site ledger as saved (ledger.ts LedgerFile), as far as it is read here. */
+type Ledger = Record<string, unknown> & { profiles: Record<string, Record<string, SiteRecord>> };
+const isLedger = (data: Record<string, unknown> | null): data is Ledger => !!data?.profiles && typeof data.profiles === "object";
+
+/** `ledger` with each site's record as `change` makes it. */
+function eachRecord(ledger: Ledger, change: (record: SiteRecord, key: string, site: string) => SiteRecord): Ledger {
+  const profiles = Object.entries(ledger.profiles).map(([key, sites]) => [key, Object.fromEntries(Object.entries(sites).map(([site, record]) => [site, change(record, key, site)]))]);
+  return { ...ledger, profiles: Object.fromEntries(profiles) as Ledger["profiles"] };
+}
+
+/** A site ledger without its welcome offers: all a backup or its sync ever sees of one, as nothing from the user's email reaches the backend, sealed or not. */
+export function withoutWelcome(ledger: Record<string, unknown> | null): Record<string, unknown> | null {
+  return isLedger(ledger) ? eachRecord(ledger, ({ welcome: _, ...record }) => record) : ledger;
+}
+
+/** `ledger`, as a sync made it from a backup, with the welcome offers of the same sites in `from`, this computer's before it. */
+export function withWelcomeOf(ledger: Record<string, unknown> | null, from: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!isLedger(ledger) || !isLedger(from)) return ledger;
+  return eachRecord(ledger, (record, key, site) => {
+    const welcome = from.profiles[key]?.[site]?.welcome;
+    return welcome ? { ...record, welcome } : record;
   });
 }
 

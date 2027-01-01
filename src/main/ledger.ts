@@ -199,9 +199,9 @@ export class SiteLedger {
     this.changeWelcome(email, siteId, (kept) => mergeWelcome(kept, offers));
   }
 
-  /** Marks a site's welcome offer used or hidden, at `at` (ISO), or takes that back. */
-  markWelcome(email: string, siteId: string, id: string, mark: WelcomeMark, at: string): void {
-    this.changeWelcome(email, siteId, (kept) => markWelcome(kept, id, mark, at));
+  /** Marks a site's welcome offer used or hidden, or takes that back. */
+  markWelcome(email: string, siteId: string, id: string, mark: WelcomeMark): void {
+    this.changeWelcome(email, siteId, (kept) => markWelcome(kept, id, mark));
   }
 
   private changeWelcome(email: string, siteId: string, change: (kept: readonly WelcomeOffer[] | undefined) => WelcomeOffer[] | undefined): void {

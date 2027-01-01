@@ -444,7 +444,8 @@ export interface SiteRecord {
   /**
    * The welcome offers the store emailed after the sign-up, and what the user marked of them
    * (src/main/welcomeOffers.ts), where the user turned Welcome offers on. Kept across the site's
-   * later runs, on this computer and in its backup alone: nothing of them is ever sent to the backend.
+   * later runs, on this computer alone (a move file carries them): a backup is made without them,
+   * and nothing of them is ever sent to the backend.
    */
   welcome?: WelcomeOffer[];
   /**

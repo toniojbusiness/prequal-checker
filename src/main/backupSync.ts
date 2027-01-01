@@ -10,7 +10,8 @@ import { canonical, type Conflict, mergeContent, mergeLedgers, planSync, samePro
 import { writeAtomic } from "./files";
 import { type ImportMatch, type MovePayload, planImport, previewImport, type ProfileHere } from "./moveFile";
 import type { Kdf } from "./passphraseSeal";
-import { addSynced, importProfiles, profileId, profilesHere, profilesView, ProfileUnreadable, type SyncedContent, syncedProfiles, updateSynced, type Vault } from "./profiles";
+import { addSynced, importProfiles, profileId, profilesHere, profilesView, profileStore, ProfileUnreadable, type SyncedContent, syncedProfiles, updateSynced, type Vault } from "./profiles";
+import { readWelcomeAgain } from "./welcomeOffers";
 
 /**
  * The account's backup, kept in sync with this computer's profiles (docs/moving-computers.md,
@@ -586,6 +587,7 @@ export class BackupSync {
       plan.replace.map(({ id: local, from }) => ({ id: local, content: from, ...id(from) })),
       plan.remove,
     );
+    for (const { id: local } of plan.replace) readWelcomeAgain(profileStore(local).dir, this.deps.vault);
     if (profileId() !== before || plan.replace.some((r) => r.id === before)) this.deps.profileChanged();
     await this.deps.clearStorage(cleared);
     const view = profilesView();

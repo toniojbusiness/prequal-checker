@@ -2,6 +2,7 @@ import { msg } from "../shared/i18n";
 import { randomBytes } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { Conflict, Snapshot, SyncedProfile } from "./backupMerge";
+import { withoutWelcome } from "../shared/welcomeOffers";
 import { isLedger } from "./ledger";
 import { deriveKey, fairlySealed, type Kdf, newKdf, openWith, SCRYPT_COST, type Sealed, type ScryptCost, sealWith, splitSealed } from "./passphraseSeal";
 
@@ -98,8 +99,13 @@ export function keyFits(bytes: Buffer, key: BackupKey): boolean {
   return header.backupId === key.backupId && header.kdf.salt === key.kdf.salt && header.kdf.N === key.kdf.N;
 }
 
-/** `payload` sealed with `key`: the bytes uploaded. */
-export function sealBackup(payload: BackupPayload, key: BackupKey): Buffer {
+/**
+ * `payload` sealed with `key`: the bytes uploaded. Made without welcome offers whatever it is given,
+ * as the last step before the upload: the privacy policy says nothing from the user's email reaches
+ * OneProfile, and sealed is no exception.
+ */
+export function sealBackup(snapshot: BackupPayload, key: BackupKey): Buffer {
+  const payload: BackupPayload = { ...snapshot, profiles: snapshot.profiles.map((p) => ({ ...p, ledger: withoutWelcome(p.ledger) })) };
   return sealWith({ format: FORMAT, version: BACKUP_VERSION, backupId: key.backupId, kdf: key.kdf, compression: "gzip" }, key.key, gzipSync(JSON.stringify(payload)));
 }
 

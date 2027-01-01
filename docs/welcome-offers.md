@@ -47,11 +47,18 @@ state isn't shown.
 ## Where it is kept
 
 The offers, and the user's **Mark as used** and **Hide**, are kept with the site's record in the
-site ledger (`SiteRecord.welcome`), sealed on the computer as every result is. Backup and the move
-file carry the ledger whole, so they carry the offers with no change of format, encrypted with the
-user's passphrase; a sync keeps both computers' offers and the later mark (`mergeWelcome`). Whether
-it is on, the last check, and how far each store's email was read are in `welcome-offers.bin` in
+site ledger (`SiteRecord.welcome`), sealed on the computer as every result is. Whether it is on, the last check, and how far each store's email was read are in `welcome-offers.bin` in
 the profile's folder, sealed, on that computer alone, with the Gmail account only as a salted hash.
+
+A backup never holds them, not even sealed: nothing from the user's email reaches OneProfile. The
+sync is given each ledger without them (`syncedProfiles`, `withoutWelcome`) and puts them back as it
+writes a merge (`updateSynced`, `withWelcomeOf`), so finding one uploads nothing; and `sealBackup`
+takes them out again as the last step before an upload. Each computer finds its own once turned on
+there, in the profile's mailbox. Where a restore or an import replaces a profile, its stores' emails
+are read again at the next check (`readWelcomeAgain`).
+
+The move file carries the ledger whole, offers included, with no change of format: it is locked
+with the user's passphrase, and the user carries it, never OneProfile's servers.
 
 Nothing of an email, no offer and no count is sent to the backend, told to a paired phone or
 logged (a problem report carries the logs); `test/welcomeOffers.test.ts` checks each.

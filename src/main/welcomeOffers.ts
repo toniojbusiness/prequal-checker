@@ -118,6 +118,21 @@ export function welcomeFile(dir: string): string {
   return path.join(dir, "welcome-offers.bin");
 }
 
+/**
+ * For a profile whose ledger an import or a restore just put in place of its own (`dir`, its folder):
+ * the offers found here went with the old one, so its stores' emails are read again at the next check.
+ */
+export function readWelcomeAgain(dir: string, vault: Vault): void {
+  const file = welcomeFile(dir);
+  try {
+    const data = readResult(file, vault, WELCOME);
+    if (data) writeSealed(file, vault, { salt: data.salt, on: data.on, read: {} } satisfies WelcomeFile);
+  } catch (err) {
+    // Unreadable: set aside, off, the next time it is looked at (load).
+    console.error("Could not have the welcome offers read again", err);
+  }
+}
+
 /** What Welcome offers works in: the profile in use's files, Gmail and ledger. */
 export interface WelcomeHost {
   /** The setting's file of the profile in use. */

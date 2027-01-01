@@ -17,9 +17,11 @@ kept in sync on every computer of your account (the plan's computers).
 
 ### What it holds, and who can read it
 
-The same as the move file (below): every profile's details, passwords, saved site passwords, Site
-questions answers, site outcomes and welcome offers, by name. Not your Gmail connection, YOLO
-history, test-mode outcomes or anything about the computer: connect Gmail on each computer.
+The same as the move file (below), but for welcome offers: every profile's details, passwords,
+saved site passwords, Site questions answers and site outcomes, by name. Not your Gmail connection,
+YOLO history, test-mode outcomes or anything about the computer: connect Gmail on each computer.
+Nor your welcome offers, as nothing from your email reaches OneProfile: each computer finds them
+in your Gmail.
 
 It is encrypted on your computer before it is sent, with a key made from a **backup passphrase**
 you choose (at least 12 characters), the move file's way: scrypt makes the key, AES-256-GCM seals

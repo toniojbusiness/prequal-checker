@@ -92,9 +92,12 @@ test("from 2027-02, the privacy policy says what Welcome offers reads in Gmail, 
   assert.ok(text.includes(`up to ${MESSAGES_PER_STORE} of those emails, leaving out Spam and Trash`));
   assert.match(text, /from 30 minutes before that run ended/);
   assert.match(text, /Banks, health care, schools, employers and other services are left out/);
-  // Where a copy may go: the user's own backup or move file, sealed with their passphrase, and nowhere else.
-  assert.match(text, /Otherwise no email, no offer, and not even how many there are, is ever sent to us/);
-  assert.match(text, /Site questions answers, site outcomes and welcome offers; never your Gmail connection/);
+  // Nothing of it reaches the servers, in a backup either (backupSync.test.ts); the move file is the user's own to carry.
+  assert.match(text, /\(Welcome offers\)\. Nothing from your email reaches us\./);
+  assert.match(text, /They are never part of your backup, not even encrypted: no email, no offer, and not even how many there are, is ever sent to us/);
+  assert.match(text, /never your Gmail connection, your welcome offers, YOLO history or logs/);
+  assert.match(text, /That information is read on your computer and never transferred to us\./);
+  assert.doesNotMatch(text, /email reaches us in|transferred to us in/);
   // The Terms don't name what Gmail is read for.
   assert.doesNotMatch(terms.html, /welcome offers/i);
 });

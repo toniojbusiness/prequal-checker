@@ -2750,7 +2750,7 @@ const welcomeOffers = new WelcomeOffers({
     const of = profileId();
     const email = (await loadProfile())?.email;
     // Another profile in use by now: the mark was the last one's.
-    if (email && profileId() === of) ledger.markWelcome(email, siteId, id, mark, new Date().toISOString());
+    if (email && profileId() === of) ledger.markWelcome(email, siteId, id, mark);
   },
   listed: (siteId) => storeUrl(adapters, siteId) !== null,
   deps: {

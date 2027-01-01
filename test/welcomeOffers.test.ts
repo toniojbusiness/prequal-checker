@@ -1,8 +1,7 @@
 // Welcome offers (src/main/welcomeOffers.ts): what a store's email states of its offer
 // (gmail/welcome.ts), which stores' emails are read and when, against a stand-in for Gmail
-// (fakeGoogle.ts), how the offers are kept, sealed, with each site's record and merged between
-// computers, and that nothing of them, nor how many there are, leaves the computer but in the
-// user's own sealed backup. Every email, store and person is made up.
+// (fakeGoogle.ts), how the offers are kept, sealed, with each site's record, and that nothing of
+// them, nor how many there are, leaves the computer, in a backup either. Every email, store and person is made up.
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -14,18 +13,17 @@ import type { Adapter } from "../src/main/adapters/types";
 import { ApiClient } from "../src/main/api/apiClient";
 import { SiteOutcomeService } from "../src/main/api/siteOutcomeService";
 import { newBackupKey, openBackup, sealBackup } from "../src/main/backup";
-import { mergeLedgers } from "../src/main/backupMerge";
 import type { GmailMessage } from "../src/main/gmail/extract";
 import { copyGmailClient, forgetGmail, gmailConnection, saveGmailClient, welcomeMessages, wholeMessage } from "../src/main/gmail/gmail";
 import { mayHoldOffer, offerIn } from "../src/main/gmail/welcome";
-import { ledgerFile, mergeRecord, savedLedger, SiteLedger } from "../src/main/ledger";
+import { ledgerFile, savedLedger, SiteLedger } from "../src/main/ledger";
 import { openMoveFile, sealMoveFile } from "../src/main/moveFile";
 import { resultsOf } from "../src/main/phone/snapshot";
 import { loadProfile, saveProfile } from "../src/main/profile";
-import { addProfile, openProfiles, profileDir, profileId, profileVault, switchProfile, type Vault } from "../src/main/profiles";
+import { addProfile, importProfiles, openProfiles, profileDir, profileId, profileVault, switchProfile, syncedProfiles, type Vault } from "../src/main/profiles";
 import { scrub } from "../src/main/report";
 import { type Outcome, outcomeOf } from "../src/main/siteOutcomes";
-import { FRESH_MS, MESSAGES_PER_STORE, storeUrl, welcomeFile, WelcomeOffers, welcomeStores, WINDOW_MS } from "../src/main/welcomeOffers";
+import { FRESH_MS, MESSAGES_PER_STORE, readWelcomeAgain, storeUrl, welcomeFile, WelcomeOffers, welcomeStores, WINDOW_MS } from "../src/main/welcomeOffers";
 import type { Category } from "../src/shared/categories";
 import type { ProfileInput, SiteRecord, WelcomeOffersView } from "../src/shared/types";
 import { byEnd, markWelcome, mergeWelcome, type WelcomeOffer, welcomeGroup } from "../src/shared/welcomeOffers";
@@ -245,7 +243,7 @@ beforeEach(async () => {
       return { stores: welcomeStores(ADAPTERS, ledger.records(email), () => "retail-general"), add: (site, offers) => ledger.addWelcome(email, site, offers) };
     },
     offers: async () => Object.fromEntries(Object.entries(ledger.records((await loadProfile())!.email)).flatMap(([id, { welcome: offers }]) => (offers ? [[id, offers]] : []))),
-    setMark: async (site, id, mark) => ledger.markWelcome((await loadProfile())!.email, site, id, mark, new Date(clock).toISOString()),
+    setMark: async (site, id, mark) => ledger.markWelcome((await loadProfile())!.email, site, id, mark),
     listed: (site) => storeUrl(ADAPTERS, site) !== null,
     deps: { messages: (senders, since, until, signal) => welcomeMessages(senders, since, until, MESSAGES_PER_STORE, signal), message: wholeMessage, now: () => clock },
     publish: (view) => views.push(view),
@@ -400,21 +398,45 @@ test("the offers, the setting and the marks are sealed on the computer, and stay
   for (const word of [ANN, "FERN15", "fernleaf.example", "Welcome"]) assert.ok(!setting.includes(word), word);
 });
 
-test("backup and the move file carry the offers in the ledger, in the format as it was, readable only with the passphrase", async () => {
+test("an uploaded backup holds no offer, even sealed and even where it is handed one; the move file the user carries does", async () => {
   annsMail();
   await welcome.set(true);
   await checked();
   const saved = savedLedger(profileDir(), false)! as unknown as Record<string, unknown>;
+  assert.ok(JSON.stringify(saved).includes("FERN15"), "the computer's own ledger has them");
   const cheap = { N: 2 ** 15, r: 8, p: 1 };
+  // What the sync is given to back up, and, were it handed the ledger whole, what is sealed: opened with the user's own key.
+  const synced = syncedProfiles().find((p) => p.localId === ann)!;
   const key = await newBackupKey("violet tractor seldom harbor", cheap);
-  const backup = { profiles: [{ id: "aaaaaaaaaaaa", name: "Ann", profile: null, ledger: saved }], conflicts: [], savedAt: SIGNED_UP, appVersion: "1.5.0", by: "Ann's MacBook" };
-  const sealed = sealBackup(backup, key);
+  const whole = { profiles: [{ id: "aaaaaaaaaaaa", name: "Ann", profile: null, ledger: saved }], conflicts: [], savedAt: SIGNED_UP, appVersion: "1.5.0", by: "Ann's MacBook" };
+  const opened = openBackup(sealBackup(whole, key), key);
+  for (const held of [synced.ledger, opened]) {
+    const text = JSON.stringify(held);
+    for (const word of ["FERN15", "first order", "first purchase", "15%", "$10", "2027-01-14", '"welcome"']) assert.ok(!text.includes(word), `${word}: ${text}`);
+  }
+  // The rest of each record is there as it was.
+  const records = Object.values((opened.profiles[0]!.ledger as { profiles: Record<string, Record<string, SiteRecord>> }).profiles)[0]!;
+  assert.deepEqual(records["fernleaf-signup"], made(new Date(at(0, 0.1)).toISOString(), { signedUpAt: SIGNED_UP }));
   const move = { exportedAt: SIGNED_UP, appVersion: "1.5.0", profiles: [{ name: "Ann", profile: null, ledger: saved }] };
   const moved = await sealMoveFile(move, "violet tractor seldom harbor", cheap);
-  for (const bytes of [sealed, moved]) for (const word of ["FERN15", "Fernleaf", "fernleaf", "first order", "welcome"]) assert.ok(!bytes.toString("latin1").includes(word), word);
-  assert.deepEqual(openBackup(sealed, key), backup);
+  for (const word of ["FERN15", "Fernleaf", "first order"]) assert.ok(!moved.toString("latin1").includes(word), word);
   assert.deepEqual(await openMoveFile(moved, "violet tractor seldom harbor"), move);
-  assert.ok(JSON.stringify(openBackup(sealed, key)).includes("FERN15"));
+});
+
+test("a profile a restore or an import replaced has its stores' emails read again, so its offers come back", async () => {
+  annsMail();
+  await welcome.set(true);
+  await checked();
+  // Its ledger is the backup's now, which holds no offers.
+  const before = ledger.records(ANN);
+  importProfiles([], [{ id: ann, content: { name: "Ann", profile: null, ledger: syncedProfiles().find((p) => p.localId === ann)!.ledger } }], []);
+  await saveProfile(details("Ann", ANN));
+  readWelcomeAgain(profileDir(), vault);
+  assert.deepEqual((await welcome.view()).offers, []);
+  await welcome.check(false);
+  const view = await checked();
+  assert.equal(view.on, true);
+  assert.deepEqual(ledger.records(ANN), before);
 });
 
 // Nothing leaves the computer
@@ -496,17 +518,12 @@ test("a later email's reminder fills in what the first didn't state, and another
   assert.equal(mergeWelcome(undefined, []), undefined);
 });
 
-test("two computers' offers and marks merge: each one's offers, and the later mark", () => {
-  const used = markWelcome([offer("a", { code: "A1B2" })], "a", { used: true }, "2027-01-01T00:00:00.000Z")!;
-  const unused = markWelcome(used, "a", { used: false }, "2027-01-02T00:00:00.000Z")!;
-  const here = made("2026-12-30T00:00:00.000Z", { welcome: used });
-  const there = made("2026-12-31T00:00:00.000Z", { welcome: [...unused, offer("z", { code: "Z9", discount: "free shipping on your first order" })] });
-  for (const merged of [mergeRecord(here, there), mergeRecord(there, here)]) {
-    assert.deepEqual(merged.welcome?.map((o) => [o.id, !!o.used]).sort(), [["a", false], ["z", false]]);
-  }
-  const keyed = (sites: Record<string, SiteRecord>) => ({ salt: "aa", profiles: { key: sites } });
-  const synced = mergeLedgers(null, keyed({ "x-signup": here }), keyed({ "x-signup": there }), null) as ReturnType<typeof keyed>;
-  assert.equal(synced.profiles.key["x-signup"]!.welcome?.length, 2);
+test("an offer marked used or hidden stays so as a reminder of it comes, and a mark is taken back", () => {
+  const used = markWelcome([offer("a", { code: "A1B2" })], "a", { used: true })!;
+  assert.equal(used[0]!.used, true);
+  assert.deepEqual(mergeWelcome(used, [offer("b", { code: "A1B2", at: "2027-01-02T10:00:00.000Z" })]), used);
+  assert.deepEqual(markWelcome(used, "a", { used: false }), [offer("a", { code: "A1B2" })]);
+  assert.deepEqual(markWelcome(used, "other", { hidden: true }), used);
 });
 
 test("the list has the soonest to end first, and folds away those used, ended and hidden", () => {
