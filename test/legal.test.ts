@@ -28,15 +28,15 @@ const docs = legal(`(l) => l.renderAll()`) as Doc[];
 const terms = docs.find((d) => d.name === "terms-of-service")!;
 const privacy = docs.find((d) => d.name === "privacy-policy")!;
 
-test("both documents are version 2027-02, the version the sign-up records, final and effective 2027-01-01", () => {
+test("both documents are version 2027-02, the version the sign-up records, final and effective 2026-12-31", () => {
   assert.deepEqual(docs.map((d) => d.name), ["terms-of-service", "privacy-policy"]);
   for (const doc of docs) {
     assert.equal(doc.meta.version, "2027-02");
     assert.equal(doc.meta.version, termsConfig.version, "the version the backend asks every account for");
     assert.equal(doc.meta.status, "final");
-    assert.equal(doc.meta.effective, "2027-01-01");
+    assert.equal(doc.meta.effective, "2026-12-31");
     assert.doesNotMatch(doc.html, /Draft for review|\(draft\)/);
-    assert.match(doc.html, /Version 2027-02\. Effective 2027-01-01/);
+    assert.match(doc.html, /Version 2027-02\. Effective 2026-12-31/);
   }
 });
 

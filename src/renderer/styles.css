@@ -5272,6 +5272,11 @@ kbd {
   margin-top: var(--space-2);
 }
 
+/* Its room is the YOLO confirmation's while that asks, so a short window still shows what the run does. */
+.sites-card:has(> .yolo-confirm:not([hidden])) .offers-bar {
+  display: none;
+}
+
 .offers-open {
   width: 100%;
 }

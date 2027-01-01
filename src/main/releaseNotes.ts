@@ -23,6 +23,13 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "1.6.0",
+    date: "2026-12-31",
+    notes: [
+      mark("New: Welcome offers, under Sign-ups. Turn it on, and the app lists the discounts and codes stores emailed you after its sign-ups. It reads those emails only on this computer."),
+    ],
+  },
+  {
     version: "1.5.0",
     date: "2026-12-18",
     notes: [
