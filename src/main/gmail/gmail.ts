@@ -27,7 +27,8 @@ import { busyReply, pollUntil, unlessBusy, WAIT_MS, waitWords } from "./poll";
  * to, and the sidebar says where a profile's connected Gmail isn't the address it signs up with.
  * Nothing read from an email is kept or logged: a code is typed, a link opened, and both dropped.
  * The inbox cleanup (inboxCleanup.ts) reads its sites' emails' headers here too, to unsubscribe by
- * them.
+ * them, and Welcome offers (welcomeOffers.ts) its stores' emails, for the discounts they state:
+ * only what those say they keep is kept.
  */
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
@@ -599,8 +600,29 @@ export async function cleanupMessages(senders: readonly string[], since: number,
   return messages.sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
 }
 
-/** One whole message, for the inbox cleanup to find the unsubscribe link in its body: read there and dropped. */
-export function cleanupMessage(id: string, signal: AbortSignal): Promise<GmailMessage> {
+/** The most of a store's messages listed for Welcome offers: Gmail lists the newest first, and the first to come are wanted. */
+const WELCOME_LISTED = 100;
+
+/**
+ * For Welcome offers (welcomeOffers.ts): the first messages (at most `max`) to come from any of
+ * `senders` from `since` until `until` (ms), in the order they came, each one's sender and time
+ * checked again, Spam and Trash left out. Only their labels, From and Subject are fetched: the
+ * caller reads the text of those whose subject may hold an offer (wholeMessage).
+ */
+export async function welcomeMessages(senders: readonly string[], since: number, until: number, max: number, signal: AbortSignal): Promise<GmailMessage[]> {
+  const query = `${searchQuery(senders, since)} before:${Math.ceil(until / 1000)}`;
+  const list = await unlessBusy(() => gmail<{ messages?: Array<{ id: string }> }>(`/messages?q=${encodeURIComponent(query)}&maxResults=${WELCOME_LISTED}`, signal), signal, sleep);
+  const messages: GmailMessage[] = [];
+  for (const { id } of (list.messages ?? []).slice(-max)) {
+    const message = await unlessBusy(() => gmail<GmailMessage>(`/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`, signal), signal, sleep);
+    const at = Number(message.internalDate);
+    if (at >= since && at < until && fromSender(header(message, "From"), senders)) messages.push(message);
+  }
+  return messages.sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+}
+
+/** One whole message, for the inbox cleanup to find the unsubscribe link in its body, or Welcome offers the discount it states: read there and dropped. */
+export function wholeMessage(id: string, signal: AbortSignal): Promise<GmailMessage> {
   return unlessBusy(() => gmail<GmailMessage>(`/messages/${encodeURIComponent(id)}?format=full`, signal), signal, sleep);
 }
 

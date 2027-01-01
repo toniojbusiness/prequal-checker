@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ProfileRef, ProfilesView } from "../shared/types";
+import { withoutWelcome, withWelcomeOf } from "../shared/welcomeOffers";
 import { updateShared, withLock, writeAtomic } from "./files";
 
 /**
@@ -547,11 +548,18 @@ export interface SyncedContent extends ProfileContent {
   localId: string;
 }
 
-/** Every profile of the account signed in, in the order they were made, as its backup holds it (backupSync.ts). Throws for one that can't be read, as profilesContent does. */
+/**
+ * Every profile of the account signed in, in the order they were made, as its backup holds it
+ * (backupSync.ts): without the welcome offers found in its Gmail, which no backup ever holds.
+ * Throws for one that can't be read, as profilesContent does.
+ */
 export function syncedProfiles(): SyncedContent[] {
   inUse();
-  return owned(readIndex()).map((entry) => ({ ...contentOf(entry, msg("backed up")), id: syncIdOf(entry), localId: entry.id }));
+  return owned(readIndex()).map((entry) => ({ ...backedUp(contentOf(entry, msg("backed up"))), id: syncIdOf(entry), localId: entry.id }));
 }
+
+/** A profile's content as a backup holds it. */
+const backedUp = (content: ProfileContent): ProfileContent => ({ ...content, ledger: withoutWelcome(content.ledger) });
 
 /** `name`, or "name 2", "name 3"... (shortened to fit) where another of `others` has it: a name a sync gives never fails for being taken. */
 function freeName(name: string, others: readonly ProfileRef[]): string {
@@ -587,7 +595,8 @@ export function addSynced(syncId: string, content: ProfileContent): string {
 /**
  * Changes profile `id`'s content as `change` says, from what is saved now: its ledger's lock and its
  * values' held, so nothing a run or a spool runner writes meanwhile is written over, and its name
- * (made free where another has it). `change` answers null to change nothing. Returns whether it did.
+ * (made free where another has it). `change` is given it as a backup holds it, and answers null to
+ * change nothing; the welcome offers here stay with their sites. Returns whether it did.
  */
 export function updateSynced(id: string, change: (now: ProfileContent) => ProfileContent | null): boolean {
   const index = readIndex();
@@ -598,8 +607,10 @@ export function updateSynced(id: string, change: (now: ProfileContent) => Profil
   const values = path.join(dir, PROFILE_FILE);
   const next = updateShared(plainLedger, () =>
     updateShared(values, () => {
-      const wanted = change(contentOf(entry, msg("synced")));
-      if (!wanted) return null;
+      const now = contentOf(entry, msg("synced"));
+      const changed = change(backedUp(now));
+      if (!changed) return null;
+      const wanted = { ...changed, ledger: withWelcomeOf(changed.ledger, now.ledger) };
       if (wanted.ledger) writeAtomic(ledger, theVault().encrypt(JSON.stringify(wanted.ledger)));
       else rmSync(ledger, { force: true });
       rmSync(plainLedger, { force: true });

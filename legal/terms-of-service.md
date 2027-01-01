@@ -1,7 +1,7 @@
 ---
 title: Terms of Service
-version: 2027-01
-effective: 2026-11-12
+version: 2027-02
+effective: 2027-01-01
 status: final
 ---
 

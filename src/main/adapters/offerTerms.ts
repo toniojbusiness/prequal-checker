@@ -148,8 +148,8 @@ const OFFER_WORD = /\b(offers?|pre-?approv\w*|pre-?qualif\w*|rates?|quotes?|term
 const ENDS = /\b(expires?|expiring|expiration|valid|good (until|through|thru|for)|available (until|through|thru)|ends? on|respond by|accept by|apply by)\b/i;
 /** A date that says since when, not until when: "Rates valid as of 11/12/2026". */
 const NOT_AN_END = /\bas of\b|\beffective\b|\bupdated\b|\bsince\b/i;
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const MONTH = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember|t)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
+export const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+export const MONTH = "(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember|t)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)";
 const DATES: ReadonlyArray<[RegExp, (m: RegExpMatchArray) => [year: number, month: number, day: number]]> = [
   [/(?<![\d/-])(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?![\d/-])/g, (m) => [m[3]!.length === 2 ? 2000 + Number(m[3]) : Number(m[3]), Number(m[1]), Number(m[2])]],
   [/(?<![\d/-])(\d{4})-(\d{2})-(\d{2})(?![\d/-])/g, (m) => [Number(m[1]), Number(m[2]), Number(m[3])]],
@@ -157,23 +157,28 @@ const DATES: ReadonlyArray<[RegExp, (m: RegExpMatchArray) => [year: number, mont
   [new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}\\.?,?\\s+(\\d{4})\\b`, "gi"), (m) => [Number(m[3]), MONTHS.indexOf(m[2]!.slice(0, 3).toLowerCase()) + 1, Number(m[1])]],
 ];
 
-/** The dates `sentence` states, as ISO days: a real day of a real month, written the way US sites write one. */
-function datesIn(sentence: string): string[] {
-  const dates: string[] = [];
+/** The dates `sentence` states, each with where it is, as ISO days: a real day of a real month, written the way US sites write one. */
+export function datesAt(sentence: string): Array<{ start: number; end: number; day: string }> {
+  const dates: Array<{ start: number; end: number; day: string }> = [];
   for (const [pattern, parts] of DATES) {
     for (const m of sentence.matchAll(pattern)) {
-      const [year, month, day] = parts(m);
-      const date = new Date(Date.UTC(year, month - 1, day));
-      if (date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day) dates.push(date.toISOString().slice(0, 10));
+      const day = isoDay(...parts(m));
+      if (day) dates.push({ start: m.index, end: m.index + m[0].length, day });
     }
   }
-  return dates;
+  return dates.sort((a, b) => a.start - b.start);
+}
+
+/** A year, month and day as an ISO day, or null where there is no such day. */
+export function isoDay(year: number, month: number, day: number): string | null {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date.toISOString().slice(0, 10) : null;
 }
 
 function expiryOf(sentence: string): Stated<Expiry> | null {
   if (!OFFER_WORD.test(sentence) || !ENDS.test(sentence) || NOT_AN_END.test(sentence)) return null;
-  const dates = datesIn(sentence);
-  if (dates.length === 1) return stated<Expiry>(sentence, { date: dates[0]! });
+  const dates = datesAt(sentence);
+  if (dates.length === 1) return stated<Expiry>(sentence, { date: dates[0]!.day });
   const days = dates.length ? [] : [...sentence.matchAll(/\b(?:for|within|in)(?: the next)? (\d{1,3}) (?:calendar |business )?days\b/gi)];
   return stated<Expiry>(sentence, days.length === 1 ? { days: Number(days[0]![1]) } : undefined);
 }

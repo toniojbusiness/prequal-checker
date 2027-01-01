@@ -1,6 +1,6 @@
 import { started } from "./startup";
 import { APP_ID, PRODUCT_NAME, STORAGE_NAME } from "./identity";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type Session, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, Notification, powerMonitor, powerSaveBlocker, safeStorage, session, shell, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type Session, type WebContents } from "electron";
 import { MacUpdater, NsisUpdater } from "electron-updater";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
@@ -10,7 +10,7 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type AdminFetched, type AuthView, type ImproveSitesView, type BackendStatus, type BusinessPanelView, type GmailProfile, type GmailStatus, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteOutcomeKind, type SiteProblem, type SiteProblemsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
+import { type AdminFetched, type AuthView, type ImproveSitesView, type BackendStatus, type BusinessPanelView, type GmailProfile, type GmailStatus, type PromotionsPanelView, type RewardsView, type CustomerRow, type OverviewFigures, type RunsFigures, type SiteOutcomeKind, type SiteProblem, type SiteProblemsFigures, type SwitchQuoteView, type SiteRequestRow, type ReportDetail, type ReportRow, type DevicesView, type GateView, type PlanView, type ProfileClaimView, type RunPaymentView, type SitesView, type HealthCheck, type HealthOutcome, type HealthPlan, type HealthSite, type HealthView, type CleanupSummary, type InboxCleanupView, type SenderUnsubscribe, type BackupView, inSection, NEEDS, needOf, needsYou, REVEALABLE, type Revealable, SIDEBAR_WIDTH, type Need, type PanelStatus, type PasswordVariant, type Profile, type ProfileInput, type ProfileLimit, type ProfileProgress, type ProfilesView, type ProfileView, type RunState, type RunStatus, type Schedule, type ScheduledPass, type ScheduledRun, type ScheduleView, type SessionView, SITE_SECTIONS, type SiteInfo, type SiteRecord, type SiteSection, type TestersView, type NoticeView, type OfferedAnswer, type WhatsNewView, type WelcomeOffersView, type UpdateRequiredView, type UpdateView, type PhoneView, EVERYTHING, sectionKind, type ResumePlan, type YoloGroupView, type YoloPlan, type YoloRun, type YoloScope, type YoloShare, type YoloSite, type YoloStart, type YoloState, yoloLeft } from "../shared/types";
 import { background, chromiumSwitches, keepInBackground, showInBackground, userLaunch } from "./background";
 import { adapters, findAdapter, isAllowedUrl, type SiteRegistry, sitePlatform, useSites } from "./adapters";
 import { registerAccountIpc, registerAdminIpc, registerBusinessIpc, registerDataIpc, registerPromotionsIpc, registerRewardsIpc, registerRunPaymentIpc, registerSessionIpc } from "./account";
@@ -46,10 +46,11 @@ import { withSitePassword } from "./adapters/passwords";
 import { HOLDS_VALUE, redactor, siteSays } from "./adapters/redact";
 import { scanPage, type FillOutcome } from "./adapters/stepFiller";
 import { WAIT_MS as EMAIL_WAIT_MS } from "./gmail/poll";
-import { cleanupMessage, cleanupMessages, copyGmailClient, countMessagesFrom, forgetGmail, gmailChanged, gmailConnection, gmailReader, inboxKey, newestUnsubscribeLink, gmailSigningIn, registerGmailIpc, revokeGmailOf } from "./gmail/gmail";
+import { cleanupMessages, copyGmailClient, countMessagesFrom, forgetGmail, gmailChanged, gmailConnection, gmailReader, inboxKey, newestUnsubscribeLink, gmailSigningIn, registerGmailIpc, revokeGmailOf, welcomeMessages, wholeMessage } from "./gmail/gmail";
 import { POLL_MS } from "./gmail/poll";
 import { NO_GMAIL } from "../shared/gmailClient";
 import { cleanupFile, cleanupSites, InboxCleanup, MESSAGES_PER_SITE } from "./inboxCleanup";
+import { MESSAGES_PER_STORE, storeUrl, welcomeFile, WelcomeOffers, welcomeStores } from "./welcomeOffers";
 import { oneClickUnsubscribe, pageUnsubscribe } from "./unsubscribe";
 import { hiddenLane, type Lane } from "./lanes";
 import { isDone, isSkipped, lastRecordsIn, savedLedger, SiteLedger } from "./ledger";
@@ -60,7 +61,7 @@ import { siteCategory } from "./siteCategories";
 import { outcomeOf } from "./siteOutcomes";
 import { offerSiteUrl } from "../shared/offers";
 import { ImproveSites } from "./improveSites";
-import { agreesToOutcomes } from "./api/terms";
+import { agreesToOutcomes, agreesToWelcome } from "./api/terms";
 import { isSimpleSignup, needsSsn } from "./simpleSignups";
 import { missingReason } from "./adapters/questions";
 import { checkProfile } from "./profileCheck";
@@ -602,6 +603,7 @@ function followUpdateRequired(): void {
   stopYolo();
   stopHealth();
   inboxCleanup.stop(message);
+  welcomeOffers.stop();
   for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) if (run.resume) run.controller.abort(new SessionEnded(message));
 }
 
@@ -2056,7 +2058,7 @@ function recordOutcome(adapter: Adapter, profile: Profile, ran: RunResult, mode:
   const record: SiteRecord = {
     // A hard-pull application filled for the user to submit stays ready to submit, under Needs you.
     state: park && state === "needs-user" && !ready ? "parked" : result.state, done: state === "done", reason, at,
-    ...(account ? { account } : {}), ...(password ? { password } : {}), ...(need ? { need } : {}), ...(prequal ? { prequal } : {}),
+    ...(account ? { account } : {}), ...(account === "created" ? { signedUpAt: startedAt } : {}), ...(password ? { password } : {}), ...(need ? { need } : {}), ...(prequal ? { prequal } : {}),
   };
   // A run stopped part way leaves a site under Needs you there, with what for.
   const before = ledger.records(profile.email)[adapter.id];
@@ -2705,7 +2707,7 @@ const inboxCleanup = new InboxCleanup({
   name: (id) => adapters.find((a) => a.id === id)?.name,
   deps: {
     messages: (senders, since, signal) => cleanupMessages(senders, since, MESSAGES_PER_SITE, signal),
-    message: cleanupMessage,
+    message: wholeMessage,
     oneClick: oneClickUnsubscribe,
     page: (href, signal) => pageUnsubscribe(href, signal, { parent: sidebar }),
     pause: (ms, signal) =>
@@ -2721,6 +2723,76 @@ const inboxCleanup = new InboxCleanup({
   publish: (view) => toSidebar("inbox:status", view),
   warn: warnUser,
 });
+
+/**
+ * The profile in use's Welcome offers (welcomeOffers.ts): the discounts its stores emailed after the
+ * sign-ups made here. Never in a test run, whose sign-ups make no account.
+ */
+const welcomeOffers = new WelcomeOffers({
+  file: () => welcomeFile(profileDir()),
+  vault: profileVault,
+  // A build with no backend has no account, and no policy to agree to.
+  agreed: () => !trial && (backend().config.state !== "configured" || agreesToWelcome(backend().auth.acceptedTerms())),
+  gmail: async () => {
+    const { connected, account, address, mismatch } = await gmailConnection();
+    return connected ? { account: account ?? "connected", address, mismatch } : null;
+  },
+  stores: async () => {
+    const email = (await loadProfile())?.email;
+    if (!email) return { stores: [], add: () => undefined };
+    return {
+      stores: welcomeStores(adapters, ledger.records(email), (a) => siteCategory(a, domainOf(a.startUrl))),
+      add: (siteId, offers) => ledger.addWelcome(email, siteId, offers),
+    };
+  },
+  offers: async () => Object.fromEntries(Object.entries(await activeRecords()).flatMap(([id, { welcome }]) => (welcome ? [[id, welcome]] : []))),
+  setMark: async (siteId, id, mark) => {
+    const of = profileId();
+    const email = (await loadProfile())?.email;
+    // Another profile in use by now: the mark was the last one's.
+    if (email && profileId() === of) ledger.markWelcome(email, siteId, id, mark);
+  },
+  listed: (siteId) => storeUrl(adapters, siteId) !== null,
+  deps: {
+    messages: (senders, since, until, signal) => welcomeMessages(senders, since, until, MESSAGES_PER_STORE, signal),
+    message: wholeMessage,
+    now: Date.now,
+  },
+  publish: (view) => toSidebar("welcome:status", view),
+  warn: warnUser,
+});
+
+/** The Welcome offers list: its view, its setting, Check now, an offer's marks and Open store. */
+function registerWelcomeIpc(): void {
+  ipcMain.handle("welcome:get", (event): Promise<WelcomeOffersView> => {
+    fromApp(event);
+    return welcomeOffers.view();
+  });
+  ipcMain.handle("welcome:set", (event, on: unknown): Promise<WelcomeOffersView> => {
+    fromApp(event);
+    if (typeof on !== "boolean") throw new Error("Bad Welcome offers request");
+    return welcomeOffers.set(on);
+  });
+  ipcMain.handle("welcome:check", async (event, asked: unknown): Promise<WelcomeOffersView> => {
+    fromApp(event);
+    await welcomeOffers.check(asked === true);
+    return welcomeOffers.view();
+  });
+  ipcMain.handle("welcome:mark", (event, siteId: unknown, id: unknown, mark: unknown): Promise<WelcomeOffersView> => {
+    fromApp(event);
+    const { used, hidden } = (mark ?? {}) as { used?: unknown; hidden?: unknown };
+    if (typeof siteId !== "string" || typeof id !== "string" || (typeof used === "boolean") === (typeof hidden === "boolean")) throw new Error("Bad Welcome offers request");
+    return welcomeOffers.setMark(siteId, id, typeof used === "boolean" ? { used } : { hidden: hidden as boolean });
+  });
+  ipcMain.on("welcome:copy", (event, code: unknown) => {
+    if (appEvent(event) && typeof code === "string" && /^[A-Za-z0-9-]{3,24}$/.test(code)) clipboard.writeText(code);
+  });
+  ipcMain.on("welcome:open", (event, siteId: unknown) => {
+    if (!appEvent(event)) return;
+    const url = snapshotAnswers ? null : storeUrl(adapters, siteId);
+    if (url) void shell.openExternal(url);
+  });
+}
 
 /** The sidebar's inbox cleanup card: its view, its setting, Clean up now and Stop. */
 function registerInboxCleanupIpc(): void {
@@ -3431,6 +3503,7 @@ function canChangeProfile(): void {
  * site's page, is made again in this profile's browser storage, empty and closed.
  */
 function profileChanged(): void {
+  welcomeOffers.stop();
   yolos = [];
   yoloDone = null;
   currentAdapter = null;
@@ -3602,6 +3675,7 @@ function registerIpc(): void {
   registerProfileIpc();
   registerScheduleIpc();
   registerInboxCleanupIpc();
+  registerWelcomeIpc();
   registerBackupIpc(fromApp, backup, (open) => {
     editorOpen = open;
     if (!open) backup().free();
@@ -6804,6 +6878,7 @@ function shutApp(): void {
   stopYolo();
   stopHealth();
   inboxCleanup.stop("Stopped: signed out of OneProfile.");
+  welcomeOffers.stop();
   for (const run of [...sideRuns, ...(activeRun ? [activeRun] : [])]) run.controller.abort(new Error(msg("Stopped: signed out of OneProfile")));
   if (site?.webContents && !site.webContents.isDestroyed()) site.webContents.stop();
   useAccount(null);
@@ -7062,6 +7137,8 @@ app.whenReady().then(async () => {
     // The app: open where the backend let the account in within the day, and asked again now.
     backend().gate.onChange(followGate);
     backend().gate.onChange(sendProfileLimit);
+    // A new privacy policy accepted may let Welcome offers be turned on.
+    backend().gate.onChange(() => appOpen() && void welcomeOffers.publish());
     backend().subscription.onAnswer(sendProfileLimit);
     // The health check is offered to the owner and testers: told again as the account, or its role, changes.
     backend().gate.onChange(sendHealth);

@@ -52,6 +52,9 @@ export class FakeGoogle {
   readonly signIns: URLSearchParams[] = [];
   /** Each search of a mailbox, by the account it was. */
   readonly searches: string[] = [];
+  /** Each search's words (`q`), and each message fetched, by its id and how much of it ("metadata", "full"). */
+  readonly queries: string[] = [];
+  readonly fetched: string[] = [];
   /** Each account whose access to the app was revoked. */
   readonly revoked: string[] = [];
   private readonly codes = new Map<string, { account: string; clientId: string; redirect: string; challenge: string }>();
@@ -193,18 +196,23 @@ export class FakeGoogle {
     if (rest === "/messages") {
       this.searches.push(access.account);
       const q = url.searchParams.get("q") ?? "";
+      this.queries.push(q);
       const senders = [...q.matchAll(/from:([^\s()]+)/g)].map((m) => m[1]!);
       const after = Number(/after:(\d+)/.exec(q)?.[1] ?? 0) * 1000;
+      const before = Number(/before:(\d+)/.exec(q)?.[1] ?? Infinity) * 1000;
       const max = Number(url.searchParams.get("maxResults") ?? 100);
       const found = mailbox
-        .filter((m) => Number(m.internalDate) >= after && senders.some((s) => fromMatches(/<?([^<>\s]+@[^<>\s]+)>?$/.exec(m.payload!.headers!.find((h) => h.name === "From")!.value)![1]!, s)))
+        .filter((m) => Number(m.internalDate) >= after && Number(m.internalDate) < before && senders.some((s) => fromMatches(/<?([^<>\s]+@[^<>\s]+)>?$/.exec(m.payload!.headers!.find((h) => h.name === "From")!.value)![1]!, s)))
         .sort((a, b) => Number(b.internalDate) - Number(a.internalDate))
         .slice(0, max);
       return this.json(200, found.length ? { messages: found.map(({ id }) => ({ id, threadId: id })), resultSizeEstimate: found.length } : { resultSizeEstimate: 0 });
     }
     const id = /^\/messages\/([^/]+)$/.exec(rest)?.[1];
     const message = id ? mailbox.find((m) => m.id === decodeURIComponent(id)) : undefined;
-    if (message) return this.json(200, message);
+    if (message) {
+      this.fetched.push(`${message.id} ${url.searchParams.get("format")}`);
+      return this.json(200, message);
+    }
     return this.json(404, { error: { code: 404, message: "Requested entity was not found." } });
   }
 }

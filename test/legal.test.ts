@@ -8,6 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import termsConfig from "../config/terms.json";
 import { REASON_LENGTH } from "../src/main/siteOutcomes";
+import { FRESH_MS, MESSAGES_PER_STORE, WINDOW_MS } from "../src/main/welcomeOffers";
 
 interface Doc {
   name: string;
@@ -27,15 +28,15 @@ const docs = legal(`(l) => l.renderAll()`) as Doc[];
 const terms = docs.find((d) => d.name === "terms-of-service")!;
 const privacy = docs.find((d) => d.name === "privacy-policy")!;
 
-test("both documents are version 2027-01, the version the sign-up records, final and effective 2026-11-12", () => {
+test("both documents are version 2027-02, the version the sign-up records, final and effective 2027-01-01", () => {
   assert.deepEqual(docs.map((d) => d.name), ["terms-of-service", "privacy-policy"]);
   for (const doc of docs) {
-    assert.equal(doc.meta.version, "2027-01");
+    assert.equal(doc.meta.version, "2027-02");
     assert.equal(doc.meta.version, termsConfig.version, "the version the backend asks every account for");
     assert.equal(doc.meta.status, "final");
-    assert.equal(doc.meta.effective, "2026-11-12");
+    assert.equal(doc.meta.effective, "2027-01-01");
     assert.doesNotMatch(doc.html, /Draft for review|\(draft\)/);
-    assert.match(doc.html, /Version 2027-01\. Effective 2026-11-12/);
+    assert.match(doc.html, /Version 2027-02\. Effective 2027-01-01/);
   }
 });
 
@@ -75,6 +76,30 @@ test("from 2027-01, both documents say what the Hard pull section does: the app 
   assert.match(privacyText, /submits it from your computer \(or, for a hard pull application, leaves it for you to submit\), as you instructed/);
   // The outcome kinds sent (backend/src/lib/siteOutcomes.ts OUTCOME_KINDS, "ready" among them).
   assert.match(privacyText, /an account made, an account already there, a hard pull application filled for you to submit, left out, failed, or waiting on you/);
+});
+
+test("from 2027-02, the privacy policy says what Welcome offers reads in Gmail, keeps and sends, as the app does", () => {
+  assert.equal(termsConfig.welcomeOffers, "2027-02", "the version that first says it, which the app waits for");
+  assert.ok(privacy.meta.version >= termsConfig.welcomeOffers);
+  const text = privacy.html.replace(/<[^>]+>/g, "").replace(/&#39;/g, "'");
+  assert.match(text, /It lets the app do three things for you/);
+  assert.match(text, /only for the three features you ask it for/);
+  assert.match(text, /Welcome offers is off until you turn it on, and each profile has its own/);
+  // welcomeOffers.ts' FRESH_MS, WINDOW_MS, MESSAGES_PER_STORE, and the half hour for a sign-up saved before its run's start was.
+  assert.equal(FRESH_MS, 60 * 60_000);
+  assert.match(text, /when you open its list \(if an hour has passed since the last time\) and when you click Check now, and at no other time/);
+  assert.ok(text.includes(`received in the ${WINDOW_MS / (24 * 60 * 60_000)} days after that sign-up`));
+  assert.ok(text.includes(`up to ${MESSAGES_PER_STORE} of those emails, leaving out Spam and Trash`));
+  assert.match(text, /from 30 minutes before that run ended/);
+  assert.match(text, /Banks, health care, schools, employers and other services are left out/);
+  // Nothing of it reaches the servers, in a backup either (backupSync.test.ts); the move file is the user's own to carry.
+  assert.match(text, /\(Welcome offers\)\. Nothing from your email reaches us\./);
+  assert.match(text, /They are never part of your backup, not even encrypted: no email, no offer, and not even how many there are, is ever sent to us/);
+  assert.match(text, /never your Gmail connection, your welcome offers, YOLO history or logs/);
+  assert.match(text, /That information is read on your computer and never transferred to us\./);
+  assert.doesNotMatch(text, /email reaches us in|transferred to us in/);
+  // The Terms don't name what Gmail is read for.
+  assert.doesNotMatch(terms.html, /welcome offers/i);
 });
 
 test("a page loads nothing from anywhere: no script, stylesheet, image or font, and its one style pinned by its CSP", () => {

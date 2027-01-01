@@ -13,6 +13,7 @@ import { after, test } from "node:test";
 import type { BackupService } from "../src/main/api/backupService";
 import { UploadConflict } from "../src/main/api/backupService";
 import type { BackupLinked } from "../src/main/api/contract";
+import { keyFor, openBackup } from "../src/main/backup";
 import { BackupSync } from "../src/main/backupSync";
 import { SiteLedger } from "../src/main/ledger";
 import { loadProfile, saveProfile } from "../src/main/profile";
@@ -292,4 +293,55 @@ test("the passphrase forgotten: the backup made again on one computer, the other
   assert.deepEqual(work.names(), ["Sam"]);
   assert.equal(work.sync.current().state, "on");
   assert.equal(bucket.versions.length, versions, "in sync: nothing to upload");
+});
+
+test("welcome offers found on a computer upload nothing, are in no version of the backup opened with the user's own key, and stay there through a sync", async () => {
+  const bucket = new Bucket();
+  const home = new Computer("Sam's MacBook", bucket);
+  const work = new Computer("Work PC", bucket);
+  const made = (at: string): SiteRecord => ({ state: "submitted", done: true, reason: "Sign-up sent.", at, account: "created" });
+  const ledger = () => new SiteLedger(false, profileDir);
+  const offer = { id: "0123456789abcdef", store: "Fernleaf", discount: "15% off your first order", said: "Enjoy 15% off your first order with code FERN15.", code: "FERN15", ends: "2027-01-14", at: "2026-12-30T12:00:00.000Z" };
+  home.use();
+  await home.sync.refresh();
+  renameProfile(profilesView().active, "Sam");
+  await saveProfile(input());
+  ledger().record(testProfile.email, "fernleaf-signup", made("2026-12-29T09:00:00.000Z"));
+  ledger().addWelcome(testProfile.email, "fernleaf-signup", [offer]);
+  await home.sync.turnOn(PASSPHRASE, PASSPHRASE);
+  work.use();
+  await work.sync.refresh();
+  await work.sync.unlock(PASSPHRASE);
+  await work.sync.restore(["add"]);
+  assert.equal(ledger().records(testProfile.email)["fernleaf-signup"]?.welcome, undefined, "the second computer got none");
+  assert.equal(ledger().records(testProfile.email)["fernleaf-signup"]?.account, "created");
+
+  // One more found here: the backup is as it was, so nothing goes up, not even that there was one.
+  home.use();
+  ledger().addWelcome(testProfile.email, "fernleaf-signup", [{ ...offer, id: "fedcba9876543210", discount: "free shipping on your first order", said: "Free shipping on your first order.", code: "SHIPFREE" }]);
+  ledger().markWelcome(testProfile.email, "fernleaf-signup", offer.id, { used: true });
+  await settle(home);
+  assert.equal(bucket.versions.length, 1);
+
+  // The other computer runs that site again, and another: merged here, the offers kept.
+  work.use();
+  ledger().record(testProfile.email, "fernleaf-signup", made("2026-12-31T09:00:00.000Z"));
+  ledger().record(testProfile.email, "birch-signup", made("2026-12-31T09:00:00.000Z"));
+  await settle(work);
+  home.use();
+  await settle(home);
+  const here = ledger().records(testProfile.email);
+  assert.equal(here["fernleaf-signup"]!.at, "2026-12-31T09:00:00.000Z");
+  assert.ok(here["birch-signup"]);
+  assert.deepEqual(here["fernleaf-signup"]!.welcome?.map((o) => [o.code, !!o.used]), [["FERN15", true], ["SHIPFREE", false]]);
+  await saveProfile(input({ phone: "2065550177" }));
+  await settle(home);
+
+  // Every version the bucket was ever given, opened as the user would: no offer in any.
+  assert.ok(bucket.versions.length >= 3);
+  for (const { bytes } of bucket.versions) {
+    const text = JSON.stringify(openBackup(bytes, await keyFor(bytes, PASSPHRASE)));
+    assert.ok(text.includes("fernleaf-signup"));
+    for (const word of ["FERN15", "SHIPFREE", "first order", "2027-01-14", offer.id, '"welcome"']) assert.ok(!text.includes(word), word);
+  }
 });

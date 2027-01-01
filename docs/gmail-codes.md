@@ -122,7 +122,8 @@ so in its hand-off, and **Reconnect Gmail** goes straight back to Google's sign-
 
 ## What the app reads, and keeps
 
-- **Only the running site's email** (the inbox cleanup, below, once turned on, reads more). A site lists who sends its email (`emailed.from` in its site
+- **Only the running site's email** (the inbox cleanup, below, and [Welcome offers](welcome-offers.md),
+  each once turned on, read more). A site lists who sends its email (`emailed.from` in its site
   file), and a run searches only for messages from those senders received since the run started,
   and at most the last 3 minutes before the code step, e.g.
   `from:costco.com after:1767225540`. Each message's sender and time are checked again before it
@@ -133,7 +134,7 @@ so in its hand-off, and **Reconnect Gmail** goes straight back to Google's sign-
   run looks once more for each site it left under Needs you as its email didn't come in time,
   searching from when that site's sign-up was sent: a link that came is opened, and a site whose
   code came is run once more.
-- **Nothing is kept.** The code is typed into the site's code box and dropped; a link is opened
+- **Nothing is kept** (but the discounts Welcome offers lists, once turned on). The code is typed into the site's code box and dropped; a link is opened
   in the panel, only on the site's own domain. Email bodies, subjects and codes are never logged,
   saved or shown in the activity list.
 - **Encrypted access.** The client ID and secret and Gmail's refresh token are stored encrypted

@@ -273,7 +273,7 @@ test("an account that accepted the policy before site outcomes is told what chan
   const { auth } = service();
   fake.addUser("sam@example.com", PASSWORD).termsAccepted = "2026-11";
   const asked = await auth.signIn("sam@example.com", PASSWORD);
-  assert.deepEqual([asked.terms, asked.termsChanges], ["required", ["site-outcomes", "hard-pull"]], "both changes since 2026-11, oldest first");
+  assert.deepEqual([asked.terms, asked.termsChanges], ["required", ["site-outcomes", "hard-pull", "welcome-offers"]], "each change since 2026-11, oldest first");
   assert.equal(auth.acceptedTerms(), null, "nothing is sent until the new version is accepted");
   const accepted = await auth.acceptTerms();
   assert.deepEqual([accepted.terms, accepted.termsChanges], ["accepted", undefined]);
@@ -284,11 +284,11 @@ test("an account that accepted the policy before site outcomes is told what chan
   fake.addUser("alex@example.com", PASSWORD);
   const first = await auth.signIn("alex@example.com", PASSWORD);
   assert.deepEqual([first.terms, first.termsChanges], ["required", undefined]);
-  // An account that accepted 2026-12 is told of Hard pull alone: it agreed to site outcomes already.
+  // An account that accepted 2026-12 is told of Hard pull and Welcome offers: it agreed to site outcomes already.
   await auth.signOut();
   fake.addUser("kim@example.com", PASSWORD).termsAccepted = "2026-12";
   const hardPull = await auth.signIn("kim@example.com", PASSWORD);
-  assert.deepEqual([hardPull.terms, hardPull.termsChanges], ["required", ["hard-pull"]]);
+  assert.deepEqual([hardPull.terms, hardPull.termsChanges], ["required", ["hard-pull", "welcome-offers"]]);
   assert.equal(auth.acceptedTerms(), null, "a version before the current one isn't the accepted terms");
   await auth.signOut();
   assert.equal(auth.acceptedTerms(), null);
