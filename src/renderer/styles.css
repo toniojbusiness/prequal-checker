@@ -5582,6 +5582,11 @@ kbd {
   font-size: var(--text-lg);
 }
 
+/* In the email's own words, which may start mid-sentence: "an extra 20% off". */
+.welcome-discount::first-letter {
+  text-transform: uppercase;
+}
+
 .welcome-code {
   display: flex;
   flex-wrap: wrap;
