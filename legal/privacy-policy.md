@@ -1,7 +1,7 @@
 ---
 title: Privacy Policy
 version: 2027-02
-effective: 2027-01-01
+effective: 2026-12-31
 status: final
 ---
 

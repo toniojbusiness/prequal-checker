@@ -1,6 +1,16 @@
 import type { Catalog } from "../i18n";
 
 export const RELEASE_NOTES: Catalog = {
+  "New: Welcome offers, under Sign-ups. Turn it on, and the app lists the discounts and codes stores emailed you after its sign-ups. It reads those emails only on this computer.": {
+    es: "Novedad: Ofertas de bienvenida, en Registros. Actívalas y la app muestra los descuentos y códigos que las tiendas te enviaron por correo después de sus registros. Lee esos correos solo en esta computadora.",
+    zh: "新功能：迎新优惠，位于“注册”下。开启后，应用会列出商店在它为您注册后通过邮件发来的折扣和优惠码。这些邮件只在这台电脑上读取。",
+    vi: "Mới: Ưu đãi chào mừng, trong Đăng ký. Bật lên, ứng dụng sẽ liệt kê giảm giá và mã mà các cửa hàng gửi email cho bạn sau khi ứng dụng đăng ký cho bạn. Ứng dụng chỉ đọc các email đó trên máy tính này.",
+    tl: "Bago: Mga welcome offer, sa ilalim ng Mga sign-up. I-on mo ito, at ililista ng app ang mga discount at code na in-email sa iyo ng mga store pagkatapos ng mga sign-up nito. Sa computer na ito lang nito binabasa ang mga email na iyon.",
+    ko: "새로운 기능: 가입 아래의 웰컴 혜택. 켜면 앱이 가입한 뒤 매장이 이메일로 보낸 할인과 코드를 보여 줍니다. 이 이메일은 이 컴퓨터에서만 읽습니다.",
+    fr: "Nouveauté : les Offres de bienvenue, sous Inscriptions. Activez-les, et l’app affiche les remises et les codes que les magasins vous ont envoyés par e-mail après ses inscriptions. Elle lit ces e-mails uniquement sur cet ordinateur.",
+    pt: "Novidade: Ofertas de boas-vindas, em Cadastros. Ative, e o app lista os descontos e códigos que as lojas enviaram a você por e-mail depois dos cadastros dele. Ele lê esses e-mails só neste computador.",
+    ru: "Новое: «Приветственные предложения» в разделе «Регистрации». Включите их, и приложение покажет скидки и коды, которые магазины прислали вам по почте после его регистраций. Эти письма оно читает только на этом компьютере.",
+  },
   "New Offers board, under Prequalification: each prequalification's last result for your profile in one place, offers first, with their terms and what changed since the check before.": {
     es: "Nuevo panel Ofertas, en Precalificación: el último resultado de cada precalificación de tu perfil en un solo lugar, con las ofertas primero, sus condiciones y lo que cambió desde la revisión anterior.",
     zh: "新增“优惠”面板，位于“预审”下：您的资料每项预审的最新结果集中在一处，优惠排在最前，并显示条款以及与上次检查相比的变化。",
